@@ -1780,3 +1780,40 @@ Not clinical data capture; no FHIR change. Reversibility: cheap — read-only ou
 Open for the owner: whether patient-level lists (the client registry, the audit log) should be
 downloadable as spreadsheets at all. They aren't today: a spreadsheet of identifiable mental-health
 clients is the easiest thing in the system to lose.
+
+### 2026-11-30 — payment is checked when a medicine or test is handed over, not when it is ordered
+
+On the owner's decisions of 2026-11-30, after "no cleared payment method" blocked prescribing and lab
+orders. Cause: the gate (`billing/gate.py`, from the old spec §7.10 "hard check at order creation")
+wanted a paid invoice for the exact encounter, but the billing workspace's invoices carry no
+encounter, payment can only be taken against an issued invoice, and medicines and tests were never
+charged — so every self-pay, private-insurer, employer and waiver client was blocked, inpatients
+included (a clinical-safety problem, §1).
+
+1. **Ordering is never blocked by payment.** Prescribing and lab ordering (client record and LIMS)
+   always place the order. Payment is checked when the pharmacy **dispenses** and when the lab
+   **collects the sample** (`require_clearance`, 402 `PAYMENT_NOT_CLEARED` with what to do).
+2. **Cleared** (`order_clearance`, first match): emergency override; inpatient (billed to the
+   admission); SHA verified or a fresh active eligibility check; registered payer private insurer /
+   SHA + private insurer with an active insurer; employer scheme; waiver; an approved
+   pre-authorisation on the order's encounter; or the order's own charge paid.
+3. **Self-pay.** Billing → **Orders awaiting payment** lists orders not yet cleared, dispensed or
+   collected (last 30 days; finance, clinical, pharmacy and lab staff can see it). The cashier
+   (`finance.manage`) adds an order to the client's bill — a `ChargeItem` linked to the order
+   (`prescription_item` / `lab_order`, `care_pathway 0073`), priced at the client's rate; a line with
+   no price is refused — then generates the invoice and takes payment in the client's billing as
+   usual. When the charge is paid, the order is cleared.
+4. **Emergency — give now, bill later.** A senior clinician (`clinical.cosign`, current licence)
+   records it with the clinical reason, once per order (`billing.PaymentOverride`, append-only,
+   `billing 0005`, RLS, audited). The charge still goes on the bill.
+5. **UI.** The prescribing panel shows how the client pays before an order and a payment pill on
+   each order, with the override for seniors; the Pharmacy page shows the order's payment and
+   disables Dispense until it is cleared; the LIMS page shows "Payment before collection" and
+   disables Collect until cleared; messages say what to do and where.
+
+Not clinical data capture; no FHIR change. Reversibility: cheap — additive fields and a new table;
+no signed record changes. Behaviour change: clinicians can always order; pharmacies and labs now
+wait for payment on self-pay orders, where before nothing could be ordered at all.
+
+Open for the owner: medicines and tests for insured clients are still not charged automatically
+(no link from a drug or lab test to its tariff line); a pre-authorisation still has no screen.
