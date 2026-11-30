@@ -10,6 +10,7 @@ from apps.accounts.access import has_permission
 from apps.billing.gate import BillingNotCleared, check_billing_clearance
 from apps.retention.mixins import NoHardDeleteMixin
 
+from . import stocktake
 from .adjustments import adjust_stock, return_to_supplier
 from .fefo import InsufficientStock, dispense_fefo
 from .models import (
@@ -19,6 +20,7 @@ from .models import (
     StockAdjustment,
     StockMovement,
     StockReceipt,
+    StockTake,
     StockTransfer,
     Store,
     SupplierReturn,
@@ -33,6 +35,8 @@ from .serializers import (
     StockMovementSerializer,
     StockReceiptInSerializer,
     StockReceiptSerializer,
+    StockTakeLineSerializer,
+    StockTakeSerializer,
     StockTransferInSerializer,
     StockTransferSerializer,
     StoreSerializer,
@@ -302,6 +306,90 @@ class StockTransferViewSet(mixins.CreateModelMixin, viewsets.ReadOnlyModelViewSe
             StockTransferSerializer(transfer).data,
             status=status.HTTP_201_CREATED if created else status.HTTP_200_OK,
         )
+
+
+class StockTakeViewSet(viewsets.ReadOnlyModelViewSet):
+    """
+    Physical counts of a store (apps.pharmacy.stocktake). GET (?store=); POST
+    start/ {store, note}; POST <id>/count/ {stock_item, counted, note}; POST
+    <id>/finalise/; POST <id>/cancel/ {reason}. Never edited once closed or deleted.
+    """
+
+    serializer_class = StockTakeSerializer
+
+    def get_queryset(self):
+        qs = StockTake.objects.select_related("store", "started_by", "closed_by").prefetch_related(
+            "lines__stock_item__drug", "lines__counted_by"
+        )
+        store = self.request.query_params.get("store")
+        if store:
+            qs = qs.filter(store_id=store)
+        return qs
+
+    def _detail(self, stock_take, code=status.HTTP_200_OK):
+        return Response(
+            StockTakeSerializer(self.get_queryset().get(pk=stock_take.pk)).data, status=code
+        )
+
+    @action(detail=False, methods=["post"])
+    def start(self, request):
+        _require_stock_manager(request.user)
+        store = Store.objects.filter(pk=str(request.data.get("store") or "")).first()
+        if store is None:
+            raise ValidationError({"store": "Choose a store."})
+        stock_take, created = stocktake.start(
+            store=store,
+            user=request.user,
+            organization=request.user.organization,
+            note=str(request.data.get("note") or "").strip(),
+        )
+        return self._detail(stock_take, status.HTTP_201_CREATED if created else status.HTTP_200_OK)
+
+    @action(detail=True, methods=["post"])
+    def count(self, request, pk=None):
+        _require_stock_manager(request.user)
+        stock_take = self.get_object()
+        batch = DrugStockItem.objects.filter(pk=str(request.data.get("stock_item") or "")).first()
+        if batch is None:
+            raise ValidationError({"stock_item": "Choose a batch."})
+        try:
+            counted = int(request.data.get("counted"))
+        except (TypeError, ValueError):
+            counted = -1
+        if counted < 0 or counted > 1_000_000:
+            raise ValidationError({"counted": "Enter the number counted (0 or more)."})
+        line = stocktake.count(
+            stock_take=stock_take,
+            stock_item=batch,
+            counted=counted,
+            user=request.user,
+            note=str(request.data.get("note") or "").strip()[:255],
+        )
+        return Response(StockTakeLineSerializer(line).data)
+
+    @action(detail=True, methods=["post"])
+    def finalise(self, request, pk=None):
+        _require_stock_manager(request.user)
+        stock_take = self.get_object()
+        result = stocktake.finalise(stock_take=stock_take, user=request.user)
+        data = StockTakeSerializer(self.get_queryset().get(pk=stock_take.pk)).data
+        data["result"] = {
+            "corrected": len(result["applied"]),
+            "unchanged": len(result["unchanged"]),
+            "not_counted": [
+                {"stock_item": str(b.id), "drug_name": str(b.drug), "batch_number": b.batch_number}
+                for b in result["not_counted"]
+            ],
+        }
+        return Response(data)
+
+    @action(detail=True, methods=["post"])
+    def cancel(self, request, pk=None):
+        _require_stock_manager(request.user)
+        stock_take = stocktake.cancel(
+            stock_take=self.get_object(), user=request.user, reason=request.data.get("reason")
+        )
+        return self._detail(stock_take)
 
 
 class ProductIngredientViewSet(mixins.CreateModelMixin, viewsets.ReadOnlyModelViewSet):

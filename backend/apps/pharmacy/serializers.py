@@ -7,6 +7,8 @@ from .models import (
     StockAdjustment,
     StockMovement,
     StockReceipt,
+    StockTake,
+    StockTakeLine,
     StockTransfer,
     Store,
     SupplierReturn,
@@ -367,4 +369,88 @@ class StockTransferSerializer(serializers.ModelSerializer):
             }
             for m in obj.movements.all()
             if m.movement_type == "TRANSFER_OUT"
+        ]
+
+
+class StockTakeLineSerializer(serializers.ModelSerializer):
+    drug_name = serializers.CharField(source="stock_item.drug.__str__", read_only=True)
+    batch_number = serializers.CharField(source="stock_item.batch_number", read_only=True)
+    expiry_date = serializers.DateField(source="stock_item.expiry_date", read_only=True)
+    difference = serializers.IntegerField(read_only=True)
+    counted_by_name = serializers.SerializerMethodField()
+
+    class Meta:
+        model = StockTakeLine
+        fields = [
+            "id",
+            "stock_item",
+            "drug_name",
+            "batch_number",
+            "expiry_date",
+            "expected",
+            "counted",
+            "difference",
+            "note",
+            "counted_by_name",
+            "counted_at",
+        ]
+
+    def get_counted_by_name(self, obj):
+        return _person(obj.counted_by)
+
+
+class StockTakeSerializer(serializers.ModelSerializer):
+    store_name = serializers.CharField(source="store.name", read_only=True)
+    status_label = serializers.CharField(source="get_status_display", read_only=True)
+    started_by_name = serializers.SerializerMethodField()
+    closed_by_name = serializers.SerializerMethodField()
+    lines = StockTakeLineSerializer(many=True, read_only=True)
+    to_count = serializers.SerializerMethodField()
+
+    class Meta:
+        model = StockTake
+        fields = [
+            "id",
+            "store",
+            "store_name",
+            "status",
+            "status_label",
+            "note",
+            "started_by_name",
+            "started_at",
+            "closed_by_name",
+            "closed_at",
+            "cancel_reason",
+            "lines",
+            "to_count",
+        ]
+
+    def get_started_by_name(self, obj):
+        return _person(obj.started_by)
+
+    def get_closed_by_name(self, obj):
+        return _person(obj.closed_by)
+
+    def get_to_count(self, obj):
+        """While counting: the store's batches with stock or already counted, WITHOUT
+        quantities, so the count is blind (the system figure shows once counted)."""
+        if obj.status != StockTake.STATUS_OPEN:
+            return []
+        from django.db.models import Q
+
+        counted = [line.stock_item_id for line in obj.lines.all()]
+        batches = (
+            DrugStockItem.objects.filter(store=obj.store)
+            .filter(Q(quantity_on_hand__gt=0) | Q(pk__in=counted))
+            .select_related("drug")
+            .order_by("drug__generic_name", "expiry_date")
+        )
+        return [
+            {
+                "stock_item": str(b.id),
+                "drug_name": str(b.drug),
+                "batch_number": b.batch_number,
+                "expiry_date": b.expiry_date,
+            }
+            for b in batches
         ]
