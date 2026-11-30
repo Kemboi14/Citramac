@@ -65,7 +65,12 @@ ATTENDANCE_OBSERVATION_SYSTEM = f"{CODESYSTEM_BASE}:group-session-observation"
 ATTENDANCE_OBSERVATION_CODE = "group-session-attendance"
 _NAMESPACE = uuid.UUID("5c3a1f0e-2b7d-4c8e-9a61-7d0e4b2f8a35")
 # CareTask.status → R4 Task.status (as the triage bundle, fhir._TASK_STATUS).
-_TASK_STATUS = {"INITIATED": "requested", "PENDING": "in-progress", "COMPLETED": "completed"}
+_TASK_STATUS = {
+    "INITIATED": "requested",
+    "PENDING": "in-progress",
+    "COMPLETED": "completed",
+    "CANCELLED": "cancelled",
+}
 
 
 def _id(kind, pk):

@@ -68,6 +68,8 @@ _ENCOUNTER_STATUS = {
     "IN_TRIAGE": "triaged",
     "COMPLETED": "finished",
     "RECHECK_COMPLETED": "finished",
+    # The episode closed before the triage was signed: the encounter is over.
+    "ENDED_UNSIGNED": "finished",
 }
 
 
@@ -81,7 +83,12 @@ def _episode_period(episode):
     )
 
 
-_TASK_STATUS = {"INITIATED": "requested", "PENDING": "in-progress", "COMPLETED": "completed"}
+_TASK_STATUS = {
+    "INITIATED": "requested",
+    "PENDING": "in-progress",
+    "COMPLETED": "completed",
+    "CANCELLED": "cancelled",
+}
 
 
 def _local(valueset, code, display=None):

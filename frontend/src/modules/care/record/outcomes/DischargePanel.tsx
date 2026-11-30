@@ -101,6 +101,16 @@ export function DischargePanel({
   }
 
   const items = checklist?.items ?? [];
+  const work = overview.episode.open_work;
+  const endsWork = work
+    ? [
+        work.open_tasks > 0 &&
+          `${work.open_tasks} open task${work.open_tasks === 1 ? "" : "s"} will be cancelled`,
+        work.unsigned_triages > 0 &&
+          `${work.unsigned_triages === 1 ? "the unsigned triage" : `${work.unsigned_triages} unsigned triages`} will be closed unsigned`,
+        work.draft_care_plan && "the unsigned care plan stays an unsigned draft",
+      ].filter((line): line is string => Boolean(line))
+    : [];
   const complete = items.length > 0 && items.every((i) => i.ok);
   const answers = checklist?.answers ?? {};
   const editable = checklist?.source === "episode";
@@ -292,17 +302,30 @@ export function DischargePanel({
             : "Complete the discharge checklist before recording a planned discharge — or choose another outcome."}
         </p>
       )}
+      {endsWork.length > 0 && (
+        <p className="mt-2 text-[12px] text-ink-700">
+          Recording the outcome ends this episode&rsquo;s open work: {endsWork.join("; ")}. Signed
+          records are not changed.
+        </p>
+      )}
       <button
         type="button"
         className={`${BTN} mt-3`}
         disabled={busy || (planned && !complete) || (!planned && !reason.trim())}
-        onClick={() =>
-          accessToken &&
+        onClick={() => {
+          if (!accessToken) return;
+          if (
+            endsWork.length > 0 &&
+            !window.confirm(
+              `Record the outcome and end the episode's open work?\n\n• ${endsWork.join("\n• ")}`,
+            )
+          )
+            return;
           void run(
             () => closeEpisode(accessToken, patientId, { outcome, destination, reason }),
             "Couldn't record the outcome.",
-          )
-        }
+          );
+        }}
       >
         Record episode outcome
       </button>

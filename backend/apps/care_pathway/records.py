@@ -359,6 +359,7 @@ def save_discharge_answers(patient, user, data):
 
 
 @transaction.atomic
+@transaction.atomic
 def close_episode(patient, user, outcome, destination="", reason=""):
     if outcome not in dict(EpisodeOutcome.OUTCOME_CHOICES):
         raise ValidationError({"outcome": "Choose how the episode ended."})
@@ -397,6 +398,9 @@ def close_episode(patient, user, outcome, destination="", reason=""):
         recorded_by=user,
     )
     episode.transition("finished", user)
+    from . import episode_close
+
+    episode_close.end_open_work(episode, user, episode_close.reason_for(record))
     if outcome == "PLANNED":
         generate_follow_ups(patient, user, episode)
     return record

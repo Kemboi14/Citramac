@@ -127,7 +127,7 @@ def previous_episodes(patient):
 
 
 def overview(patient):
-    from . import services
+    from . import episode_close, services
 
     episode = services.open_episode_for(patient)
     latest = EpisodeOfCare.objects.filter(patient=patient).order_by("-period_start").first()
@@ -139,6 +139,8 @@ def overview(patient):
         "discharge_measures_due": discharge_measures_due(patient),
         "episode": {
             "open": episode is not None,
+            # What recording the outcome will end (episode_close.py), shown first.
+            "open_work": episode_close.open_work(episode) if episode else None,
             "outcome": (
                 {
                     "outcome": outcome.outcome,
