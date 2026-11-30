@@ -915,3 +915,33 @@ class StockPrintTests(PharmacyFixture, APITestCase):
         self.assertEqual(
             self.client.get(url, {"store": str(self.store.id)}, **other).status_code, 403
         )
+
+
+class DispenseChargeTests(PharmacyFixture, APITestCase):
+    def test_each_dispense_of_a_cleared_order_is_charged_at_the_linked_line(self):
+        from apps.care_pathway.models import BillingService, ChargeItem
+
+        with platform_admin_context():
+            Patient.objects.filter(pk=self.patient.pk).update(payer="WAIVER")
+            line = BillingService.objects.create(
+                organization=self.org,
+                name="Fluoxetine 20mg",
+                category="Medication",
+                rate="10.00",
+                drug=self.drug,
+            )
+        response = self.client.post(
+            reverse("pharmacy-dispense-list"),
+            {
+                "prescription_item": str(self.prescription_item.id),
+                "store": str(self.store.id),
+                "quantity_dispensed": 7,
+            },
+            format="json",
+            **self.auth,
+        )
+        self.assertEqual(response.status_code, 201, response.data)
+        with platform_admin_context():
+            charges = list(ChargeItem.objects.filter(patient=self.patient))
+        self.assertEqual(sorted(c.quantity for c in charges), [2, 5])  # one per batch taken
+        self.assertTrue(all(c.service_id == line.id and c.dispense_record_id for c in charges))

@@ -49,8 +49,9 @@ class CostCenterReportView(APIView):
 
 class OrdersAwaitingPaymentView(APIView):
     """GET billing/orders-awaiting-payment/ — medication and lab orders the
-    pharmacy or lab can't hand over yet (apps.billing.order_payments). Finance
-    staff and clinicians can read it; only finance adds an order to a bill."""
+    pharmacy or lab can't hand over yet, and those handed over with no charge
+    (apps.billing.order_payments). Finance, clinical, pharmacy and lab staff
+    can read it; only finance adds to a bill."""
 
     def get(self, request):
         from apps.accounts.access import has_permission
@@ -67,7 +68,9 @@ class OrdersAwaitingPaymentView(APIView):
             raise PermissionDenied(
                 "Only finance, clinical, pharmacy or lab staff can see this list."
             )
-        return Response({"orders": order_payments.awaiting()})
+        return Response(
+            {"orders": order_payments.awaiting(), "not_charged": order_payments.not_charged()}
+        )
 
 
 class OrderAddToBillView(APIView):
@@ -88,6 +91,7 @@ class OrderAddToBillView(APIView):
                 pk,
                 request.data.get("service"),
                 request.data.get("quantity", 1),
+                remember=bool(request.data.get("remember")),
             ),
             status=status.HTTP_201_CREATED,
         )

@@ -613,7 +613,7 @@ class DispenseRecordViewSet(NoHardDeleteMixin, viewsets.ModelViewSet):
             )
 
         try:
-            require_clearance(prescription_item=prescription_item)
+            clearance = require_clearance(prescription_item=prescription_item)
         except BillingNotCleared as exc:
             return payment_required(exc)
 
@@ -641,6 +641,10 @@ class DispenseRecordViewSet(NoHardDeleteMixin, viewsets.ModelViewSet):
             )
             for batch, taken in consumed
         ]
+        # A cleared order is charged per dispense at its linked tariff line.
+        from apps.billing.order_payments import charge_dispense
+
+        charge_dispense(request.user, prescription_item, records, clearance)
         return Response(
             DispenseRecordSerializer(records, many=True).data, status=status.HTTP_201_CREATED
         )

@@ -19,7 +19,7 @@ from .gate import order_clearance, payer_clearance
 from .models import PaymentOverride
 
 
-class OrderPaymentTests(APITestCase):
+class OrderPaymentFixture(APITestCase):
     def setUp(self):
         from apps.care_pathway.models import BillingService
         from apps.dha_interop.models import LoincCodeIndex
@@ -84,6 +84,8 @@ class OrderPaymentTests(APITestCase):
         with platform_admin_context():
             return order_clearance(lab_order=LabOrder.objects.get(pk=order_id))
 
+
+class OrderPaymentTests(OrderPaymentFixture):
     def test_ordering_is_never_blocked_and_collection_waits_for_payment(self):
         order_id = self.order_lab()
         refused = self.collect(order_id)
@@ -215,3 +217,76 @@ class OrderPaymentTests(APITestCase):
             ).status_code,
             403,
         )
+
+
+class ChargeOnHandoverTests(OrderPaymentFixture):
+    """Cleared orders are charged when handed over, at the linked tariff line."""
+
+    def setUp(self):
+        super().setUp()
+        with platform_admin_context():
+            Patient.objects.filter(pk=self.patient.pk).update(payer="WAIVER")
+
+    def charges(self):
+        from apps.care_pathway.models import ChargeItem
+
+        with platform_admin_context():
+            return list(ChargeItem.objects.filter(patient=self.patient))
+
+    def test_a_collected_sample_is_charged_at_the_linked_line(self):
+        with platform_admin_context():
+            type(self.glucose).objects.filter(pk=self.glucose.pk).update(lab_test=self.loinc)
+        order_id = self.order_lab()
+        self.assertEqual(self.collect(order_id).status_code, 201)
+        [charge] = self.charges()
+        self.assertEqual((str(charge.lab_order_id), charge.service_id), (order_id, self.glucose.id))
+        self.assertEqual(str(charge.unit_price), "500.00")
+
+    def test_without_a_link_it_is_listed_and_the_cashier_can_teach_the_line(self):
+        first = self.order_lab()
+        self.collect(first)
+        self.assertEqual(self.charges(), [])
+        listed = self.client.get(
+            reverse("billing-orders-awaiting-payment"), **self.auth(self.cashier)
+        ).data["not_charged"]
+        self.assertEqual([(r["kind"], r["id"]) for r in listed], [("lab", first)])
+        added = self.client.post(
+            reverse("billing-order-add-to-bill", args=["lab", first]),
+            {"service": str(self.glucose.id), "quantity": 1, "remember": True},
+            format="json",
+            **self.auth(self.cashier),
+        )
+        self.assertEqual(added.status_code, 201, added.data)
+        with platform_admin_context():
+            self.glucose.refresh_from_db()
+        self.assertEqual(self.glucose.lab_test_id, self.loinc.code)
+        second = self.order_lab()
+        self.collect(second)
+        self.assertEqual(len(self.charges()), 2)  # the next one charged automatically
+        self.assertEqual(
+            self.client.get(
+                reverse("billing-orders-awaiting-payment"), **self.auth(self.cashier)
+            ).data["not_charged"],
+            [],
+        )
+
+    def test_a_self_pay_order_paid_upfront_is_not_charged_twice(self):
+        from apps.insurance_claims import workspace
+
+        with platform_admin_context():
+            Patient.objects.filter(pk=self.patient.pk).update(payer="SELF_PAY")
+            type(self.glucose).objects.filter(pk=self.glucose.pk).update(lab_test=self.loinc)
+            self.patient.refresh_from_db()
+        order_id = self.order_lab()
+        self.client.post(
+            reverse("billing-order-add-to-bill", args=["lab", order_id]),
+            {"service": str(self.glucose.id)},
+            **self.auth(self.cashier),
+        )
+        with platform_admin_context():
+            workspace.issue_invoice(self.cashier, self.patient)
+            workspace.record_payment(
+                self.cashier, self.patient, {"method": "CASH", "amount": "500"}
+            )
+        self.assertEqual(self.collect(order_id).status_code, 201)
+        self.assertEqual(len(self.charges()), 1)
