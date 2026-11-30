@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Check, ChevronDown, Pencil, Trash2, X } from "lucide-react";
+import { Check, ChevronDown, Pencil, Trash2, UserCheck, X } from "lucide-react";
 import { ConfirmDialog } from "../../../../components/ConfirmDialog";
 import { RowActionsMenu, type RowAction } from "../../../../components/RowActionsMenu";
 import { useAuth } from "../../../../auth/useAuth";
@@ -17,6 +17,8 @@ import { errorText } from "../../triage/helpers";
 import { BTN, BTN_GHOST, BTN_SM, FIELD_LABEL, INPUT } from "../../shared/styles";
 import { ErrorNote, Tag } from "../../shared/ui";
 import { formatDate } from "../../shared/format";
+import { DeliveryEditor, DeliverySummary } from "./DeliveryEditor";
+import { GoalsSection } from "./GoalsSection";
 
 const PRIORITY_ORDER: PlanPriority[] = ["RED", "ORANGE", "YELLOW", "GREEN"];
 const PRIORITY_LABEL: Record<PlanPriority, string> = {
@@ -103,6 +105,8 @@ export function DecisionsTab({
   const [busy, setBusy] = useState(false);
   const [removing, setRemoving] = useState<Row | null>(null);
   const [removeError, setRemoveError] = useState<string | null>(null);
+  // The action whose goals and responsible clinician are being edited.
+  const [delivering, setDelivering] = useState<string | null>(null);
 
   async function call(work: () => Promise<PlanWorkspace>, failure: string) {
     setError(null);
@@ -165,9 +169,12 @@ export function DecisionsTab({
     rank(a.act?.priority || a.recommended) - rank(b.act?.priority || b.recommended);
 
   const toDecide = recRows.filter((r) => !r.act).sort(byPriority);
-  const inPlan = [...recRows, ...addedRows]
+  const planned = [...recRows, ...addedRows]
     .filter((r) => r.act && r.act.decision !== "DECLINED")
     .sort(byPriority);
+  // Completed actions fold away below the open ones, as in Interventions.
+  const inPlan = planned.filter((r) => r.act?.status !== "COMPLETED");
+  const completed = planned.filter((r) => r.act?.status === "COMPLETED");
   const declined = recRows.filter((r) => r.act?.decision === "DECLINED");
   const addable = ws.other_actions.filter((o) => !acted(o.key));
 
@@ -280,6 +287,14 @@ export function DecisionsTab({
     }
     const signed = Boolean(act?.due_at);
     const out: RowAction[] = [
+      {
+        label: "Goals & who delivers",
+        icon: <UserCheck aria-hidden className="h-4 w-4 text-ink-500" />,
+        onSelect: () => {
+          setEditor(null);
+          setDelivering(row.key);
+        },
+      },
       {
         label: "Edit",
         icon: <Pencil aria-hidden className="h-4 w-4 text-ink-500" />,
@@ -444,13 +459,15 @@ export function DecisionsTab({
     const status =
       state === "declined"
         ? "Declined"
-        : act?.triage_tasks?.length
-          ? "Started at triage"
-          : act?.decision === "ADDED"
-            ? "Added by clinician"
-            : act?.decision === "MODIFIED" && row.recommended
-              ? `Changed from ${PRIORITY_LABEL[row.recommended]}`
-              : "Recommended";
+        : act?.status === "COMPLETED"
+          ? "Completed"
+          : act?.triage_tasks?.length
+            ? "Started at triage"
+            : act?.decision === "ADDED"
+              ? "Added by clinician"
+              : act?.decision === "MODIFIED" && row.recommended
+                ? `Changed from ${PRIORITY_LABEL[row.recommended]}`
+                : "Recommended";
     const hasDetails =
       row.why.length > 0 ||
       Boolean(act?.triage_tasks?.length) ||
@@ -502,6 +519,16 @@ export function DecisionsTab({
             />
           </button>
         </div>
+        {state === "plan" && act && delivering !== row.key && <DeliverySummary act={act} ws={ws} />}
+        {state === "plan" && act && delivering === row.key && (
+          <DeliveryEditor
+            patientId={patientId}
+            act={act}
+            ws={ws}
+            onChange={onChange}
+            onClose={() => setDelivering(null)}
+          />
+        )}
         {open && (
           <div className="flex flex-col gap-1 bg-surface-bg px-4 pb-3 pt-2 text-[12.5px]">
             {row.why.map((w) => (
@@ -543,11 +570,11 @@ export function DecisionsTab({
     <div className="flex flex-col gap-7">
       <ErrorNote>{error}</ErrorNote>
       {ws.carried_scores.length > 0 && (
-        <section aria-labelledby="plan-scores">
-          <h3 id="plan-scores" className={`${SECTION_TITLE} mb-2`}>
-            Assessment results — carried automatically
-          </h3>
-          <ul className="flex flex-wrap gap-1.5">
+        <details className="max-w-[880px]">
+          <summary className="cursor-pointer text-[12.5px] font-semibold text-ink-500 hover:text-ink-900">
+            Assessment results ({ws.carried_scores.length})
+          </summary>
+          <ul className="mt-2 flex flex-wrap gap-1.5">
             {ws.carried_scores.map((c) => (
               <li
                 key={c.instrument}
@@ -561,8 +588,10 @@ export function DecisionsTab({
               </li>
             ))}
           </ul>
-        </section>
+        </details>
       )}
+
+      <GoalsSection patientId={patientId} ws={ws} onChange={onChange} disabled={disabled} />
 
       {toDecide.length > 0 && (
         <section aria-labelledby="plan-to-decide">
@@ -600,10 +629,20 @@ export function DecisionsTab({
         </div>
         {inPlan.length === 0 ? (
           <p className="max-w-[880px] rounded-xl border border-dashed border-surface-border px-4 py-5 text-center text-[13px] text-ink-500">
-            No actions yet. Accept a recommendation or add an action below.
+            {completed.length
+              ? "Every action in the plan is completed."
+              : "No actions yet. Accept a recommendation or add an action below."}
           </p>
         ) : (
           <ul className={LIST}>{inPlan.map((r) => renderRow(r, "plan"))}</ul>
+        )}
+        {completed.length > 0 && (
+          <details className="mt-2 max-w-[880px]">
+            <summary className="cursor-pointer text-[12.5px] font-semibold text-ink-500 hover:text-ink-900">
+              Completed ({completed.length})
+            </summary>
+            <ul className={`${LIST} mt-2`}>{completed.map((r) => renderRow(r, "plan"))}</ul>
+          </details>
         )}
         {!disabled && addable.length > 0 && (
           <div className="mt-3">

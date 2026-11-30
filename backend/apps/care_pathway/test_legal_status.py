@@ -399,8 +399,9 @@ class InvoluntaryTests(LegalStatusTestCase):
         )
         from datetime import datetime
 
-        effective, expiry = datetime.fromisoformat(ls["effective_from"]), datetime.fromisoformat(
-            ls["max_expiry_at"]
+        effective, expiry = (
+            datetime.fromisoformat(ls["effective_from"]),
+            datetime.fromisoformat(ls["max_expiry_at"]),
         )
         self.assertLessEqual(expiry, legal_status.add_months(effective, 6))
         self.assertGreater(expiry, effective + timedelta(days=170))

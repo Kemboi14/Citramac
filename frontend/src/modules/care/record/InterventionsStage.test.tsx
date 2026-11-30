@@ -21,6 +21,8 @@ vi.mock("../../../lib/carePathwayApi", () => ({
 const carePlanWorkspace = (
   note: { id: string; text: string; author: string; at: string } | null = null,
 ) => ({
+  episode_open: true,
+  episode_ended_at: null,
   has_plan: true,
   plan_signed: false,
   actions: [

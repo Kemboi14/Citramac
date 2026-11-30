@@ -541,7 +541,7 @@ def _risk_safety(safety, detections, resolutions, context):
         for d in reviewed:
             r = resolutions[d["key"]]
             lines.append(
-                f"- \"{d['passage']}\" — {r.get('reason') or 'reviewed by ' + str(r.get('by') or 'the clinician')}"
+                f'- "{d["passage"]}" — {r.get("reason") or "reviewed by " + str(r.get("by") or "the clinician")}'
             )
     return "\n".join(lines)
 
@@ -666,7 +666,7 @@ def organize(
     interventions = _join(approaches, work)
 
     reported4, observed4 = split_attribution(text["q4"], cue_terms)
-    legacy = [f"Goal \"{link['goal']}\": {link['statement']}" for link in confirmed_links]
+    legacy = [f'Goal "{link["goal"]}": {link["statement"]}' for link in confirmed_links]
     measured = (
         [f"{measure['name']} total {measure['total']} (recorded through the outcome store)"]
         if measure

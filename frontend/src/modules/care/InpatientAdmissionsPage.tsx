@@ -97,6 +97,8 @@ const SHOWN_FIELDS = new Set([
   "bed",
   "next_of_kin_notification",
   "next_of_kin_notes",
+  "care_plan",
+  "plan_override_reason",
 ]);
 
 function serverFieldErrors(fields: Record<string, unknown> | undefined): FieldErrors {
@@ -252,6 +254,9 @@ export function InpatientAdmissionsPage() {
   const [isSaving, setIsSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [fieldErrors, setFieldErrors] = useState<FieldErrors>({});
+  // Rule 8: a planned admission needs a signed care-plan decision; an admitting
+  // officer may admit without one, with a reason (care_pathway.admission_gate).
+  const [planOverride, setPlanOverride] = useState("");
   const [success, setSuccess] = useState<string | null>(null);
 
   const formRef = useRef<HTMLElement>(null);
@@ -418,7 +423,8 @@ export function InpatientAdmissionsPage() {
         consultant: form.consultant || null,
         primary_care_team: form.teamName.trim(),
         ...admissionExtras(form),
-      });
+        ...(planOverride.trim() ? { plan_override_reason: planOverride.trim() } : {}),
+      } as Parameters<typeof admitPatient>[1]);
       const name = admission.patient_name || form.clientText;
       setSuccess(`${name} admitted to ${bedLabel(bedsById.get(form.bed), wardsById)}.`);
       bannerRequest.current += 1;
@@ -667,6 +673,26 @@ export function InpatientAdmissionsPage() {
               </Field>
             </fieldset>
             <div className="mt-4 flex flex-col gap-3">
+              {(fieldErrors.care_plan || fieldErrors.plan_override_reason) && (
+                <Callout tone="warning">
+                  <p className="text-[13px]">
+                    {fieldErrors.plan_override_reason ?? fieldErrors.care_plan}
+                  </p>
+                  {fieldErrors.plan_override_reason && (
+                    <label className="mt-2 flex flex-col gap-1.5">
+                      <span className="text-xs font-semibold uppercase tracking-wide text-ink-700">
+                        Reason for admitting before the care plan is signed
+                      </span>
+                      <textarea
+                        className="rounded-sm border border-surface-border bg-surface-card px-3 py-2 text-sm"
+                        rows={2}
+                        value={planOverride}
+                        onChange={(e) => setPlanOverride(e.target.value)}
+                      />
+                    </label>
+                  )}
+                </Callout>
+              )}
               <ErrorNote>{saveError}</ErrorNote>
               {success && (
                 <Callout tone="success" role="status">

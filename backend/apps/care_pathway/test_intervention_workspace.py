@@ -159,6 +159,8 @@ class InterventionWorkspaceTests(CarePlanTestCase):
                 "modules",
                 "context",
                 "scheduled_sessions",
+                "episode_open",
+                "episode_ended_at",
             },
         )
         self.assertFalse(data["plan_signed"])

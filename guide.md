@@ -1866,3 +1866,200 @@ never charged, so nothing an insured, inpatient or waiver client received reache
 Not clinical data capture; FHIR unchanged (a charge is the existing ChargeItem mapping, not
 emitted). Reversibility: cheap — additive fields; a charge can be voided as any other.
 
+### 2026-11-27 — care plan goals; one responsible clinician per action
+
+On the owner's decision of 2026-11-27 (mapping confirmed before building, §7), after a gap review
+against the "Care Plan, Interventions and Clinician Assignment" design. This reverses item 5 of
+2026-11-18 ("goals are no longer captured"): the care plan states what the client should achieve,
+and every action says which goal it serves and who delivers it.
+
+1. **Goals** (`care_pathway.CarePlanGoal`, `care_plan_delivery.py`). Each goal has an area from the
+   served `care-plan-goal-category` value set, the clinician's description, an optional expected
+   outcome and a target date. A draft goal can be edited or removed. A goal signed into a plan version
+   is never edited: it is ended with a coded outcome (`care-plan-goal-outcome`) and a reason, and a
+   new goal is added. The old `CarePlan.goals` / `goal_items` stay as they were and are no longer
+   written.
+2. **Who delivers each action.** `CarePlanActivity` names the goals it works towards (one or more),
+   **one responsible clinician**, others taking part, a frequency (`care-plan-frequency`) and
+   optionally the number of sessions planned. Being on the care team does not make anyone
+   responsible for an action.
+3. **Scope of practice.** The responsible clinician must be clinical staff at the episode's branch
+   who holds what the action needs: a prescriber (`clinical.medication.prescribe`) for psychiatric
+   and medical review, `clinical.psychotherapy.deliver` for psychological therapy and family
+   intervention, `clinical.care.record` otherwise (`care_plan_delivery.SCOPE`). The picker offers
+   only those people and the server refuses anyone else.
+4. **Signing** now needs at least one goal, and every catalogue action linked to a live goal with an
+   eligible responsible clinician. The signed version records the goals and who delivers what.
+   Signing gives the action's unassigned checklist steps to its responsible clinician. A Section N
+   task's assignee becomes responsible for the action it starts.
+5. **Reassignment.** Before signing, whoever may write the plan sets it. A signed action is
+   reassigned only by the episode's care coordinator, a holder of `clinical.care_team.assign` or the
+   Org Admin, with a reason. Its open checklist steps move with it. Every change to goals or
+   assignment is an audit event (`CARE_PLAN_GOAL_*`, `CARE_PLAN_ACTION_ASSIGNED`), and the new
+   clinician is told in-app.
+
+FHIR R4 (not emitted yet): a goal is a `Goal` (subject = the patient, category, description,
+`target.dueDate`, lifecycleStatus), referenced from `CarePlan.goal`. An action is a
+`CarePlan.activity` whose `detail.goal` names its Goals, `detail.performer` the responsible clinician
+then the participants, and `detail.scheduledTiming` the frequency. VERIFY: SNOMED CT codes for the
+goal categories before any are emitted. Until then they are local codes.
+
+Reversibility: cheap. Additive (migration `care_pathway 0070`). Plans signed before today have no
+goals and keep their versions. Their next signature needs goals.
+
+**Phase 2, same day — the work reaches the person responsible.**
+
+6. **My Tasks** lists every open action of a signed plan, in an open episode, that the clinician is
+   responsible for ("You are responsible"), with its goals. It opens the Interventions module that
+   delivers the action. The dashboard's My work shows "Interventions I'm responsible for": to start,
+   in progress (at least one delivery recorded) and completed.
+7. **Interventions** shows each action's responsible clinician and goals on its row, and frequency
+   and sessions delivered of planned in its details.
+8. **Booking an action's sessions.** Any signed action with a responsible clinician can book a
+   session from its row in Interventions (`care_plan_delivery.book_session`). It is an Appointment
+   with that clinician, linked to the action (R4 `Appointment.basedOn` the CarePlan activity), reason
+   `CARE_PLAN_SESSION` (new `follow-up-reason` code, migration `care_pathway 0071`). It is idempotent
+   on `client_request_id`, goes through the existing appointment messages, and is audited
+   (`CARE_PLAN_SESSION_BOOKED`). Psychiatry and psychotherapy keep their own booking.
+
+Reversibility: cheap. Read-time views, plus appointments that can be cancelled as usual.
+
+**Phase 3, same day — review cycle and progress** (`care_plan_review.py`, migration
+`care_pathway 0072`).
+
+9. **Next review date.** A plan is signed only with a next review date after today
+   (`CarePlan.review_date`). From that date, "Care plan review due" is in My Tasks for the episode's
+   care coordinator, else whoever last signed the plan. Nothing is sent outside the app.
+10. **Review.** A clinician records the decision (served `care-plan-review-decision`: continue,
+    change, further assessment, prepare to close), a summary and the next review date
+    (`CarePlanReview`, append-only, `CARE_PLAN_REVIEWED` audit). A review never edits a signed
+    version: "change" is carried out by changing the plan and signing the next version, which keeps
+    the earlier ones.
+11. **Progress against a goal.** Any clinician records progress against a signed, open goal (served
+    `care-plan-goal-progress`: improving, no change, worsening, achieved, not assessed) with what it
+    is based on (`CarePlanGoalProgress`, append-only, `CARE_PLAN_GOAL_PROGRESS` audit). The latest
+    entry is shown as the goal's current progress, with its history beneath. Ending a goal is
+    unchanged.
+
+FHIR R4 (not emitted yet): a review is a `CarePlan.note` plus a `Provenance`; progress is
+`Goal.achievementStatus` over time. VERIFY: how the local progress codes map to HL7's
+goal-achievement codes before any are emitted.
+
+Reversibility: cheap. Additive. Plans signed before today have no review date and need one at
+their next signature.
+
+**Inpatient day and shift handover, same day** (mapping confirmed by the owner: per client;
+acknowledgement "as health system standards" — `apps/ipd_ward/handover.py`, migration
+`ipd_ward 0011`).
+
+12. **Shift handover, one client at a time** (`ShiftHandover`). The outgoing nurse writes SBAR
+    (Situation, Assessment and Recommendation required, Background optional) for a current
+    inpatient and shift, signs it, and names the incoming nurse from the branch's clinical staff
+    (never themselves). Licence check as for any clinical signature.
+13. **Acknowledgement.** Only the named incoming nurse acknowledges it, optionally noting questions
+    or the read-back. Signing does not wait for it, but an unacknowledged handover stays in the
+    incoming nurse's My Tasks. **VERIFY** with the nursing lead: this follows common practice for
+    structured handover (SBAR with acknowledgement / read-back). No Kenyan HMIS or regulator rule
+    was found, and none is cited.
+14. **Never edited.** A correction is a new handover for the same shift, with a reason, that
+    supersedes the old one. A superseded handover can't be acknowledged. Sign, correct and
+    acknowledge are audit events. The SBAR text (`sbar`) and the acknowledgement note reach the
+    audit trail only as fingerprints. The table is classified as a mental-health record.
+15. **Today** (Psychiatric Nursing): a read-time view of the client's day. It shows today's medicines
+    due and booked sessions in time order, and each open care-plan action with who delivers it.
+    Nothing is stored.
+
+FHIR R4 (not emitted yet): a handover is a `Communication` (subject = patient, encounter = the
+admission Encounter in its EpisodeOfCare, sender = outgoing nurse, recipient = incoming nurse,
+payload = the SBAR parts) with a `Provenance` for the signature and the acknowledgement. It is
+never sent to the SHR.
+
+Reversibility: cheap. Additive; no signed record changes. Existing nursing notes are unchanged.
+
+### 2026-11-27 (cont.) — closing the gaps against the care plan / interventions / assignment design
+
+On the owner's instruction ("do all of them"), with the mapping stated before building and
+confirmed ("continue"), §7. This adds the five items the earlier phases left open.
+
+1. **New intervention types.** These are care-plan catalogue actions: Psychoeducation (delivered
+   through Psychosocial support or Psychiatric nursing), Substance-use counselling (Psychosocial
+   support or Withdrawal management; needs `clinical.psychotherapy.deliver`) and Sleep and
+   functioning review (Psychiatric nursing or Appointments). Each is a `CarePlan.activity` with the
+   same goal and responsible-clinician rules. VERIFY: SNOMED CT codes before any is emitted.
+2. **Formulation and primary clinician on the plan.**
+   - The plan shows the formulation from the latest signed psychiatric assessment (read-time, with
+     author and date; it is amended there).
+   - When there is none, the clinician writes a short formulation on the plan
+     (`CarePlan.formulation`), signed with it. R4 `CarePlan.description`.
+   - A **primary clinician** (`CarePlan.primary_clinician`, a prescriber at the branch) is required
+     to sign (R4 `CarePlan.author`). It is audited `CARE_PLAN_PRIMARY_CLINICIAN_SET`.
+   - The care coordinator and care team are edited from the plan's Overview with the existing
+     component and permissions (one store: `EpisodeOfCare.careManager`, `CareTeamMembership`).
+3. **One page per intervention** (`/clinical/clients/<id>/actions/<key>`, GET
+   `care/clients/<id>/care-plan/actions/<key>/`, read-time, audited as a client-record read).
+   - It shows the client, the approved plan (version, primary clinician, coordinator, review date,
+     formulation), the goals it serves with their progress, what is expected (responsible, others,
+     frequency, sessions, instructions, checklist), previous deliveries, sessions and recent signed
+     notes (listed, not opened).
+   - It links to the module where the session is documented.
+   - Progress against a goal can be recorded there and tied to the clinician's own signed session
+     note (`CarePlanGoalProgress.source_note`).
+   - My Tasks opens this page for an intervention you are responsible for.
+4. **Admission decided at the care plan (rule 8)** (`care_pathway/admission_gate.py`).
+   - A planned admission needs the episode's care plan signed with "Inpatient admission /
+     residential care" accepted.
+   - It goes ahead without one (rule 7, care never delayed) when the admission is an emergency
+     (priority EMERGENCY or clinical priority RED), when it is involuntary (admission type or the
+     episode's active legal status), or when an admitting officer (`clinical.admitting_officer`)
+     gives a written reason.
+   - In those cases the action is added to the draft plan for its next signature, and
+     `ADMISSION_WITHOUT_SIGNED_PLAN` records the basis and reason.
+   - Past admissions are untouched.
+5. **Inpatient day** (`ipd_ward/ward_day.py`, migration `ipd_ward 0012`).
+   - **Nurse per shift** (`ShiftAssignment`, R4 `CareTeam.participant` with the shift as period): a
+     change ends the old row and adds a new one. The next shift's nurse is offered as the handover
+     receiver.
+   - **Scheduled ward activities** (`WardActivity`, R4 `Task`): time, activity (served
+     `ward-activity`), assigned clinician (in scope for the linked care-plan action) and the action.
+     They are marked done, not done or cancelled, with a reason for the last two. What was done is
+     documented in the delivering module, so there is no second clinical store. Today's activities
+     are in the assignee's My Tasks. Both tables are classified as mental-health records, and every
+     change is audited.
+
+Reversibility: cheap. Additive (migrations `care_pathway 0073`, `ipd_ward 0012`); no signed record
+changes. The admission rule is a validation only and is removed by reverting `admission_gate`.
+Plans signed before today need a primary clinician at their next signature.
+
+6. **Completing an action** (POST `care/clients/<id>/care-plan/actions/<key>/complete/`,
+   `care_plan_delivery.complete_action`).
+   - **Complete this action** on the intervention page closes any signed action with a summary of
+     what was achieved. It is used by the responsible clinician, the primary clinician, the care
+     coordinator or a care-team assigner.
+   - It is needed because a psychotherapy or family-therapy delivery is a signed session note,
+     which never completes an action.
+   - The summary is a signed care-plan note on the action (the existing store). Open checklist steps
+     and triage tasks close with it, and it is audited as `CARE_PLAN_ACTION_COMPLETED`.
+   - R4: `CarePlan.activity.detail.status` `completed`.
+   - When every planned session has been delivered, Interventions says so and stops offering
+     booking, but never closes the action by itself.
+   - Completing the **last open action for a goal** asks for that goal's outcome in the same form
+     (Achieved, Partly achieved, Not achieved, No longer relevant, or Keep the goal open), and
+     ends the goal with it. A finished plan never leaves goals silently open.
+
+7. **Modules communicate** (owner: "this is a system and things should be communicating").
+   - A delivery recorded from a module (a signed psychotherapy or family-session note, a
+     psychiatry or withdrawal workflow) links itself to the client's one open, signed action that
+     the module delivers (`care_plan_delivery.action_for_module`). It is never guessed when there
+     are two, never done for group entries, and never overrides a clinician who chose "Not linked"
+     in the delivery form.
+   - An action with planned sessions completes itself when that many deliveries are recorded. Its
+     tasks and My Tasks entry close, and it is audited with the basis.
+   - A signed goal whose actions are all completed appears in the primary clinician's (else the
+     coordinator's) My Tasks as "Record the outcome of goal …". The outcome is clinical, so it is
+     asked, never set.
+   - When every action and goal is done, the same person sees "Ready for discharge — record the
+     episode outcome", linking to Outcomes.
+
+Not built, by design: Outpatient / Inpatient tabs on the care-plan screen (one job per screen —
+the inpatient parts stay in their own modules, linked from the plan and the intervention page);
+CP- / INT- reference numbers (the plan's version and the action name identify them).

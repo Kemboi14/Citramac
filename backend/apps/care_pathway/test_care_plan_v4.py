@@ -31,7 +31,9 @@ class V4TestCase(CarePlanTestCase):
             reverse(name, args=args or [self.pid]), body, format="json", **self.auth
         )
 
-    def confirm(self, **body):
+    def confirm(self, fill=True, **body):
+        if fill:
+            self.fill_delivery()
         return self.client.post(
             reverse("care-plan-confirm", args=[self.pid]), body, format="json", **self.auth
         )
