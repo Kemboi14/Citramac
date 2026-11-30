@@ -1636,3 +1636,54 @@ Inventory, not patient data: no FHIR resource, no `EpisodeOfCare` hook. Migratio
 Still not done: stock transfers between stores and stock-takes (a count is recorded today as one
 count correction per batch). Adjustments carry no second-person approval; add one if the owner
 wants it for large or controlled-drug adjustments.
+
+### 2026-11-30 — drug coding from Kenya Core; ingredients recorded by the pharmacist
+
+On the owner's decision of 2026-11-30 (mapping confirmed before building, §7; option (a)), this
+closes the open "drug coding from Kenya Core" item from 2026-11-06.
+
+1. **Source.** Kenya Core 1.0.0's `generic-products-cs` (3,019 products, e.g. `GE10410` "Fluoxetine
+   20 mg Oral Capsule") and `active-components-cs` (2,632 ingredients, e.g. `AC11351` "Fluoxetine"),
+   read from the vendored package by migration `dha_interop 0011` — nothing typed in. The drug index
+   (`NationalDrugIndex`) now has a `kind`: PRODUCT, INGREDIENT or LOCAL, with the CodeSystem URL and
+   version for the first two. Entries that were already there stay LOCAL ("not nationally coded"),
+   because signed prescriptions and stock point at them; none is matched to a national code by name.
+2. **Prescribing** chooses a national product. A medicine with no national product is prescribed by
+   ingredient, with strength and form in the dose. The package has no product for disulfiram,
+   acamprosate or biperiden, so the medicine can't be restricted to products. Search matches every
+   word, national products first. Stock receiving offers products and local entries only.
+3. **Allergies** are coded by ingredient (`AllergyRecord.substance_code`, `client_registry 0030`), on
+   the intake allergy record: "Code to ingredient". Existing and triage-reported allergies stay as
+   text and show "Not coded" until a clinician codes them; a drug class (e.g. sulfonamides) has no
+   ingredient code and stays text.
+4. **Ingredients of a product** (Pharmacy → Medicine ingredients, `pharmacy.ProductIngredient`,
+   `pharmacy 0006`, RLS). Kenya Core's product codes don't carry their ingredients, so the pharmacist
+   (`pharmacy.dispense`, or an Org Admin) records them once per product for the organisation; the
+   page lists medicines stocked or prescribed here that have none. A link is removed with a reason,
+   never edited or deleted; every change is audited.
+5. **Allergy check at prescribing** (`interventions.prescribing_checks`): a coded allergy matches by
+   ingredient code (the medicine is that ingredient, or is linked to it), and the name match is kept,
+   so no check is lost. Each match says which way it matched. "Not checked" now also says when a
+   medicine's ingredients aren't recorded, or allergies aren't coded, so the match was by name only.
+6. **FHIR.** `MedicationRequest.medicationCodeableConcept` carries the Kenya Core product or
+   ingredient code with its CodeSystem and version (base R4: Kenya Core has no MedicationRequest
+   profile); a local entry stays under `urn:citramac:national-drug-index`. The record-copy
+   AllergyIntolerance carries the ingredient coding when coded, and now also `clinicalStatus` and
+   `verificationStatus` (from hl7.fhir.r4.core 4.0.1) — it had neither, which fails base R4 invariant
+   ait-1; HL7's validator found it. Examples in `dha_interop/fhir_examples/` (medication by product,
+   by ingredient only, coded allergy, uncoded drug-class allergy) pass HL7's validator against the
+   vendored package; `pharmacy/test_drug_coding.py` is in CI's conformance step and checks every Kenya
+   Core drug coding in every example against the package.
+7. **Not changed:** the SHR still sends no medications or allergies (2026-10-23).
+
+Open for the owner:
+- Kenya Core's AllergyIntolerance profile also needs `criticality` (low / high / unable to assess),
+  which is not captured. It is not inferred from severity, so allergies are emitted as base R4, not
+  against that profile. Capturing criticality is a clinical decision.
+- SNOMED CT: Kenya is not a SNOMED International member (snomed.org/members, checked 2026-11-30);
+  use needs an annual licence through SNOMED's MLDS. Every SNOMED CT VERIFY stays open until then.
+- LOINC: waiting for the LOINC Table File from loinc.org (needs the owner's sign-in and licence
+  acceptance). The 10-code LOINC stub (`dha_interop 0003`) is still in place.
+
+Reversibility: cheap. Additive. Signed prescriptions and allergy records are unchanged; reversing
+`dha_interop 0011` removes the loaded codes that nothing points at.
