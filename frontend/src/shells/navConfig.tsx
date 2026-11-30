@@ -23,6 +23,7 @@ import {
   MessageSquare,
   MessagesSquare,
   Network,
+  PackagePlus,
   Palette,
   Pill,
   PlugZap,
@@ -193,6 +194,12 @@ export const CLINICAL_NAV: NavGroup[] = [
         icon: Pill,
         children: [
           { label: "Medication orders & review", to: "/clinical/pharmacy", icon: Pill },
+          {
+            label: "Stock & receiving",
+            to: "/clinical/pharmacy/stock",
+            icon: PackagePlus,
+            permission: "pharmacy.dispense",
+          },
           {
             label: "Medication administration",
             to: "/clinical/ipd/nursing",

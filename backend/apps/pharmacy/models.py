@@ -45,6 +45,42 @@ class DrugStockItem(TenantScopedModel):
         return f"{self.drug.generic_name} batch {self.batch_number} (exp {self.expiry_date})"
 
 
+class StockReceipt(TenantScopedModel):
+    """
+    One delivery received into a store (goods received note): who supplied it,
+    under which delivery note or invoice, when it arrived and who received it.
+    Append-only. Each line is a RECEIPT StockMovement pointing here, so every
+    unit taken into stock can be traced to the delivery it came with. Inventory,
+    not patient data: no FHIR resource.
+    """
+
+    store = models.ForeignKey(Store, on_delete=models.PROTECT, related_name="receipts")
+    supplier = models.CharField(max_length=200)
+    reference = models.CharField(
+        max_length=100, help_text="The supplier's delivery note or invoice number."
+    )
+    received_on = models.DateField()
+    note = models.TextField(blank=True)
+    received_by = models.ForeignKey(
+        "accounts.User", on_delete=models.SET_NULL, null=True, blank=True, related_name="+"
+    )
+    recorded_at = models.DateTimeField(default=timezone.now)
+    # Stable id from the client so a retried submission records the delivery once.
+    client_request_id = models.UUIDField()
+
+    class Meta(TenantScopedModel.Meta):
+        constraints = [
+            models.UniqueConstraint(
+                fields=["organization", "client_request_id"],
+                name="unique_stock_receipt_request",
+            )
+        ]
+        ordering = ["-received_on", "-recorded_at"]
+
+    def __str__(self):
+        return f"{self.supplier} {self.reference} → {self.store.name} ({self.received_on})"
+
+
 class StockMovement(TenantScopedModel):
     MOVEMENT_TYPE_CHOICES = [
         ("RECEIPT", "Receipt"),
@@ -63,6 +99,9 @@ class StockMovement(TenantScopedModel):
         "accounts.User", on_delete=models.SET_NULL, null=True, blank=True, related_name="+"
     )
     moved_at = models.DateTimeField(default=timezone.now)
+    receipt = models.ForeignKey(
+        StockReceipt, on_delete=models.PROTECT, null=True, blank=True, related_name="lines"
+    )
 
     def __str__(self):
         return f"{self.get_movement_type_display()} {self.quantity} — {self.stock_item}"

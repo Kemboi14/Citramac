@@ -1,6 +1,7 @@
 from django.db import transaction
-from rest_framework import status, viewsets
+from rest_framework import mixins, status, viewsets
 from rest_framework.exceptions import PermissionDenied, ValidationError
+from rest_framework.pagination import PageNumberPagination
 from rest_framework.response import Response
 
 from apps.accounts.access import has_permission
@@ -8,11 +9,14 @@ from apps.billing.gate import BillingNotCleared, check_billing_clearance
 from apps.retention.mixins import NoHardDeleteMixin
 
 from .fefo import InsufficientStock, dispense_fefo
-from .models import DispenseRecord, DrugStockItem, StockMovement, Store
+from .models import DispenseRecord, DrugStockItem, StockMovement, StockReceipt, Store
+from .receiving import receive_stock
 from .serializers import (
     DispenseRecordSerializer,
     DrugStockItemSerializer,
     StockMovementSerializer,
+    StockReceiptInSerializer,
+    StockReceiptSerializer,
     StoreSerializer,
 )
 
@@ -45,13 +49,25 @@ class StoreViewSet(NoHardDeleteMixin, viewsets.ModelViewSet):
         serializer.save()
 
 
+class StockPagination(PageNumberPagination):
+    # A store's whole stock list on one screen.
+    page_size = 25
+    page_size_query_param = "page_size"
+    max_page_size = 500
+
+
 class DrugStockItemViewSet(NoHardDeleteMixin, viewsets.ModelViewSet):
     """docs/10-API-SPECIFICATION.md §10.8 — Module 6 stock items."""
 
     serializer_class = DrugStockItemSerializer
+    pagination_class = StockPagination
 
     def get_queryset(self):
-        return DrugStockItem.objects.select_related("store", "drug").order_by("expiry_date")
+        qs = DrugStockItem.objects.select_related("store", "drug").order_by("expiry_date")
+        store = self.request.query_params.get("store")
+        if store:
+            qs = qs.filter(store_id=store)
+        return qs
 
     def perform_create(self, serializer):
         _require_stock_manager(self.request.user)
@@ -81,6 +97,71 @@ class StockMovementViewSet(viewsets.ReadOnlyModelViewSet):
 
     def get_queryset(self):
         return StockMovement.objects.select_related("stock_item").order_by("-moved_at")
+
+
+def _flat_line_errors(errors):
+    """Per-line errors as flat strings ("Line n: field: message"), so the client can show
+    them. DRF nests them as a list per line, a dict keyed by line index, or a plain
+    list of messages for the list as a whole."""
+    errors = dict(errors)
+    lines = errors.get("lines")
+    if lines is None:
+        return errors
+    entries = lines.items() if isinstance(lines, dict) else enumerate(lines)
+    flat = []
+    for key, item in entries:
+        prefix = (
+            f"Line {int(key) + 1}: " if str(key).isdigit() and not isinstance(item, str) else ""
+        )
+        if isinstance(item, dict):
+            for field, messages in item.items():
+                for message in messages if isinstance(messages, list) else [messages]:
+                    flat.append(f"{prefix}{field.replace('_', ' ')}: {message}")
+        elif isinstance(item, list):
+            flat.extend(f"{prefix}{message}" for message in item)
+        else:
+            flat.append(str(item))
+    errors["lines"] = flat
+    return errors
+
+
+class StockReceiptViewSet(mixins.CreateModelMixin, viewsets.ReadOnlyModelViewSet):
+    """
+    Deliveries received into a store — GET (list, ?store=), POST to receive.
+    Append-only: a delivery is never edited or deleted.
+    """
+
+    serializer_class = StockReceiptSerializer
+
+    def get_queryset(self):
+        qs = StockReceipt.objects.select_related("store", "received_by").prefetch_related(
+            "lines__stock_item__drug"
+        )
+        store = self.request.query_params.get("store")
+        if store:
+            qs = qs.filter(store_id=store)
+        return qs
+
+    def create(self, request, *args, **kwargs):
+        _require_stock_manager(request.user)
+        data = StockReceiptInSerializer(data=request.data)
+        if not data.is_valid():
+            raise ValidationError(_flat_line_errors(data.errors))
+        values = dict(data.validated_data)
+        store = values.pop("store")
+        lines = values.pop("lines")
+        receipt, created = receive_stock(
+            store=store,
+            user=request.user,
+            organization=request.user.organization,
+            header=values,
+            lines=lines,
+        )
+        receipt = self.get_queryset().get(pk=receipt.pk)
+        return Response(
+            StockReceiptSerializer(receipt).data,
+            status=status.HTTP_201_CREATED if created else status.HTTP_200_OK,
+        )
 
 
 class DispenseRecordViewSet(NoHardDeleteMixin, viewsets.ModelViewSet):
