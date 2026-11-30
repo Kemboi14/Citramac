@@ -1150,6 +1150,23 @@ class ChargeItem(TenantScopedModel):
     )
     # Set when the source intervention is voided; voided charges are not billed.
     voided_at = models.DateTimeField(null=True, blank=True)
+    # The medication or lab order this charge bills, when the cashier added it to
+    # the bill so the client could pay before dispensing / sample collection
+    # (apps.billing.gate.order_clearance). One charge per order.
+    prescription_item = models.OneToOneField(
+        "clinical_encounter.PrescriptionItem",
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="charge_item",
+    )
+    lab_order = models.OneToOneField(
+        "lims.LabOrder",
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="charge_item",
+    )
 
     class Meta(TenantScopedModel.Meta):
         ordering = ["-delivered_at"]

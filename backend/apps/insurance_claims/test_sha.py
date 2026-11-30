@@ -12,7 +12,7 @@ from rest_framework.test import APITestCase
 
 from apps.accounts.models import Role, User
 from apps.accounts.tokens import issue_tokens
-from apps.billing.gate import BillingNotCleared, check_billing_clearance
+from apps.billing.gate import payer_clearance
 from apps.care_pathway.models import BillingService, ChargeItem
 from apps.client_registry.models import InsuranceCoverage, Patient, PatientIdentifier
 from apps.clinical_encounter.models import DiagnosisCode, Encounter
@@ -169,16 +169,14 @@ class ShaEligibilityTests(ShaFixture):
             InsuranceCoverage.objects.create(
                 organization=self.org, patient=self.patient, scheme_type="SHA_SHIF"
             )
-            encounter = Encounter.objects.create(organization=self.org, patient=self.patient)
-            with self.assertRaises(BillingNotCleared):
-                check_billing_clearance(encounter)
+            self.assertIsNone(payer_clearance(self.patient))
         with self.settings(SHA_ACTIVE_COVERAGE_STATUSES=["COVERED"]), FakeHie() as hie:
             self.eligibility(hie)
         with platform_admin_context():
             coverage = InsuranceCoverage.objects.get(patient=self.patient)
             self.assertTrue(coverage.sha_verified)
             self.assertTrue(coverage.sha_premium_compliant)
-            check_billing_clearance(encounter)
+            self.assertEqual(payer_clearance(self.patient)["basis"], "SHA")
 
     def test_a_deceased_member_blocks_every_sha_transaction(self):
         with FakeHie() as hie:

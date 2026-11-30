@@ -7,7 +7,7 @@ from rest_framework.pagination import PageNumberPagination
 from rest_framework.response import Response
 
 from apps.accounts.access import has_permission
-from apps.billing.gate import BillingNotCleared, check_billing_clearance
+from apps.billing.gate import BillingNotCleared, payment_required, require_clearance
 from apps.retention.mixins import NoHardDeleteMixin
 
 from . import stocktake
@@ -575,10 +575,10 @@ class ProductIngredientViewSet(mixins.CreateModelMixin, viewsets.ReadOnlyModelVi
 class DispenseRecordViewSet(NoHardDeleteMixin, viewsets.ModelViewSet):
     """
     E-prescription fulfillment — docs/10-API-SPECIFICATION.md §10.8:
-    POST /pharmacy/dispense/{prescription_item_id}/. The POS validation gate
-    (docs/07-CLINICAL-MODULES-SPEC.md §7.10) applies here too: dispensing is
-    explicitly named alongside ordering labs/procedures as gated on cleared
-    billing for the underlying encounter.
+    POST /pharmacy/dispense/. A medicine is handed over only once its order is
+    cleared for payment (apps.billing.gate.order_clearance: inpatient, SHA,
+    insurer / employer, waiver, pre-authorisation, the order paid at Billing, or
+    a senior's emergency override). Ordering itself is never blocked.
     """
 
     serializer_class = DispenseRecordSerializer
@@ -603,7 +603,6 @@ class DispenseRecordViewSet(NoHardDeleteMixin, viewsets.ModelViewSet):
         serializer.is_valid(raise_exception=True)
         prescription_item = serializer.validated_data["prescription_item"]
         quantity = serializer.validated_data["quantity_dispensed"]
-        encounter = prescription_item.prescription.encounter
 
         try:
             store = Store.objects.get(pk=request.data.get("store"))
@@ -614,12 +613,9 @@ class DispenseRecordViewSet(NoHardDeleteMixin, viewsets.ModelViewSet):
             )
 
         try:
-            check_billing_clearance(encounter)
+            require_clearance(prescription_item=prescription_item)
         except BillingNotCleared as exc:
-            return Response(
-                {"error": {"code": "BILLING_NOT_CLEARED", "message": str(exc)}},
-                status=status.HTTP_402_PAYMENT_REQUIRED,
-            )
+            return payment_required(exc)
 
         try:
             consumed = dispense_fefo(

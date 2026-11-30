@@ -146,34 +146,9 @@ class LimsTests(APITestCase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.data["result_value"], "98")
 
-    def test_lab_order_creation_blocked_by_pos_gate_with_no_cleared_billing(self):
-        response = self.client.post(
-            reverse("lab-order-list"),
-            {"encounter": str(self.encounter.id), "loinc_code": self.loinc.code},
-            format="json",
-            **self._auth(self.access_clinician),
-        )
-        self.assertEqual(response.status_code, 402)
-        self.assertEqual(response.data["error"]["code"], "BILLING_NOT_CLEARED")
-
-    def test_lab_order_creation_succeeds_once_billing_is_cleared(self):
-        from apps.billing.models import Invoice, InvoiceLine, Payment
-
-        with platform_admin_context():
-            invoice = Invoice.objects.create(
-                organization=self.org, patient=self.patient, encounter=self.encounter
-            )
-            InvoiceLine.objects.create(
-                organization=self.org,
-                invoice=invoice,
-                description="Glucose panel",
-                quantity=1,
-                unit_price="500.00",
-            )
-            Payment.objects.create(
-                organization=self.org, invoice=invoice, amount="500.00", method="CASH"
-            )
-
+    def test_ordering_a_test_is_never_blocked_by_payment(self):
+        # Owner decision 2026-11-30: payment is checked when the sample is
+        # collected (apps.billing tests), never when the test is ordered.
         response = self.client.post(
             reverse("lab-order-list"),
             {"encounter": str(self.encounter.id), "loinc_code": self.loinc.code},

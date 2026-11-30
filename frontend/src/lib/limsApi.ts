@@ -1,3 +1,4 @@
+import type { OrderClearance } from "./orderPaymentApi";
 import { apiRequest } from "./apiClient";
 
 // Mirrors apps/lims serializers — docs/07-CLINICAL-MODULES-SPEC.md §7.4.
@@ -19,6 +20,12 @@ export interface LabOrder {
   loinc_code: string;
   status: string;
   ordered_at: string;
+  /** Whether the sample may be collected yet (apps/billing/gate.py). */
+  payment: OrderClearance;
+}
+
+export function getLabOrder(accessToken: string, id: string) {
+  return apiRequest<LabOrder>(`/lab/orders/${id}/`, { accessToken });
 }
 
 export function createLabOrder(accessToken: string, encounterId: string, loincCode: string) {

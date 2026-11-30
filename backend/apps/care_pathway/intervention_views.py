@@ -181,16 +181,8 @@ class PrescribingView(APIView):
         return Response(iv.prescribing_state(_patient(patient_id), request.user))
 
     def post(self, request, patient_id):
-        from apps.billing.gate import BillingNotCleared
-
         patient = _patient(patient_id)
-        try:
-            iv.place_order(patient, request.user, request.data)
-        except BillingNotCleared as exc:
-            return Response(
-                {"error": {"code": "BILLING_NOT_CLEARED", "message": str(exc)}},
-                status=status.HTTP_402_PAYMENT_REQUIRED,
-            )
+        iv.place_order(patient, request.user, request.data)
         return Response(iv.prescribing_state(patient, request.user), status=status.HTTP_201_CREATED)
 
 

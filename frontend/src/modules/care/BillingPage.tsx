@@ -3,6 +3,7 @@ import { useAuth } from "../../auth/useAuth";
 import { ApiError } from "../../lib/apiClient";
 import { getBillingOverview, type BillingOverview } from "../../lib/carePathwayApi";
 import { BillingOverviewView } from "./billing/BillingOverviewView";
+import { OrdersAwaitingPayment } from "./billing/OrdersAwaitingPayment";
 import { ShaRemittances } from "./billing/ShaRemittances";
 import { PageHeader } from "./shared/ui";
 
@@ -37,6 +38,9 @@ export function BillingPage() {
         title="Billing"
         subtitle="A live view of delivered services, outstanding claims, and payments"
       />
+      <div className="mb-5">
+        <OrdersAwaitingPayment />
+      </div>
       <BillingOverviewView
         overview={overview}
         error={error}

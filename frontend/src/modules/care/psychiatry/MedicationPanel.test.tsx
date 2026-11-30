@@ -36,6 +36,7 @@ const state: PrescribingState = {
   is_senior: true,
   frequencies: [],
   prescribers: [],
+  payment: { cleared: true, basis: "SHA", label: "SHA cover verified", detail: "" },
   orders: [
     {
       ...base,

@@ -4,12 +4,21 @@ from .models import LabOrder, LabResult, LabSpecimen
 
 
 class LabOrderSerializer(serializers.ModelSerializer):
+    # Whether the lab may collect the sample yet (apps.billing.gate); ordering
+    # itself is never blocked by payment.
+    payment = serializers.SerializerMethodField()
+
     class Meta:
         model = LabOrder
-        fields = ["id", "encounter", "loinc_code", "ordered_by", "ordered_at", "status"]
+        fields = ["id", "encounter", "loinc_code", "ordered_by", "ordered_at", "status", "payment"]
         # Status follows the workflow (specimen, result, validation); a PATCH
         # must never be able to mark an order validated.
         read_only_fields = ["ordered_by", "ordered_at", "status"]
+
+    def get_payment(self, obj):
+        from apps.billing.gate import order_clearance
+
+        return order_clearance(lab_order=obj)
 
 
 class LabSpecimenSerializer(serializers.ModelSerializer):
