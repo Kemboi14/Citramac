@@ -1633,8 +1633,8 @@ page (Stock & receiving) and the same ledger. `apps/pharmacy/adjustments.py`.
 Inventory, not patient data: no FHIR resource, no `EpisodeOfCare` hook. Migration `pharmacy 0005`
 (models + RLS). Reversibility: cheap — additive; no record changes.
 
-Still not done: stock transfers between stores and stock-takes (a count is recorded today as one
-count correction per batch). Adjustments carry no second-person approval; add one if the owner
+Still not done: stock transfers between stores (built the same day, below) and stock-takes (a
+count is recorded today as one count correction per batch). Adjustments carry no second-person approval; add one if the owner
 wants it for large or controlled-drug adjustments.
 
 ### 2026-11-30 — drug coding from Kenya Core; ingredients recorded by the pharmacist
@@ -1687,3 +1687,29 @@ Open for the owner:
 
 Reversibility: cheap. Additive. Signed prescriptions and allergy records are unchanged; reversing
 `dha_interop 0011` removes the loaded codes that nothing points at.
+
+### 2026-11-30 — pharmacy stock transfers between stores
+
+On the owner's instruction ("do the stock transfers between stores next"), on the Stock & receiving
+page. `apps/pharmacy/transfers.py`, POST `pharmacy/transfers/`.
+
+1. **One transfer** names the store it leaves, the store it goes to, the date (not in the future), an
+   optional note, and lines (batch, quantity) from the sending store. It is recorded in one step:
+   sent and received together, with no in-transit state. Each line is a TRANSFER_OUT movement on the
+   source batch and a TRANSFER_IN on the same drug, batch number and expiry at the destination,
+   opened there if it isn't already. Append-only `StockTransfer`; all lines or none.
+2. **Refused:** the same store at both ends; a batch from another store or on two lines; an expired
+   batch (return it or record it destroyed instead); more than is on hand (each batch is locked and
+   checked first); a destination batch with the same number and a different expiry.
+3. **Who and where.** `pharmacy.dispense` or an Org Admin. Both stores come through the caller's
+   branch-scoped queryset, so stock moves only between stores the user can open; a pharmacist
+   assigned to one branch can't send stock into another branch's store. A transfer is visible from
+   either branch. Idempotent on `client_request_id`; never edited or deleted; a wrong one is undone
+   by a transfer back.
+
+Inventory, not patient data: no FHIR resource, no `EpisodeOfCare` hook. Migration `pharmacy 0007`
+(model + RLS). Reversibility: cheap — additive; no record changes.
+
+Not done: stock-takes; a dispatch-then-receive flow for transfers between distant branches (owner to
+say if stock in transit needs tracking).
+
