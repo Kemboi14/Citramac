@@ -1749,3 +1749,34 @@ ingredients). An Org Admin could already do all of this on the server; the pages
 Org Admin as well as a holder of `pharmacy.dispense` (`pharmacyAccess.useCanManagePharmacy`), so the
 controls show for them. The Auditor's console is unchanged. Not clinical data; no FHIR change.
 Reversibility: cheap — navigation only.
+
+### 2026-11-30 — reports as PDF, Excel and CSV
+
+On the owner's request ("most of the reports have to be options like … csv, excel and pdfs"):
+each report's existing print endpoint now also answers `?output=xlsx` and `?output=csv`
+(`apps/documents/tabular.py`), and its screen offers **Download PDF / Excel / CSV**
+(`DocumentActions` `formats`).
+
+1. **Covered:** Clinical Report, NACADA NDO report, Operational overview (new print endpoint
+   `care/reports/print/`, which also gives it a PDF), the Org Admin staff list, and pharmacy stock on
+   hand (new `pharmacy/stock-items/print/?store=`, PDF too). Documents (invoices, statements,
+   subscription statements, signed forms) stay PDF: they are documents, not tables.
+2. **The files.** Excel: one worksheet per table plus "About" (organisation, branch, period, who
+   compiled it, the report's notes). CSV: the main table, UTF-8 with a BOM so Excel reads it, with
+   the branch and period on every row so it explains itself once it has left. The count reports
+   are one long table: section, measure, category, value.
+3. **Nothing new is disclosed.** Each file carries exactly what the screen and PDF show: counts
+   withheld under the small-number rule stay "<5" / "withheld"; no names or identifiers are added.
+   The staff list (staff emails) stays Org Admin only and is now audited on every opening.
+4. **The NACADA spreadsheet is not NACADA's template.** Its About sheet says so: the facility's own
+   layout of its indicators. NACADA's own XLS templates are still to be supplied.
+5. **Safety.** Text that would start a spreadsheet formula (= + - @ tab CR) is written as text —
+   apostrophe-prefixed in CSV, a string cell in Excel — never as a formula. Every download is a VIEW
+   audit entry naming the format ("Excel download", "CSV download", "PDF download"). Library:
+   `openpyxl==3.1.5`.
+
+Not clinical data capture; no FHIR change. Reversibility: cheap — read-only outputs.
+
+Open for the owner: whether patient-level lists (the client registry, the audit log) should be
+downloadable as spreadsheets at all. They aren't today: a spreadsheet of identifiable mental-health
+clients is the easiest thing in the system to lose.
