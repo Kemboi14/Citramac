@@ -250,28 +250,40 @@ def record_observation_set(patient, user, data):
 # ── prescribing checks ──
 
 
-def prescribing_checks(patient, drug_name):
-    """Name-based checks only, and honest about what was not checked."""
+def prescribing_checks(patient, drug_name, drug=None):
+    """Allergy and duplicate checks, honest about what was not checked.
+
+    An allergy matches by name (as before) or, when the allergy is coded and the
+    medicine's ingredients are known, by Kenya Core ingredient code: the medicine
+    is that ingredient, or the pharmacist linked it to the ingredient
+    (pharmacy.ProductIngredient)."""
+    from apps.pharmacy.models import ingredient_codes
+
     name = (drug_name or "").strip().lower()
     if not name:
         raise ValidationError({"drug": "Name the medicine."})
     hard, warn = [], []
+    ingredients = ingredient_codes(drug, patient.organization_id)
     # INT-06: a true allergy hard-stops; an intolerance or ADR warns but does not block.
     for allergy in patient.allergy_records.exclude(verification_status="REFUTED").exclude(
         clinical_status="RESOLVED"
     ):
         substance = allergy.substance.strip().lower()
-        if substance and (substance in name or name in substance):
+        by_code = bool(allergy.substance_code_id) and allergy.substance_code_id in ingredients
+        if by_code or (substance and (substance in name or name in substance)):
             tag = (
                 "client-reported, unconfirmed"
                 if allergy.verification_status == "UNCONFIRMED"
                 else "confirmed"
             )
+            how = "by ingredient code" if by_code else "by name"
             if allergy.allergy_type == "ALLERGY":
-                hard.append(f"Recorded allergy to {allergy.substance} ({tag}) matches {drug_name}.")
+                hard.append(
+                    f"Recorded allergy to {allergy.substance} ({tag}) matches {drug_name} ({how})."
+                )
             else:
                 warn.append(
-                    f"Recorded {allergy.get_allergy_type_display().lower()} to {allergy.substance} ({tag}) matches {drug_name}."
+                    f"Recorded {allergy.get_allergy_type_display().lower()} to {allergy.substance} ({tag}) matches {drug_name} ({how})."
                 )
     if patient.allergy_status == "UNKNOWN":
         warn.append("Allergy status is unknown — assess before prescribing.")
@@ -291,15 +303,28 @@ def prescribing_checks(patient, drug_name):
                 warn.append(
                     f"Duplicate — {item.drug.generic_name} is already ordered during this admission ({_order_text(item)})."
                 )
-    return {
-        "blocking": hard,
-        "warnings": warn,
-        "not_checked": [
-            "Drug interactions, therapeutic-class duplication, maximum daily doses, QTc and "
-            "pregnancy rules were NOT checked — no licensed formulary is configured. "
-            "Allergy and exact-name duplicate checks only (VERIFY: national drug index / formulary)."
-        ],
-    }
+    not_checked = [
+        "Drug interactions, therapeutic-class duplication, maximum daily doses, QTc and "
+        "pregnancy rules were NOT checked — no licensed formulary is configured. "
+        "Allergy and exact-name duplicate checks only (VERIFY: national drug index / formulary)."
+    ]
+    if drug is not None and not ingredients:
+        not_checked.append(
+            f"The ingredients of {drug_name} are not recorded, so allergies were matched by "
+            "name only. A pharmacist can record them (Pharmacy → Medicine ingredients)."
+        )
+    uncoded = (
+        patient.allergy_records.exclude(verification_status="REFUTED")
+        .exclude(clinical_status="RESOLVED")
+        .filter(substance_code__isnull=True)
+        .count()
+    )
+    if uncoded:
+        not_checked.append(
+            f"{uncoded} recorded allerg{'y is' if uncoded == 1 else 'ies are'} not coded to an "
+            "ingredient, so matched by name only."
+        )
+    return {"blocking": hard, "warnings": warn, "not_checked": not_checked}
 
 
 # ── structured medication orders (R4 MedicationRequest) ──
@@ -536,7 +561,7 @@ def place_order(patient, user, data):
         frequency = str(data.get("frequency") or "")
         if frequency not in FREQUENCIES:
             raise ValidationError({"frequency": "Choose the frequency, or mark the order PRN."})
-    checks = prescribing_checks(patient, drug.generic_name)
+    checks = prescribing_checks(patient, drug.generic_name, drug)
     if checks["warnings"] and not data.get("acknowledged_warnings"):
         raise ValidationError(
             {

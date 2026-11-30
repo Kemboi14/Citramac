@@ -69,17 +69,44 @@ class LoincSearchView(ListAPIView):
 
 
 class DrugIndexSearchView(ListAPIView):
-    """GET /api/v1/terminology/drug-index/search/?q= — docs/10-API-SPECIFICATION.md §10.8."""
+    """GET /api/v1/terminology/drug-index/search/?q=&kind= — every word typed must match;
+    `kind` (PRODUCT, INGREDIENT, LOCAL, comma-separated) narrows the list."""
 
     serializer_class = NationalDrugIndexSerializer
     pagination_class = None
 
     def get_queryset(self):
+        from django.db.models import Case, IntegerField, Q, Value, When
+
         q = self.request.query_params.get("q", "").strip()
         queryset = NationalDrugIndex.objects.all()
-        if q:
-            queryset = queryset.filter(generic_name__icontains=q)
-        return queryset[:25]
+        kind = self.request.query_params.get("kind", "").strip().upper()
+        if kind:
+            queryset = queryset.filter(kind__in=kind.split(","))
+        words = q.split()
+        if not words:
+            return queryset.none()
+        for word in words:
+            queryset = queryset.filter(
+                Q(generic_name__icontains=word)
+                | Q(strength__icontains=word)
+                | Q(form__icontains=word)
+            )
+        # National products first, then ingredients, then local entries; within
+        # each, names starting with what was typed before the rest.
+        return queryset.annotate(
+            kind_rank=Case(
+                When(kind=NationalDrugIndex.KIND_PRODUCT, then=Value(0)),
+                When(kind=NationalDrugIndex.KIND_INGREDIENT, then=Value(1)),
+                default=Value(2),
+                output_field=IntegerField(),
+            ),
+            starts=Case(
+                When(generic_name__istartswith=words[0], then=Value(0)),
+                default=Value(1),
+                output_field=IntegerField(),
+            ),
+        ).order_by("kind_rank", "starts", "generic_name")[:25]
 
 
 # ── National Shared Health Record (apps.dha_interop.shr) ──

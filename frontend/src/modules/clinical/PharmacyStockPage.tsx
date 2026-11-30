@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useAuth } from "../../auth/useAuth";
 import {
+  DRUG_KIND_SHORT,
   STORE_TYPES,
   createStore,
   listAdjustments,
@@ -63,7 +64,7 @@ function emptyLine(): LineDraft {
 }
 
 function drugLabel(d: DrugIndexEntry) {
-  return [d.generic_name, d.strength, d.form && `(${d.form})`].filter(Boolean).join(" ");
+  return d.kind === "LOCAL" ? `${d.label} — ${DRUG_KIND_SHORT.LOCAL}` : d.label;
 }
 
 /**
@@ -364,7 +365,7 @@ function ReceiveStockForm({ store, onReceived }: { store: Store; onReceived: () 
   async function search(line: LineDraft) {
     if (!accessToken || line.query.trim().length < 2) return;
     try {
-      const matches = await searchDrugIndex(accessToken, line.query.trim());
+      const matches = await searchDrugIndex(accessToken, line.query.trim(), ["PRODUCT", "LOCAL"]);
       updateLine(line.key, { matches });
       if (matches.length === 0) setError(`No medicine in the drug index matches “${line.query}”.`);
       else setError(null);

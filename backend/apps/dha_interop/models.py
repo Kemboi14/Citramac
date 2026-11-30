@@ -69,17 +69,48 @@ class LoincCodeIndex(models.Model):
 
 
 class NationalDrugIndex(models.Model):
+    """
+    The medicines that can be prescribed, stocked and named as an allergy.
+
+    - PRODUCT: a Kenya Core `generic-products-cs` concept (e.g. "Fluoxetine 20 mg
+      Oral Capsule"), loaded from the vendored package (dha_interop 0010).
+    - INGREDIENT: a Kenya Core `active-components-cs` concept (e.g. "Fluoxetine").
+      Allergies are coded by ingredient (Kenya Core AllergyIntolerance.code is
+      bound to it); a medicine with no product code is prescribed by ingredient.
+    - LOCAL: an entry that did not come from Kenya Core. Kept because signed
+      prescriptions and stock point at it; never matched to a national code by
+      name. Emitted only under our own `urn:citramac:` system.
+    """
+
+    KIND_PRODUCT = "PRODUCT"
+    KIND_INGREDIENT = "INGREDIENT"
+    KIND_LOCAL = "LOCAL"
+    KIND_CHOICES = [
+        (KIND_PRODUCT, "National product (Kenya Core)"),
+        (KIND_INGREDIENT, "National ingredient (Kenya Core)"),
+        (KIND_LOCAL, "Local entry, not nationally coded"),
+    ]
+
     code = models.CharField(max_length=32, primary_key=True)
     generic_name = models.CharField(max_length=255)
     form = models.CharField(max_length=100, blank=True)
     strength = models.CharField(max_length=100, blank=True)
+    kind = models.CharField(max_length=12, choices=KIND_CHOICES, default=KIND_LOCAL)
+    # The Kenya Core CodeSystem canonical and version the code came from; blank for LOCAL.
+    code_system = models.CharField(max_length=200, blank=True)
+    code_system_version = models.CharField(max_length=20, blank=True)
 
     class Meta:
         ordering = ["generic_name"]
         verbose_name = "national drug index entry"
 
     def __str__(self):
-        return f"{self.generic_name} {self.strength} ({self.form})".strip()
+        parts = [self.generic_name, self.strength, f"({self.form})" if self.form else ""]
+        return " ".join(p for p in parts if p)
+
+    @property
+    def is_national(self):
+        return self.kind != self.KIND_LOCAL and bool(self.code_system)
 
 
 class ShaTransactionLog(models.Model):

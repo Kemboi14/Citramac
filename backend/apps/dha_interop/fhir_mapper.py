@@ -97,20 +97,34 @@ def build_condition_resource(diagnosis, patient_ref):
     )
 
 
+LOCAL_DRUG_SYSTEM = "urn:citramac:national-drug-index"
+
+
+def drug_coding(drug):
+    """The Coding for a drug-index entry: a Kenya Core product or ingredient under
+    the CodeSystem it was loaded from (with its version), a local entry under our
+    own `urn:citramac:` system — never a national system for a local code."""
+    if drug.is_national:
+        return Coding(
+            system=drug.code_system,
+            version=drug.code_system_version or None,
+            code=drug.code,
+            display=drug.generic_name,
+        )
+    return Coding(system=LOCAL_DRUG_SYSTEM, code=drug.code, display=str(drug))
+
+
 def build_medication_request_resource(item, patient_ref):
+    # Kenya Core has no MedicationRequest profile: base R4, coded from its code
+    # systems. A medicine with no national product is prescribed by ingredient;
+    # its strength and form are in the dosage text the prescriber wrote.
     return MedicationRequest(
         id=str(item.id),
         status="active",
         intent="order",
         subject=Reference(reference=patient_ref),
         medicationCodeableConcept=CodeableConcept(
-            coding=[
-                Coding(
-                    system="urn:citramac:national-drug-index",
-                    code=item.drug_id,
-                    display=item.drug.generic_name,
-                )
-            ]
+            coding=[drug_coding(item.drug)], text=str(item.drug)
         ),
         dosageInstruction=[
             Dosage(

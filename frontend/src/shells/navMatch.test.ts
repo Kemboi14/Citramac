@@ -31,6 +31,7 @@ describe("clinical nav matching", () => {
     expect(group("Pharmacy & medication").children?.map((item) => item.label)).toEqual([
       "Medication orders & review",
       "Stock & receiving",
+      "Medicine ingredients",
       "Medication administration",
     ]);
   });
@@ -52,6 +53,9 @@ describe("clinical nav matching", () => {
     expect(groupContainsActive(group("Pharmacy & medication"), "/clinical/pharmacy/stock")).toBe(
       true,
     );
+    expect(
+      groupContainsActive(group("Pharmacy & medication"), "/clinical/pharmacy/ingredients"),
+    ).toBe(true);
     expect(everyLeaf.some((item) => item.label === "Laboratory records")).toBe(false);
   });
 

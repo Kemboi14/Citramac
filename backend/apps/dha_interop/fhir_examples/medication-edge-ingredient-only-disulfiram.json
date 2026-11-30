@@ -1,0 +1,52 @@
+{
+  "resourceType": "Bundle",
+  "id": "4c1e7b22-df75-4d69-ba9d-22978247bb12",
+  "type": "collection",
+  "entry": [
+    {
+      "fullUrl": "urn:uuid:ab6f9c6c-b14c-41d6-9f17-f0efec749806",
+      "resource": {
+        "resourceType": "Patient",
+        "id": "ab6f9c6c-b14c-41d6-9f17-f0efec749806",
+        "name": [
+          {
+            "family": "Kiprono",
+            "given": [
+              "Daniel"
+            ]
+          }
+        ],
+        "gender": "male",
+        "birthDate": "1984-02-11"
+      }
+    },
+    {
+      "fullUrl": "urn:uuid:717c83a5-bf39-4cca-b2c0-09be3f013d8e",
+      "resource": {
+        "resourceType": "MedicationRequest",
+        "id": "717c83a5-bf39-4cca-b2c0-09be3f013d8e",
+        "status": "active",
+        "intent": "order",
+        "medicationCodeableConcept": {
+          "coding": [
+            {
+              "system": "https://fhir.dha.go.ke/terminology/CodeSystem/active-components-cs",
+              "version": "1.0.0",
+              "code": "AC11410",
+              "display": "Disulfiram"
+            }
+          ],
+          "text": "Disulfiram"
+        },
+        "subject": {
+          "reference": "urn:uuid:ab6f9c6c-b14c-41d6-9f17-f0efec749806"
+        },
+        "dosageInstruction": [
+          {
+            "text": "250 mg tablet Oral Once daily"
+          }
+        ]
+      }
+    }
+  ]
+}

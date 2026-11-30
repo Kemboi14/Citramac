@@ -10,6 +10,7 @@ import {
   type IntakeAllergy,
   type IntakeAllergyRecord,
 } from "../../../../lib/carePathwayApi";
+import { searchDrugIndex, type DrugIndexEntry } from "../../../../lib/pharmacyApi";
 import { formatDateTime } from "../../shared/format";
 import { BTN, BTN_GHOST, BTN_SM, FIELD_LABEL, INPUT, TABLE, TD, TH } from "../../shared/styles";
 import { Callout, ErrorNote, SelectChoices, Tag } from "../../shared/ui";
@@ -40,6 +41,7 @@ export function AllergySection({
   const [error, setError] = useState<string | null>(null);
   const [draft, setDraft] = useState({
     substance: "",
+    substance_code: "",
     allergy_type: "ALLERGY" as AllergyType,
     reaction: "",
     severity: "UNKNOWN",
@@ -202,6 +204,12 @@ export function AllergySection({
                           edit(r, { substance: e.target.value.trim() })
                         }
                       />
+                      <IngredientCode
+                        substance={r.substance}
+                        code={r.substance_code}
+                        display={r.substance_code_display}
+                        onChange={(code) => edit(r, { substance_code: code })}
+                      />
                     </td>
                     <td className={TD}>
                       <select
@@ -323,13 +331,27 @@ export function AllergySection({
             </table>
           </div>
           <div className="grid grid-cols-1 gap-2 sm:grid-cols-[1.4fr_1fr_1fr_1fr_auto]">
-            <input
-              className={INPUT}
-              aria-label="New substance"
-              placeholder="Substance, e.g. Penicillin"
-              value={draft.substance}
-              onChange={(e) => setDraft((d) => ({ ...d, substance: e.target.value }))}
-            />
+            <div className="flex flex-col gap-1">
+              <input
+                className={INPUT}
+                aria-label="New substance"
+                placeholder="Substance, e.g. Penicillin"
+                value={draft.substance}
+                onChange={(e) => setDraft((d) => ({ ...d, substance: e.target.value }))}
+              />
+              <IngredientCode
+                substance={draft.substance}
+                code={draft.substance_code}
+                display={draft.substance_code ? draft.substance : ""}
+                onChange={(code, entry) =>
+                  setDraft((d) => ({
+                    ...d,
+                    substance_code: code,
+                    substance: entry ? entry.generic_name : d.substance,
+                  }))
+                }
+              />
+            </div>
             <select
               className={INPUT}
               aria-label="New reaction type"
@@ -376,6 +398,7 @@ export function AllergySection({
                   });
                   setDraft({
                     substance: "",
+                    substance_code: "",
                     allergy_type: "ALLERGY",
                     reaction: "",
                     severity: "UNKNOWN",
@@ -388,11 +411,137 @@ export function AllergySection({
             </button>
           </div>
           <Callout>
-            <strong>Allergy</strong> (immune reaction) hard-stops prescribing.{" "}
-            <strong>Intolerance</strong> and <strong>ADR</strong> (e.g. dystonia on haloperidol)
-            warn but do not block.
+            Code each substance to its national ingredient where there is one, so prescribing checks
+            match it by code as well as by name. A drug class (e.g. sulfonamides) has no ingredient
+            code and stays as text. <strong>Allergy</strong> (immune reaction) hard-stops
+            prescribing. <strong>Intolerance</strong> and <strong>ADR</strong> (e.g. dystonia on
+            haloperidol) warn but do not block.
           </Callout>
         </>
+      )}
+    </div>
+  );
+}
+
+/** The substance's Kenya Core ingredient code: shown when coded, chosen from the
+ * national ingredient list otherwise. Never filled in from the text automatically. */
+function IngredientCode({
+  substance,
+  code,
+  display,
+  onChange,
+}: {
+  substance: string;
+  code: string;
+  display: string;
+  onChange: (code: string, entry?: DrugIndexEntry) => void;
+}) {
+  const { accessToken } = useAuth();
+  const [open, setOpen] = useState(false);
+  const [query, setQuery] = useState("");
+  const [matches, setMatches] = useState<DrugIndexEntry[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  async function search(q: string) {
+    if (!accessToken || q.trim().length < 2) return;
+    try {
+      setMatches(await searchDrugIndex(accessToken, q.trim(), ["INGREDIENT"]));
+      setError(null);
+    } catch (e) {
+      setError(errorText(e, "Couldn't search the ingredient list."));
+    }
+  }
+
+  if (code && !open)
+    return (
+      <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[11.5px] text-ink-700">
+        <Tag tone="brand">Coded: {display || code}</Tag>
+        <span className="text-ink-500">{code}</span>
+        <button type="button" className="underline" onClick={() => setOpen(true)}>
+          Change
+        </button>
+        <button type="button" className="underline" onClick={() => onChange("")}>
+          Remove code
+        </button>
+      </div>
+    );
+
+  if (!open)
+    return (
+      <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[11.5px] text-ink-500">
+        Not coded
+        <button
+          type="button"
+          className="underline"
+          onClick={() => {
+            setOpen(true);
+            setQuery(substance);
+            void search(substance);
+          }}
+        >
+          Code to ingredient
+        </button>
+      </div>
+    );
+
+  return (
+    <div className="mt-1 flex flex-col gap-1">
+      <div className="flex gap-1">
+        <input
+          className={`${INPUT} min-w-[140px]`}
+          aria-label={`Search ingredient for ${substance || "new substance"}`}
+          placeholder="Search ingredient"
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter") {
+              e.preventDefault();
+              void search(query);
+            }
+          }}
+        />
+        <button
+          type="button"
+          className={`${BTN_GHOST} ${BTN_SM}`}
+          onClick={() => void search(query)}
+        >
+          Search
+        </button>
+        <button
+          type="button"
+          className={`${BTN_GHOST} ${BTN_SM}`}
+          onClick={() => {
+            setOpen(false);
+            setMatches(null);
+          }}
+        >
+          Cancel
+        </button>
+      </div>
+      <ErrorNote>{error}</ErrorNote>
+      {matches && matches.length === 0 && (
+        <p className="text-[11.5px] text-ink-500">
+          No national ingredient matches. Leave it as text if it is a class or not a medicine.
+        </p>
+      )}
+      {matches && matches.length > 0 && (
+        <ul className="max-h-40 overflow-y-auto rounded-lg border border-surface-border text-[12.5px]">
+          {matches.map((m) => (
+            <li key={m.code}>
+              <button
+                type="button"
+                className="w-full px-2 py-1 text-left hover:bg-surface-bg"
+                onClick={() => {
+                  onChange(m.code, m);
+                  setOpen(false);
+                  setMatches(null);
+                }}
+              >
+                {m.generic_name} <span className="text-ink-500">{m.code}</span>
+              </button>
+            </li>
+          ))}
+        </ul>
       )}
     </div>
   );

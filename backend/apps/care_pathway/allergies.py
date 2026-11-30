@@ -13,10 +13,12 @@ from django.utils import timezone
 from rest_framework.exceptions import ValidationError
 
 from apps.client_registry.models import AllergyRecord, Patient
+from apps.dha_interop.models import NationalDrugIndex
 
 from .models import LocalConcept
 
 EDITABLE = ("substance", "reaction", "allergy_type", "severity")
+# substance_code (a Kenya Core ingredient) is set or cleared alongside these.
 
 
 def _name(user):
@@ -37,6 +39,10 @@ def payload(patient):
             {
                 "id": str(a.id),
                 "substance": a.substance,
+                "substance_code": a.substance_code_id or "",
+                "substance_code_display": (
+                    a.substance_code.generic_name if a.substance_code_id else ""
+                ),
                 "reaction": a.reaction,
                 "allergy_type": a.allergy_type,
                 "severity": a.severity,
@@ -47,7 +53,7 @@ def payload(patient):
                 "recorded_by": _name(a.recorded_by) if a.recorded_by_id else "",
             }
             for a in patient.allergy_records.exclude(verification_status="REFUTED").select_related(
-                "recorded_by"
+                "recorded_by", "substance_code"
             )
         ],
     }
@@ -65,6 +71,22 @@ def _clean(data, partial):
             continue
         value = str(data.get(field) or "").strip()
         cleaned[field] = value
+    if "substance_code" in data:
+        code = str(data.get("substance_code") or "").strip()
+        if code:
+            ingredient = NationalDrugIndex.objects.filter(
+                pk=code, kind=NationalDrugIndex.KIND_INGREDIENT
+            ).first()
+            if ingredient is None:
+                raise ValidationError(
+                    {"substance_code": "Choose an ingredient from the national list."}
+                )
+            cleaned["substance_code"] = ingredient
+            # A new record coded from the start is named by its ingredient.
+            if not partial and not cleaned.get("substance"):
+                cleaned["substance"] = ingredient.generic_name
+        else:
+            cleaned["substance_code"] = None
     if not partial or "substance" in cleaned:
         if not cleaned.get("substance"):
             raise ValidationError({"substance": "Name the substance, medicine or class."})

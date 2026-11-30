@@ -2329,6 +2329,9 @@ export type AllergyType = "ALLERGY" | "INTOLERANCE" | "ADR";
 export interface IntakeAllergyRecord {
   id: string;
   substance: string;
+  /** Kenya Core ingredient code (`active-components-cs`); "" when not yet coded. */
+  substance_code: string;
+  substance_code_display: string;
   reaction: string;
   /** `allergy-type` code — only ALLERGY hard-stops prescribing (INT-06). */
   allergy_type: AllergyType;
@@ -2370,7 +2373,13 @@ export function updateIntakeAllergy(
 export function addIntakeAllergy(
   accessToken: string,
   patientId: string,
-  body: { substance: string; reaction?: string; allergy_type: AllergyType; severity?: string },
+  body: {
+    substance: string;
+    substance_code?: string;
+    reaction?: string;
+    allergy_type: AllergyType;
+    severity?: string;
+  },
 ) {
   return apiRequest<IntakeAllergy>(`/care/clients/${patientId}/allergy/`, {
     method: "POST",
@@ -2384,7 +2393,10 @@ export function updateAllergyRecord(
   accessToken: string,
   recordId: string,
   body: Partial<
-    Pick<IntakeAllergyRecord, "substance" | "reaction" | "allergy_type" | "severity">
+    Pick<
+      IntakeAllergyRecord,
+      "substance" | "substance_code" | "reaction" | "allergy_type" | "severity"
+    >
   > & {
     status?: "ACTIVE" | "RESOLVED" | "REFUTED";
   },
@@ -2855,10 +2867,11 @@ export interface PrescribingCheck {
   warnings: string[];
   not_checked: string[];
 }
-export const checkPrescribing = (t: string, id: string, drug: string) =>
+/** `drugCode` lets the allergy check match by ingredient code as well as by name. */
+export const checkPrescribing = (t: string, id: string, drug: string, drugCode?: string) =>
   apiRequest<PrescribingCheck>(`/care/clients/${id}/prescribing-checks/`, {
     method: "POST",
-    body: { drug },
+    body: { drug, drug_code: drugCode ?? "" },
     accessToken: t,
   });
 

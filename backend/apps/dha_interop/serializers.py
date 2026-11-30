@@ -19,4 +19,7 @@ class LoincCodeIndexSerializer(serializers.ModelSerializer):
 class NationalDrugIndexSerializer(serializers.ModelSerializer):
     class Meta:
         model = NationalDrugIndex
-        fields = ["code", "generic_name", "form", "strength"]
+        fields = ["code", "generic_name", "form", "strength", "kind", "kind_label", "label"]
+
+    kind_label = serializers.CharField(source="get_kind_display", read_only=True)
+    label = serializers.CharField(source="__str__", read_only=True)
