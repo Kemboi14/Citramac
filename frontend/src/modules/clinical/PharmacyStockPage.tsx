@@ -7,6 +7,7 @@ import {
   listAdjustments,
   listReceipts,
   listReturns,
+  listTransfers,
   listStock,
   listStores,
   receiveStock,
@@ -17,6 +18,7 @@ import {
   type StockReceipt,
   type Store,
   type SupplierReturn,
+  type StockTransfer,
 } from "../../lib/pharmacyApi";
 import { formatDate, formatDateTime, newRequestId } from "../care/shared/format";
 import { BTN, BTN_GHOST, BTN_SM, INPUT, TABLE, TD, TH } from "../care/shared/styles";
@@ -27,6 +29,8 @@ import {
   AdjustmentsCard,
   ReturnToSupplierForm,
   ReturnsCard,
+  TransferForm,
+  TransfersCard,
 } from "./PharmacyStockCorrections";
 import { daysUntil, todayLocal } from "./pharmacyDates";
 
@@ -85,6 +89,7 @@ export function PharmacyStockPage() {
   const [receipts, setReceipts] = useState<StockReceipt[]>([]);
   const [adjustments, setAdjustments] = useState<StockAdjustment[]>([]);
   const [returns, setReturns] = useState<SupplierReturn[]>([]);
+  const [transfers, setTransfers] = useState<StockTransfer[]>([]);
   const [adjustingId, setAdjustingId] = useState<string | null>(null);
   const [adjusted, setAdjusted] = useState<StockAdjustment | null>(null);
   const [showEmpty, setShowEmpty] = useState(false);
@@ -106,16 +111,18 @@ export function PharmacyStockPage() {
   const loadStore = useCallback(async () => {
     if (!accessToken || !storeId) return;
     try {
-      const [s, r, a, ret] = await Promise.all([
+      const [s, r, a, ret, trf] = await Promise.all([
         listStock(accessToken, storeId),
         listReceipts(accessToken, storeId),
         listAdjustments(accessToken, storeId),
         listReturns(accessToken, storeId),
+        listTransfers(accessToken, storeId),
       ]);
       setStock(s.results);
       setReceipts(r.results);
       setAdjustments(a.results);
       setReturns(ret.results);
+      setTransfers(trf.results);
     } catch (e) {
       setError(errorText(e, "Couldn't load this store's stock."));
     }
@@ -139,7 +146,7 @@ export function PharmacyStockPage() {
       <PageHeader
         eyebrow="Pharmacy & medication"
         title="Stock & receiving"
-        subtitle="Receive deliveries, correct stock and return it to suppliers, batch by batch."
+        subtitle="Receive deliveries, move stock between stores, correct it and return it to suppliers."
       />
       <ErrorNote>{error}</ErrorNote>
 
@@ -193,6 +200,19 @@ export function PharmacyStockPage() {
           stock={stock}
           receipts={receipts}
           onReturned={() => {
+            setError(null);
+            void loadStore();
+          }}
+        />
+      )}
+
+      {canManage && store && stores && (
+        <TransferForm
+          key={`transfer-${store.id}`}
+          store={store}
+          stores={stores}
+          stock={stock}
+          onTransferred={() => {
             setError(null);
             void loadStore();
           }}
@@ -337,6 +357,7 @@ export function PharmacyStockPage() {
 
       {store && <AdjustmentsCard adjustments={adjustments} />}
       {store && <ReturnsCard returns={returns} />}
+      {store && <TransfersCard store={store} transfers={transfers} />}
 
       {canManage && stores !== null && <AddStoreForm onAdded={loadStores} />}
     </div>

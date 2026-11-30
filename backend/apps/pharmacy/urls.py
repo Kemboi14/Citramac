@@ -7,6 +7,7 @@ from .views import (
     StockAdjustmentViewSet,
     StockMovementViewSet,
     StockReceiptViewSet,
+    StockTransferViewSet,
     StoreViewSet,
     SupplierReturnViewSet,
 )
@@ -23,6 +24,7 @@ router.register("pharmacy/returns", SupplierReturnViewSet, basename="pharmacy-re
 router.register(
     "pharmacy/product-ingredients", ProductIngredientViewSet, basename="pharmacy-product-ingredient"
 )
+router.register("pharmacy/transfers", StockTransferViewSet, basename="pharmacy-transfer")
 router.register("pharmacy/dispense", DispenseRecordViewSet, basename="pharmacy-dispense")
 
 urlpatterns = router.urls
