@@ -7,6 +7,7 @@ from .models import (
     StockAdjustment,
     StockMovement,
     StockReceipt,
+    StockTransfer,
     Store,
     SupplierReturn,
 )
@@ -52,6 +53,7 @@ class StockMovementSerializer(serializers.ModelSerializer):
             "receipt",
             "adjustment",
             "supplier_return",
+            "transfer",
         ]
         read_only_fields = ["moved_by", "moved_at"]
 
@@ -303,3 +305,66 @@ class ProductIngredientSerializer(serializers.ModelSerializer):
 
     def get_removed_by_name(self, obj):
         return _person(obj.removed_by)
+
+
+class TransferLineInSerializer(serializers.Serializer):
+    stock_item = serializers.PrimaryKeyRelatedField(queryset=DrugStockItem.objects.none())
+    quantity = serializers.IntegerField(min_value=1, max_value=1_000_000)
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.fields["stock_item"].queryset = DrugStockItem.objects.all()
+
+
+class StockTransferInSerializer(serializers.Serializer):
+    from_store = serializers.PrimaryKeyRelatedField(queryset=Store.objects.none())
+    to_store = serializers.PrimaryKeyRelatedField(queryset=Store.objects.none())
+    transferred_on = serializers.DateField()
+    note = serializers.CharField(required=False, allow_blank=True, default="", max_length=2000)
+    client_request_id = serializers.UUIDField()
+    lines = TransferLineInSerializer(many=True, allow_empty=False)
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        # Branch-scoped per request: only stores the caller can open.
+        self.fields["from_store"].queryset = Store.objects.all()
+        self.fields["to_store"].queryset = Store.objects.all()
+
+
+class StockTransferSerializer(serializers.ModelSerializer):
+    from_store_name = serializers.CharField(source="from_store.name", read_only=True)
+    to_store_name = serializers.CharField(source="to_store.name", read_only=True)
+    transferred_by_name = serializers.SerializerMethodField()
+    lines = serializers.SerializerMethodField()
+
+    class Meta:
+        model = StockTransfer
+        fields = [
+            "id",
+            "from_store",
+            "from_store_name",
+            "to_store",
+            "to_store_name",
+            "transferred_on",
+            "note",
+            "transferred_by_name",
+            "recorded_at",
+            "lines",
+        ]
+
+    def get_transferred_by_name(self, obj):
+        return _person(obj.transferred_by)
+
+    def get_lines(self, obj):
+        # One line per TRANSFER_OUT movement (the matching TRANSFER_IN mirrors it).
+        return [
+            {
+                "id": str(m.id),
+                "drug_name": str(m.stock_item.drug),
+                "batch_number": m.stock_item.batch_number,
+                "expiry_date": m.stock_item.expiry_date,
+                "quantity": -m.quantity,
+            }
+            for m in obj.movements.all()
+            if m.movement_type == "TRANSFER_OUT"
+        ]

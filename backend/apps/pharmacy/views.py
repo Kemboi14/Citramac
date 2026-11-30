@@ -19,6 +19,7 @@ from .models import (
     StockAdjustment,
     StockMovement,
     StockReceipt,
+    StockTransfer,
     Store,
     SupplierReturn,
 )
@@ -32,10 +33,13 @@ from .serializers import (
     StockMovementSerializer,
     StockReceiptInSerializer,
     StockReceiptSerializer,
+    StockTransferInSerializer,
+    StockTransferSerializer,
     StoreSerializer,
     SupplierReturnInSerializer,
     SupplierReturnSerializer,
 )
+from .transfers import transfer_stock
 
 
 def _require_stock_manager(user):
@@ -253,6 +257,49 @@ class SupplierReturnViewSet(mixins.CreateModelMixin, viewsets.ReadOnlyModelViewS
         supplier_return = self.get_queryset().get(pk=supplier_return.pk)
         return Response(
             SupplierReturnSerializer(supplier_return).data,
+            status=status.HTTP_201_CREATED if created else status.HTTP_200_OK,
+        )
+
+
+class StockTransferViewSet(mixins.CreateModelMixin, viewsets.ReadOnlyModelViewSet):
+    """
+    Stock moved between two stores — GET (list, ?store= either end), POST to record.
+    Append-only: a wrong transfer is undone by a transfer back.
+    """
+
+    serializer_class = StockTransferSerializer
+
+    def get_queryset(self):
+        from django.db.models import Q
+
+        qs = StockTransfer.objects.select_related(
+            "from_store", "to_store", "transferred_by"
+        ).prefetch_related("movements__stock_item__drug")
+        store = self.request.query_params.get("store")
+        if store:
+            qs = qs.filter(Q(from_store_id=store) | Q(to_store_id=store))
+        return qs
+
+    def create(self, request, *args, **kwargs):
+        _require_stock_manager(request.user)
+        data = StockTransferInSerializer(data=request.data)
+        if not data.is_valid():
+            raise ValidationError(_flat_line_errors(data.errors))
+        values = dict(data.validated_data)
+        from_store = values.pop("from_store")
+        to_store = values.pop("to_store")
+        lines = values.pop("lines")
+        transfer, created = transfer_stock(
+            from_store=from_store,
+            to_store=to_store,
+            user=request.user,
+            organization=request.user.organization,
+            header=values,
+            lines=lines,
+        )
+        transfer = self.get_queryset().get(pk=transfer.pk)
+        return Response(
+            StockTransferSerializer(transfer).data,
             status=status.HTTP_201_CREATED if created else status.HTTP_200_OK,
         )
 

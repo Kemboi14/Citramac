@@ -180,6 +180,37 @@ class SupplierReturn(TenantScopedModel):
         return f"Return {self.reference} to {self.supplier} from {self.store.name}"
 
 
+class StockTransfer(TenantScopedModel):
+    """
+    Stock moved from one store to another, sent and received in one step
+    (apps.pharmacy.transfers). Append-only. Each line is a TRANSFER_OUT movement
+    at the source and a TRANSFER_IN at the destination, both pointing here.
+    Inventory, not patient data: no FHIR resource.
+    """
+
+    from_store = models.ForeignKey(Store, on_delete=models.PROTECT, related_name="transfers_out")
+    to_store = models.ForeignKey(Store, on_delete=models.PROTECT, related_name="transfers_in")
+    transferred_on = models.DateField()
+    note = models.TextField(blank=True)
+    transferred_by = models.ForeignKey(
+        "accounts.User", on_delete=models.SET_NULL, null=True, blank=True, related_name="+"
+    )
+    recorded_at = models.DateTimeField(default=timezone.now)
+    client_request_id = models.UUIDField()
+
+    class Meta(TenantScopedModel.Meta):
+        constraints = [
+            models.UniqueConstraint(
+                fields=["organization", "client_request_id"],
+                name="unique_stock_transfer_request",
+            )
+        ]
+        ordering = ["-transferred_on", "-recorded_at"]
+
+    def __str__(self):
+        return f"Transfer {self.from_store.name} → {self.to_store.name} ({self.transferred_on})"
+
+
 class StockMovement(TenantScopedModel):
     MOVEMENT_TYPE_CHOICES = [
         ("RECEIPT", "Receipt"),
@@ -211,6 +242,9 @@ class StockMovement(TenantScopedModel):
     )
     supplier_return = models.ForeignKey(
         SupplierReturn, on_delete=models.PROTECT, null=True, blank=True, related_name="lines"
+    )
+    transfer = models.ForeignKey(
+        StockTransfer, on_delete=models.PROTECT, null=True, blank=True, related_name="movements"
     )
 
     def __str__(self):

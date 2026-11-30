@@ -283,6 +283,48 @@ export function returnToSupplier(
   return apiRequest<SupplierReturn>("/pharmacy/returns/", { method: "POST", body, accessToken });
 }
 
+export interface StockTransfer {
+  id: string;
+  from_store: string;
+  from_store_name: string;
+  to_store: string;
+  to_store_name: string;
+  transferred_on: string;
+  note: string;
+  transferred_by_name: string;
+  recorded_at: string;
+  lines: {
+    id: string;
+    drug_name: string;
+    batch_number: string;
+    expiry_date: string;
+    quantity: number;
+  }[];
+}
+
+/** Transfers into or out of a store. */
+export function listTransfers(accessToken: string, storeId: string) {
+  return apiRequest<Paginated<StockTransfer>>(
+    `/pharmacy/transfers/?store=${encodeURIComponent(storeId)}`,
+    { accessToken },
+  );
+}
+
+/** Move stock to another store, sent and received in one step. All lines or none. */
+export function transferStock(
+  accessToken: string,
+  body: {
+    from_store: string;
+    to_store: string;
+    transferred_on: string;
+    note: string;
+    client_request_id: string;
+    lines: { stock_item: string; quantity: number }[];
+  },
+) {
+  return apiRequest<StockTransfer>("/pharmacy/transfers/", { method: "POST", body, accessToken });
+}
+
 export interface DispenseRecord {
   id: string;
   prescription_item: string;

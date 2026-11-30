@@ -19,6 +19,7 @@ from .models import (
     StockAdjustment,
     StockMovement,
     StockReceipt,
+    StockTransfer,
     Store,
     SupplierReturn,
 )
@@ -590,3 +591,193 @@ class SupplierReturnTests(PharmacyFixture, APITestCase):
         self.assertEqual(self._post(line, auth=other).status_code, 403)
         url = reverse("pharmacy-return-detail", args=[first.data["id"]])
         self.assertEqual(self.client.delete(url, **self.auth).status_code, 405)
+
+
+class StockTransferTests(PharmacyFixture, APITestCase):
+    """Stock moved between stores: TRANSFER_OUT at the source, TRANSFER_IN at the destination."""
+
+    def setUp(self):
+        super().setUp()
+        with platform_admin_context():
+            self.ward = Store.objects.create(organization=self.org, name="Ward", store_type="WARD")
+
+    def _post(self, lines, auth=None, **overrides):
+        body = {
+            "from_store": str(self.store.id),
+            "to_store": str(self.ward.id),
+            "transferred_on": str(timezone.localdate()),
+            "client_request_id": str(uuid.uuid4()),
+            "lines": lines,
+        }
+        body.update(overrides)
+        return self.client.post(
+            reverse("pharmacy-transfer-list"), body, format="json", **(auth or self.auth)
+        )
+
+    def _line(self, batch, quantity):
+        return {"stock_item": str(batch.id), "quantity": quantity}
+
+    def test_a_transfer_opens_the_batch_at_the_destination_and_records_both_movements(self):
+        response = self._post([self._line(self.batch_expiring_later, 4)])
+        self.assertEqual(response.status_code, 201, response.data)
+        self.assertEqual(response.data["lines"][0]["quantity"], 4)
+        with platform_admin_context():
+            self.batch_expiring_later.refresh_from_db()
+            moved = DrugStockItem.objects.get(store=self.ward, batch_number="A2")
+            movements = StockMovement.objects.filter(transfer_id=response.data["id"])
+            self.assertEqual(
+                sorted(movements.values_list("movement_type", "quantity")),
+                [("TRANSFER_IN", 4), ("TRANSFER_OUT", -4)],
+            )
+        self.assertEqual(self.batch_expiring_later.quantity_on_hand, 6)
+        self.assertEqual(
+            (moved.quantity_on_hand, moved.expiry_date, moved.drug_id),
+            (4, self.batch_expiring_later.expiry_date, self.drug.code),
+        )
+        self.assertEqual(self._post([self._line(self.batch_expiring_later, 2)]).status_code, 201)
+        with platform_admin_context():
+            moved.refresh_from_db()
+        self.assertEqual(moved.quantity_on_hand, 6)
+
+    def test_more_than_on_hand_moves_nothing(self):
+        response = self._post(
+            [self._line(self.batch_expiring_later, 1), self._line(self.batch_expiring_soon, 6)]
+        )
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(response.data["lines"], ["Line 2: only 5 on hand in batch A1."])
+        with platform_admin_context():
+            self.assertFalse(StockTransfer.objects.exists())
+            self.assertFalse(DrugStockItem.objects.filter(store=self.ward).exists())
+
+    def test_refusals(self):
+        with platform_admin_context():
+            expired = DrugStockItem.objects.create(
+                organization=self.org,
+                store=self.store,
+                drug=self.drug,
+                batch_number="OLD",
+                expiry_date=timezone.localdate() - timedelta(days=1),
+                quantity_on_hand=3,
+            )
+            DrugStockItem.objects.create(
+                organization=self.org,
+                store=self.ward,
+                drug=self.drug,
+                batch_number="A1",
+                expiry_date=timezone.localdate() + timedelta(days=999),
+                quantity_on_hand=0,
+            )
+        line = [self._line(self.batch_expiring_later, 1)]
+        self.assertEqual(self._post(line, to_store=str(self.store.id)).status_code, 400)
+        tomorrow = str(timezone.localdate() + timedelta(days=1))
+        self.assertEqual(self._post(line, transferred_on=tomorrow).status_code, 400)
+        response = self._post(
+            [
+                self._line(expired, 1),
+                self._line(self.batch_expiring_later, 1),
+                self._line(self.batch_expiring_later, 1),
+            ]
+        )
+        self.assertEqual([m.split(":")[0] for m in response.data["lines"]], ["Line 1", "Line 3"])
+        wrong_store = self._post(line, from_store=str(self.ward.id), to_store=str(self.store.id))
+        self.assertTrue(wrong_store.data["lines"][0].startswith("Line 1: that batch"))
+        mismatch = self._post([self._line(self.batch_expiring_soon, 1)])
+        self.assertEqual(mismatch.status_code, 400)
+        self.assertIn("already in Ward", mismatch.data["lines"][0])
+        with platform_admin_context():
+            self.batch_expiring_soon.refresh_from_db()
+            self.assertFalse(StockTransfer.objects.exists())
+        self.assertEqual(self.batch_expiring_soon.quantity_on_hand, 5)
+
+    def test_a_retry_moves_once_both_stores_list_it_and_it_is_never_edited(self):
+        request_id = str(uuid.uuid4())
+        line = [self._line(self.batch_expiring_later, 3)]
+        first = self._post(line, client_request_id=request_id)
+        second = self._post(line, client_request_id=request_id)
+        self.assertEqual((first.status_code, second.status_code), (201, 200))
+        with platform_admin_context():
+            self.batch_expiring_later.refresh_from_db()
+        self.assertEqual(self.batch_expiring_later.quantity_on_hand, 7)
+        for store in (self.store, self.ward):
+            listed = self.client.get(
+                reverse("pharmacy-transfer-list"), {"store": str(store.id)}, **self.auth
+            )
+            self.assertEqual(listed.data["count"], 1)
+        url = reverse("pharmacy-transfer-detail", args=[first.data["id"]])
+        self.assertEqual(self.client.delete(url, **self.auth).status_code, 405)
+        other = {"HTTP_AUTHORIZATION": f"Bearer {issue_tokens(self.other_staff)[0]}"}
+        self.assertEqual(self._post(line, auth=other).status_code, 403)
+
+
+class StockTransferBranchTests(APITestCase):
+    """A pharmacist assigned to one branch can't move stock into another branch's store."""
+
+    def setUp(self):
+        from apps.accounts.access import set_assignments
+        from apps.tenancy.context import set_tenant_context
+        from apps.tenancy.models import Branch
+
+        self.addCleanup(clear_tenant_context)
+        with platform_admin_context():
+            self.org = Organization.objects.create(
+                name="Org", slug="org", facility_type="MENTAL_HEALTH_MHP"
+            )
+            self.thika = Branch.objects.create(
+                organization=self.org, name="Thika", facility_level="L3"
+            )
+            self.ruiru = Branch.objects.create(
+                organization=self.org, name="Ruiru", facility_level="L3"
+            )
+            drug = NationalDrugIndex.objects.create(code="TEST-002", generic_name="Olanzapine")
+            self.thika_store = Store.objects.create(
+                organization=self.org,
+                name="Thika pharmacy",
+                store_type="OUTPATIENT",
+                branch=self.thika,
+            )
+            self.ruiru_store = Store.objects.create(
+                organization=self.org,
+                name="Ruiru pharmacy",
+                store_type="OUTPATIENT",
+                branch=self.ruiru,
+            )
+            self.batch = DrugStockItem.objects.create(
+                organization=self.org,
+                store=self.thika_store,
+                drug=drug,
+                batch_number="T1",
+                expiry_date=timezone.localdate() + timedelta(days=200),
+                quantity_on_hand=10,
+            )
+            self.pharmacist = User.objects.create_user(
+                email="pharm@org.test",
+                password="Password123!",
+                organization=self.org,
+                is_active=True,
+            )
+            set_tenant_context(organization_id=self.org.id)
+            set_assignments(
+                self.pharmacist,
+                [(Role.objects.get(name="Pharmacist", organization=None), self.thika)],
+            )
+            set_tenant_context(is_platform_admin=True)
+
+    def test_the_other_branchs_store_is_not_a_destination(self):
+        response = self.client.post(
+            reverse("pharmacy-transfer-list"),
+            {
+                "from_store": str(self.thika_store.id),
+                "to_store": str(self.ruiru_store.id),
+                "transferred_on": str(timezone.localdate()),
+                "client_request_id": str(uuid.uuid4()),
+                "lines": [{"stock_item": str(self.batch.id), "quantity": 1}],
+            },
+            format="json",
+            HTTP_AUTHORIZATION=f"Bearer {issue_tokens(self.pharmacist)[0]}",
+            HTTP_X_BRANCH_ID=str(self.thika.id),
+        )
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("to_store", response.data)
+        with platform_admin_context():
+            self.batch.refresh_from_db()
+        self.assertEqual(self.batch.quantity_on_hand, 10)
