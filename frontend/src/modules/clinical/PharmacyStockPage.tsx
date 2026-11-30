@@ -3,35 +3,34 @@ import { useAuth } from "../../auth/useAuth";
 import {
   STORE_TYPES,
   createStore,
+  listAdjustments,
   listReceipts,
+  listReturns,
   listStock,
   listStores,
   receiveStock,
   searchDrugIndex,
   type DrugIndexEntry,
+  type StockAdjustment,
   type StockItem,
   type StockReceipt,
   type Store,
+  type SupplierReturn,
 } from "../../lib/pharmacyApi";
 import { formatDate, formatDateTime, newRequestId } from "../care/shared/format";
 import { BTN, BTN_GHOST, BTN_SM, INPUT, TABLE, TD, TH } from "../care/shared/styles";
 import { Callout, Card, ErrorNote, Field, PageHeader, StatusPill } from "../care/shared/ui";
 import { errorText } from "../care/triage/helpers";
+import {
+  AdjustBatchForm,
+  AdjustmentsCard,
+  ReturnToSupplierForm,
+  ReturnsCard,
+} from "./PharmacyStockCorrections";
+import { daysUntil, todayLocal } from "./pharmacyDates";
 
 /** Batches expiring within this many days are flagged on the stock list. */
 const EXPIRY_WARNING_DAYS = 90;
-
-function todayLocal() {
-  const now = new Date();
-  const pad = (n: number) => String(n).padStart(2, "0");
-  return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
-}
-
-function daysUntil(isoDate: string) {
-  const [y, m, d] = isoDate.split("-").map(Number);
-  const [ty, tm, td] = todayLocal().split("-").map(Number);
-  return Math.round((Date.UTC(y, m - 1, d) - Date.UTC(ty, tm - 1, td)) / 86_400_000);
-}
 
 function ExpiryPill({ expiry }: { expiry: string }) {
   const days = daysUntil(expiry);
@@ -68,11 +67,12 @@ function drugLabel(d: DrugIndexEntry) {
 }
 
 /**
- * Pharmacy stock: what each store holds, and receiving a delivery into it.
- * A delivery is one goods-received record (supplier, delivery note / invoice,
- * date); each line adds to a batch or opens it. Stock changes only through
- * these movements, so the stock list is always explained by what was received
- * and dispensed. Inventory, not patient data.
+ * Pharmacy stock: what each store holds, receiving a delivery into it, and
+ * correcting it afterwards (an adjustment to one batch, or a return to the
+ * supplier). A delivery is one goods-received record (supplier, delivery note /
+ * invoice, date); each line adds to a batch or opens it. Stock changes only
+ * through these movements, so the stock list is always explained by what was
+ * received, dispensed, adjusted and returned. Inventory, not patient data.
  */
 export function PharmacyStockPage() {
   const { accessToken, profile } = useAuth();
@@ -82,6 +82,10 @@ export function PharmacyStockPage() {
   const [storeId, setStoreId] = useState("");
   const [stock, setStock] = useState<StockItem[]>([]);
   const [receipts, setReceipts] = useState<StockReceipt[]>([]);
+  const [adjustments, setAdjustments] = useState<StockAdjustment[]>([]);
+  const [returns, setReturns] = useState<SupplierReturn[]>([]);
+  const [adjustingId, setAdjustingId] = useState<string | null>(null);
+  const [adjusted, setAdjusted] = useState<StockAdjustment | null>(null);
   const [showEmpty, setShowEmpty] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -101,12 +105,16 @@ export function PharmacyStockPage() {
   const loadStore = useCallback(async () => {
     if (!accessToken || !storeId) return;
     try {
-      const [s, r] = await Promise.all([
+      const [s, r, a, ret] = await Promise.all([
         listStock(accessToken, storeId),
         listReceipts(accessToken, storeId),
+        listAdjustments(accessToken, storeId),
+        listReturns(accessToken, storeId),
       ]);
       setStock(s.results);
       setReceipts(r.results);
+      setAdjustments(a.results);
+      setReturns(ret.results);
     } catch (e) {
       setError(errorText(e, "Couldn't load this store's stock."));
     }
@@ -123,13 +131,14 @@ export function PharmacyStockPage() {
 
   const store = stores?.find((s) => s.id === storeId) ?? null;
   const shownStock = showEmpty ? stock : stock.filter((b) => b.quantity_on_hand > 0);
+  const adjusting = stock.find((b) => b.id === adjustingId) ?? null;
 
   return (
     <div className="flex flex-col gap-5">
       <PageHeader
         eyebrow="Pharmacy & medication"
         title="Stock & receiving"
-        subtitle="Receive deliveries into a store and see what it holds, batch by batch."
+        subtitle="Receive deliveries, correct stock and return it to suppliers, batch by batch."
       />
       <ErrorNote>{error}</ErrorNote>
 
@@ -149,7 +158,11 @@ export function PharmacyStockPage() {
               id="stock-store"
               className={INPUT}
               value={storeId}
-              onChange={(e) => setStoreId(e.target.value)}
+              onChange={(e) => {
+                setStoreId(e.target.value);
+                setAdjustingId(null);
+                setAdjusted(null);
+              }}
             >
               {stores.map((s) => (
                 <option key={s.id} value={s.id}>
@@ -166,6 +179,41 @@ export function PharmacyStockPage() {
           key={store.id}
           store={store}
           onReceived={() => {
+            setError(null);
+            void loadStore();
+          }}
+        />
+      )}
+
+      {canManage && store && (
+        <ReturnToSupplierForm
+          key={`return-${store.id}`}
+          store={store}
+          stock={stock}
+          receipts={receipts}
+          onReturned={() => {
+            setError(null);
+            void loadStore();
+          }}
+        />
+      )}
+
+      {adjusted && !adjusting && (
+        <Callout tone="success" role="status">
+          {adjusted.reason_label}: {adjusted.quantity > 0 ? "+" : ""}
+          {adjusted.quantity} on {adjusted.drug_name}, batch {adjusted.batch_number}.
+        </Callout>
+      )}
+
+      {canManage && adjusting && (
+        <AdjustBatchForm
+          key={adjusting.id}
+          batch={adjusting}
+          receipts={receipts}
+          onCancel={() => setAdjustingId(null)}
+          onDone={(a) => {
+            setAdjusted(a);
+            setAdjustingId(null);
             setError(null);
             void loadStore();
           }}
@@ -197,6 +245,11 @@ export function PharmacyStockPage() {
                   <th className={TH}>Batch</th>
                   <th className={TH}>Expiry</th>
                   <th className={`${TH} text-right`}>On hand</th>
+                  {canManage && (
+                    <th className={TH}>
+                      <span className="sr-only">Actions</span>
+                    </th>
+                  )}
                 </tr>
               </thead>
               <tbody>
@@ -211,6 +264,20 @@ export function PharmacyStockPage() {
                       </div>
                     </td>
                     <td className={`${TD} text-right tabular-nums`}>{b.quantity_on_hand}</td>
+                    {canManage && (
+                      <td className={`${TD} text-right`}>
+                        <button
+                          type="button"
+                          className={`${BTN_GHOST} ${BTN_SM}`}
+                          onClick={() => {
+                            setAdjusted(null);
+                            setAdjustingId(b.id);
+                          }}
+                        >
+                          Adjust
+                        </button>
+                      </td>
+                    )}
                   </tr>
                 ))}
               </tbody>
@@ -266,6 +333,9 @@ export function PharmacyStockPage() {
           )}
         </Card>
       )}
+
+      {store && <AdjustmentsCard adjustments={adjustments} />}
+      {store && <ReturnsCard returns={returns} />}
 
       {canManage && stores !== null && <AddStoreForm onAdded={loadStores} />}
     </div>

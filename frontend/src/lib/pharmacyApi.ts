@@ -83,6 +83,7 @@ export interface StockReceipt {
   recorded_at: string;
   lines: {
     id: string;
+    stock_item: string;
     drug: string;
     drug_name: string;
     batch_number: string;
@@ -112,6 +113,116 @@ export function receiveStock(
   },
 ) {
   return apiRequest<StockReceipt>("/pharmacy/receipts/", { method: "POST", body, accessToken });
+}
+
+/** Reasons for an adjustment (apps/pharmacy StockAdjustment.REASON_CHOICES). */
+export const ADJUSTMENT_REASONS: { value: string; label: string; twoWay: boolean }[] = [
+  { value: "COUNT_CORRECTION", label: "Stock count correction", twoWay: true },
+  { value: "RECEIPT_ERROR", label: "Delivery entered wrongly", twoWay: true },
+  { value: "DAMAGED", label: "Damaged", twoWay: false },
+  { value: "LOST_OR_STOLEN", label: "Lost or stolen", twoWay: false },
+  { value: "EXPIRED_DESTROYED", label: "Expired and destroyed", twoWay: false },
+];
+
+export interface StockAdjustment {
+  id: string;
+  stock_item: string;
+  store: string;
+  drug_name: string;
+  batch_number: string;
+  expiry_date: string;
+  reason: string;
+  reason_label: string;
+  quantity: number;
+  note: string;
+  receipt: string | null;
+  receipt_reference: string;
+  recorded_by_name: string;
+  recorded_at: string;
+}
+
+export function listAdjustments(accessToken: string, storeId: string) {
+  return apiRequest<Paginated<StockAdjustment>>(
+    `/pharmacy/adjustments/?store=${encodeURIComponent(storeId)}`,
+    { accessToken },
+  );
+}
+
+/** Adjust one batch. `quantity` is signed: negative takes stock away. Idempotent on `client_request_id`. */
+export function adjustStock(
+  accessToken: string,
+  body: {
+    stock_item: string;
+    reason: string;
+    quantity: number;
+    note: string;
+    receipt: string | null;
+    client_request_id: string;
+  },
+) {
+  return apiRequest<StockAdjustment>("/pharmacy/adjustments/", {
+    method: "POST",
+    body,
+    accessToken,
+  });
+}
+
+/** Reasons for a return (apps/pharmacy SupplierReturn.REASON_CHOICES). */
+export const RETURN_REASONS: { value: string; label: string }[] = [
+  { value: "EXPIRED", label: "Expired or short-dated" },
+  { value: "DAMAGED", label: "Damaged" },
+  { value: "RECALLED", label: "Recalled by the manufacturer or regulator" },
+  { value: "WRONG_ITEM", label: "Not ordered or wrong item" },
+  { value: "OTHER", label: "Other" },
+];
+
+export interface SupplierReturn {
+  id: string;
+  store: string;
+  store_name: string;
+  supplier: string;
+  reference: string;
+  returned_on: string;
+  reason: string;
+  reason_label: string;
+  note: string;
+  receipt: string | null;
+  receipt_reference: string;
+  returned_by_name: string;
+  recorded_at: string;
+  lines: {
+    id: string;
+    stock_item: string;
+    drug_name: string;
+    batch_number: string;
+    expiry_date: string;
+    quantity: number;
+  }[];
+}
+
+export function listReturns(accessToken: string, storeId: string) {
+  return apiRequest<Paginated<SupplierReturn>>(
+    `/pharmacy/returns/?store=${encodeURIComponent(storeId)}`,
+    { accessToken },
+  );
+}
+
+/** Return stock to a supplier. All lines or none. Idempotent on `client_request_id`. */
+export function returnToSupplier(
+  accessToken: string,
+  body: {
+    store: string;
+    supplier: string;
+    reference: string;
+    returned_on: string;
+    reason: string;
+    note: string;
+    receipt: string | null;
+    client_request_id: string;
+    lines: { stock_item: string; quantity: number }[];
+  },
+) {
+  return apiRequest<SupplierReturn>("/pharmacy/returns/", { method: "POST", body, accessToken });
 }
 
 export interface DispenseRecord {
