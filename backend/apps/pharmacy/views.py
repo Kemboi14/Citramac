@@ -105,6 +105,98 @@ class DrugStockItemViewSet(NoHardDeleteMixin, viewsets.ModelViewSet):
             moved_by=self.request.user,
         )
 
+    @action(detail=False, methods=["get"], url_path="print")
+    def print_stock(self, request):
+        """A store's stock on hand by batch — preview, `?output=pdf`, `?output=xlsx`
+        or `?output=csv` (apps.documents.tabular). Pharmacy staff or Org Admin;
+        every download is audited."""
+        from apps.care_pathway import facility_time
+        from apps.documents import printing, tabular
+        from apps.sysadmin_audit.audit import write_event
+        from apps.sysadmin_audit.models import AuditLogEntry
+
+        _require_stock_manager(request.user)
+        store = Store.objects.filter(pk=str(request.query_params.get("store") or "")).first()
+        if store is None:
+            raise ValidationError({"store": "Choose a store."})
+        today = facility_time.local_date()
+        as_at = facility_time.local_format(timezone.now(), "%d %b %Y %H:%M")
+        batches = (
+            DrugStockItem.objects.filter(store=store, quantity_on_hand__gt=0)
+            .select_related("drug")
+            .order_by("drug__generic_name", "expiry_date")
+        )
+
+        def expiry_note(batch):
+            days = (batch.expiry_date - today).days
+            if days < 0:
+                return "Expired"
+            return f"Expires in {days} days" if days <= 90 else ""
+
+        report = tabular.TabularReport(
+            title=f"Stock on hand — {store.name}",
+            filename=printing.safe_filename("stock", store.name, today.isoformat()),
+            about=[
+                ("Organisation", request.user.organization.name),
+                ("Store", f"{store.name} ({store.get_store_type_display()})"),
+                ("Branch", store.branch.name if store.branch_id else "Organisation-wide"),
+                ("As at", as_at),
+                ("Compiled by", request.user.get_full_name() or request.user.get_username()),
+            ],
+            sheets=[
+                tabular.Sheet(
+                    "Stock on hand",
+                    [
+                        "Store",
+                        "Medicine",
+                        "Code",
+                        "Coding",
+                        "Batch",
+                        "Expiry",
+                        "On hand",
+                        "Expiry status",
+                    ],
+                    [
+                        [
+                            store.name,
+                            str(b.drug),
+                            b.drug.code,
+                            b.drug.get_kind_display(),
+                            b.batch_number,
+                            b.expiry_date.isoformat(),
+                            b.quantity_on_hand,
+                            expiry_note(b),
+                        ]
+                        for b in batches
+                    ],
+                )
+            ],
+            notes=[
+                "Batches with nothing on hand are left out. Flagged: expired, or expiring "
+                "within 90 days."
+            ],
+        )
+        write_event(
+            request.user.organization_id,
+            AuditLogEntry.ACTION_VIEW,
+            "pharmacy.stockonhand",
+            store.pk,
+            {"output": tabular.output_label(request)},
+        )
+        spreadsheet = tabular.wanted(request)
+        if spreadsheet:
+            return tabular.respond(report, spreadsheet)
+        return tabular.render_pdf_table(
+            request,
+            report,
+            printing.letterhead(
+                request.user.organization,
+                store.branch or printing.default_branch(request.user.organization),
+            ),
+            meta=[("Store", store.name), ("As at", as_at)],
+            end_meta=f"Stock as at {as_at}.",
+        )
+
     def perform_update(self, serializer):
         # Stock on hand changes only through movements (receipt, dispense), so
         # the ledger always explains it. A batch's details may be corrected.

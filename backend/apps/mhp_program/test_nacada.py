@@ -533,3 +533,17 @@ class NacadaPrintTests(NacadaTestCase):
         pdf = self.client.get(url + "?output=pdf", **self.auth(self.admin, self.thika))
         self.assertEqual(pdf["Content-Type"], "application/pdf")
         self.assertTrue(pdf.content.startswith(b"%PDF-"))
+
+    def test_spreadsheets_say_they_are_not_nacadas_template(self):
+        import io
+
+        from openpyxl import load_workbook
+
+        report_id = self.compile(branch=self.thika).data["id"]
+        url = reverse("nacada-ndo-report-print-report", args=[report_id])
+        book = self.client.get(url + "?output=xlsx", **self.auth(self.admin, self.thika))
+        workbook = load_workbook(io.BytesIO(book.content))
+        about = [c.value for c in workbook["About"]["B"]]
+        self.assertTrue(any("NOT NACADA's submission template" in str(v) for v in about))
+        csv = self.client.get(url + "?output=csv", **self.auth(self.admin, self.thika))
+        self.assertTrue(csv.content.decode("utf-8").lstrip("\ufeff").startswith("Branch,"))

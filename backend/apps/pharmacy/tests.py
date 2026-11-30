@@ -906,3 +906,25 @@ class StockTakeTests(PharmacyFixture, APITestCase):
         self.assertEqual(self._start(auth=other).status_code, 403)
         detail = reverse("pharmacy-stock-take-detail", args=[take])
         self.assertEqual(self.client.delete(detail, **self.auth).status_code, 405)
+
+
+class StockPrintTests(PharmacyFixture, APITestCase):
+    def test_stock_on_hand_downloads_in_every_format(self):
+        url = reverse("pharmacy-stock-item-print-stock")
+        csv = self.client.get(url, {"store": str(self.store.id), "output": "csv"}, **self.auth)
+        self.assertEqual(csv.status_code, 200, csv.content[:200])
+        lines = csv.content.decode("utf-8").lstrip("\ufeff").splitlines()
+        self.assertEqual(lines[0].split(",")[:2], ["Store", "Medicine"])
+        self.assertEqual(len(lines), 3)  # two batches
+        self.assertEqual(
+            self.client.get(
+                url, {"store": str(self.store.id), "output": "xlsx"}, **self.auth
+            ).status_code,
+            200,
+        )
+        pdf = self.client.get(url, {"store": str(self.store.id), "output": "pdf"}, **self.auth)
+        self.assertTrue(pdf.content.startswith(b"%PDF-"))
+        other = {"HTTP_AUTHORIZATION": f"Bearer {issue_tokens(self.other_staff)[0]}"}
+        self.assertEqual(
+            self.client.get(url, {"store": str(self.store.id)}, **other).status_code, 403
+        )

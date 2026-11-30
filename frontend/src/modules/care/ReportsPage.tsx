@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { useAuth } from "../../auth/useAuth";
+import { DocumentActions } from "../../components/DocumentActions";
 import { ApiError } from "../../lib/apiClient";
 import { getCareReports, type CareReports, type Priority } from "../../lib/carePathwayApi";
 import { TABLE, TD, TH } from "./shared/styles";
@@ -53,6 +54,15 @@ export function ReportsPage() {
         eyebrow={`Service overview · ${new Date().toLocaleDateString()}`}
         title="Operational overview"
         subtitle="How the service stands right now. For counts over a period, open the Clinical report."
+        actions={
+          <DocumentActions
+            path="/care/reports/print/"
+            filename={`operational-overview-${new Date().toISOString().slice(0, 10)}`}
+            label="Operational overview"
+            disabled={!data}
+            formats={["pdf", "xlsx", "csv"]}
+          />
+        }
       />
 
       {error && (

@@ -2629,52 +2629,138 @@ class OutpatientsView(APIView):
         return Response({"results": rows})
 
 
+OVERVIEW_ROWS = [
+    ("clients_in_care", "Clients in care (an open episode)"),
+    ("awaiting_triage", "Awaiting triage"),
+    ("rechecks_due", "Triage re-checks due"),
+    ("triages_signed_today", "Triages signed today"),
+    ("inpatients", "Inpatients"),
+    ("occupied_beds", "Occupied beds"),
+    ("total_beds", "Total beds"),
+    ("appointments_today", "Appointments today"),
+]
+
+
+def operational_overview():
+    """The figures as they stand now (or today), within the request's tenant and
+    branch scope."""
+    today_bounds = facility_time.day_bounds(facility_time.local_date())
+    worklist = services.triage_worklist()
+    in_care = set(
+        EpisodeOfCare.objects.filter(
+            status__in=EpisodeOfCare.OPEN_STATUSES, patient__archived_at__isnull=True
+        ).values_list("patient_id", flat=True)
+    )
+    latest_priority = {}
+    for patient_id, priority in (
+        TriageEncounter.objects.filter(triage_version__gt=0, patient_id__in=in_care)
+        .order_by("last_triaged_at")
+        .values_list("patient_id", "priority")
+    ):
+        latest_priority[patient_id] = priority  # ascending: the last one wins
+    priorities = list(latest_priority.values())
+    beds = Bed.objects.all()
+    return {
+        "clients_in_care": len(in_care),
+        "awaiting_triage": sum(1 for i in worklist if i["status"] != "RECHECK_DUE"),
+        "rechecks_due": sum(1 for i in worklist if i["status"] == "RECHECK_DUE"),
+        "triages_signed_today": TriageAssessment.objects.filter(
+            status="COMPLETED",
+            signed_at__gte=today_bounds[0],
+            signed_at__lt=today_bounds[1],
+        ).count(),
+        "inpatients": Admission.objects.filter(
+            status__in=services.CURRENT_ADMISSION_STATUSES
+        ).count(),
+        "occupied_beds": beds.filter(status="OCCUPIED").count(),
+        "total_beds": beds.count(),
+        "appointments_today": Appointment.objects.filter(
+            scheduled_for__gte=today_bounds[0], scheduled_for__lt=today_bounds[1]
+        )
+        .exclude(status="CANCELLED")
+        .count(),
+        "priority_distribution": [
+            {"priority": p, "count": priorities.count(p)}
+            for p in sorted(PRIORITY_ORDER, key=PRIORITY_ORDER.get)
+        ],
+    }
+
+
 class ReportsView(APIView):
     """Operational overview: figures as they stand now (or today). The
     period-based clinical counts are the Clinical Report (clinical_report.py)."""
 
     def get(self, request):
-        today_bounds = facility_time.day_bounds(facility_time.local_date())
-        worklist = services.triage_worklist()
-        in_care = set(
-            EpisodeOfCare.objects.filter(
-                status__in=EpisodeOfCare.OPEN_STATUSES, patient__archived_at__isnull=True
-            ).values_list("patient_id", flat=True)
+        return Response(operational_overview())
+
+
+class ReportsPrintView(APIView):
+    """The Operational overview as a file: preview, `?output=pdf`, `?output=xlsx`
+    or `?output=csv` (apps.documents.tabular). Counts only; every download is a
+    VIEW entry in the audit log, naming the format."""
+
+    def get(self, request):
+        from apps.documents import printing, tabular
+        from apps.sysadmin_audit.audit import write_event
+        from apps.sysadmin_audit.models import AuditLogEntry
+        from apps.tenancy.context import get_active_branch_id
+        from apps.tenancy.models import Branch
+
+        data = operational_overview()
+        organization = request.user.organization
+        branch_id = get_active_branch_id()
+        branch = Branch.objects.filter(pk=branch_id).first() if branch_id else None
+        now = timezone.now()
+        as_at = facility_time.local_format(now, "%d %b %Y %H:%M")
+        scope = branch.name if branch else "All branches you can open"
+        report = tabular.TabularReport(
+            title="Operational overview",
+            filename=printing.safe_filename(
+                "operational-overview", branch.name if branch else "", facility_time.local_date()
+            ),
+            about=[
+                ("Organisation", organization.name),
+                ("Branch", scope),
+                ("As at", as_at),
+                ("Compiled by", user_display(request.user)),
+            ],
+            sheets=[
+                tabular.Sheet(
+                    "Overview",
+                    ["Branch", "As at", "Figure", "Value"],
+                    [[scope, as_at, label, data[key]] for key, label in OVERVIEW_ROWS],
+                ),
+                tabular.Sheet(
+                    "Triage priority",
+                    ["Branch", "As at", "Latest triage priority", "Clients in care"],
+                    [
+                        [scope, as_at, row["priority"], row["count"]]
+                        for row in data["priority_distribution"]
+                    ],
+                ),
+            ],
+            notes=[
+                "Figures as they stand at the time shown; the period counts are the "
+                "Clinical Report.",
+                "Each client in care is counted once, by their latest signed triage.",
+            ],
         )
-        latest_priority = {}
-        for patient_id, priority in (
-            TriageEncounter.objects.filter(triage_version__gt=0, patient_id__in=in_care)
-            .order_by("last_triaged_at")
-            .values_list("patient_id", "priority")
-        ):
-            latest_priority[patient_id] = priority  # ascending: the last one wins
-        priorities = list(latest_priority.values())
-        beds = Bed.objects.all()
-        return Response(
-            {
-                "clients_in_care": len(in_care),
-                "awaiting_triage": sum(1 for i in worklist if i["status"] != "RECHECK_DUE"),
-                "rechecks_due": sum(1 for i in worklist if i["status"] == "RECHECK_DUE"),
-                "triages_signed_today": TriageAssessment.objects.filter(
-                    status="COMPLETED",
-                    signed_at__gte=today_bounds[0],
-                    signed_at__lt=today_bounds[1],
-                ).count(),
-                "inpatients": Admission.objects.filter(
-                    status__in=services.CURRENT_ADMISSION_STATUSES
-                ).count(),
-                "occupied_beds": beds.filter(status="OCCUPIED").count(),
-                "total_beds": beds.count(),
-                "appointments_today": Appointment.objects.filter(
-                    scheduled_for__gte=today_bounds[0], scheduled_for__lt=today_bounds[1]
-                )
-                .exclude(status="CANCELLED")
-                .count(),
-                "priority_distribution": [
-                    {"priority": p, "count": priorities.count(p)}
-                    for p in sorted(PRIORITY_ORDER, key=PRIORITY_ORDER.get)
-                ],
-            }
+        write_event(
+            organization.id,
+            AuditLogEntry.ACTION_VIEW,
+            "care_pathway.operationaloverview",
+            branch.id if branch else "all",
+            {"output": tabular.output_label(request)},
+        )
+        spreadsheet = tabular.wanted(request)
+        if spreadsheet:
+            return tabular.respond(report, spreadsheet)
+        return tabular.render_pdf_table(
+            request,
+            report,
+            printing.letterhead(organization, branch or printing.default_branch(organization)),
+            meta=[("As at", as_at), ("Branch", scope)],
+            end_meta=f"Compiled {as_at} by {user_display(request.user)}.",
         )
 
 

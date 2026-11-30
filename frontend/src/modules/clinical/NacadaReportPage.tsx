@@ -170,6 +170,7 @@ function ReportCard({
                   path={`/mhp/nacada-ndo-reports/${report.id}/print/`}
                   filename={`nacada-ndo-${report.period_start}-${report.period_end}`}
                   label={`NACADA NDO report ${report.period_start} to ${report.period_end}`}
+                  formats={["pdf", "xlsx", "csv"]}
                 />
               </div>
               <div className="grid gap-5 lg:grid-cols-2">

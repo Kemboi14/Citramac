@@ -143,9 +143,10 @@ class NacadaNdoReportViewSet(NoHardDeleteMixin, viewsets.ModelViewSet):
 
     @action(detail=True, methods=["get"], url_path="print")
     def print_report(self, request, pk=None):
-        """The report in the shared professional document layout (preview / `?output=pdf`)."""
+        """The report in the shared professional document layout (preview / `?output=pdf`),
+        or as a spreadsheet (`?output=xlsx` / `?output=csv`, apps.documents.tabular)."""
         from apps.care_pathway import facility_time
-        from apps.documents import printing
+        from apps.documents import printing, tabular
         from apps.sysadmin_audit.audit import write_event
         from apps.sysadmin_audit.models import AuditLogEntry
 
@@ -176,16 +177,37 @@ class NacadaNdoReportViewSet(NoHardDeleteMixin, viewsets.ModelViewSet):
             AuditLogEntry.ACTION_VIEW,
             "mhp_program.nacadandoreport",
             report.pk,
-            {"output": "PDF download" if printing.wants_pdf(request) else "preview"},
+            {"output": tabular.output_label(request)},
         )
+        filename = printing.safe_filename(
+            "nacada-ndo", summary.get("branch_name"), summary.get("period_end")
+        )
+        spreadsheet = tabular.wanted(request)
+        if spreadsheet:
+            return tabular.respond(
+                tabular.TabularReport(
+                    title="NACADA National Drug Observatory report",
+                    filename=filename,
+                    about=[
+                        ("Organisation", summary.get("organization_name", "")),
+                        ("Branch", summary.get("branch_name", "")),
+                        ("Period", context["period"]),
+                        ("Reference", f"NDO-{str(report.pk)[:8].upper()}"),
+                        ("Definition", summary.get("definition_label", "")),
+                        ("Compiled", f"{context['compiled_at']} by {context['compiled_by']}"),
+                        (
+                            "Format",
+                            "The facility's own layout of its indicators — NOT NACADA's "
+                            "submission template, which has not been supplied.",
+                        ),
+                    ],
+                    sheets=[tabular.sections_sheet(summary)],
+                    notes=tabular.section_notes(summary),
+                ),
+                spreadsheet,
+            )
         html = printing.render("documents/print/nacada.html", context)
-        return printing.respond(
-            request,
-            html,
-            printing.safe_filename(
-                "nacada-ndo", summary.get("branch_name"), summary.get("period_end")
-            ),
-        )
+        return printing.respond(request, html, filename)
 
     @action(detail=True, methods=["get"])
     def fhir(self, request, pk=None):
