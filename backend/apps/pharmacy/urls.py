@@ -3,6 +3,7 @@ from rest_framework.routers import DefaultRouter
 from .views import (
     DispenseRecordViewSet,
     DrugStockItemViewSet,
+    ProductIngredientViewSet,
     StockAdjustmentViewSet,
     StockMovementViewSet,
     StockReceiptViewSet,
@@ -19,6 +20,9 @@ router.register(
 router.register("pharmacy/receipts", StockReceiptViewSet, basename="pharmacy-receipt")
 router.register("pharmacy/adjustments", StockAdjustmentViewSet, basename="pharmacy-adjustment")
 router.register("pharmacy/returns", SupplierReturnViewSet, basename="pharmacy-return")
+router.register(
+    "pharmacy/product-ingredients", ProductIngredientViewSet, basename="pharmacy-product-ingredient"
+)
 router.register("pharmacy/dispense", DispenseRecordViewSet, basename="pharmacy-dispense")
 
 urlpatterns = router.urls

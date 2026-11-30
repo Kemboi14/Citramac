@@ -24,6 +24,7 @@ import {
   MessagesSquare,
   Network,
   PackagePlus,
+  Layers,
   Palette,
   Pill,
   PlugZap,
@@ -198,6 +199,12 @@ export const CLINICAL_NAV: NavGroup[] = [
             label: "Stock & receiving",
             to: "/clinical/pharmacy/stock",
             icon: PackagePlus,
+            permission: "pharmacy.dispense",
+          },
+          {
+            label: "Medicine ingredients",
+            to: "/clinical/pharmacy/ingredients",
+            icon: Layers,
             permission: "pharmacy.dispense",
           },
           {

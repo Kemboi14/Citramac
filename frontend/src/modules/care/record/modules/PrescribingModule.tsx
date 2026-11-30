@@ -9,7 +9,7 @@ import {
   type PrescribingCheck,
   type PrescribingState,
 } from "../../../../lib/carePathwayApi";
-import { searchDrugIndex, type DrugIndexEntry } from "../../../../lib/pharmacyApi";
+import { DRUG_KIND_SHORT, searchDrugIndex, type DrugIndexEntry } from "../../../../lib/pharmacyApi";
 import { formatDateTime } from "../../shared/format";
 import {
   BTN,
@@ -135,7 +135,7 @@ export function PrescribingModule({
     if (!accessToken || !drug) return;
     setError(null);
     try {
-      const result = await checkPrescribing(accessToken, patientId, drug.generic_name);
+      const result = await checkPrescribing(accessToken, patientId, drug.label, drug.code);
       setChecks(result);
       setAck(false);
       setOverride(result.blocking.length ? "" : null);
@@ -211,10 +211,8 @@ export function PrescribingModule({
           <div className={FIELD_LABEL}>New order — checks run before the order is placed</div>
           {drug ? (
             <div className="flex flex-wrap items-center gap-2 text-[13px]">
-              <strong>{drug.generic_name}</strong>
-              <span className="text-ink-500">
-                {[drug.strength, drug.form].filter(Boolean).join(" · ")}
-              </span>
+              <strong>{drug.label}</strong>
+              <span className="text-ink-500">{DRUG_KIND_SHORT[drug.kind]}</span>
               <button
                 type="button"
                 className={`${BTN_GHOST} ${BTN_SM}`}
@@ -225,6 +223,18 @@ export function PrescribingModule({
               >
                 Change
               </button>
+              {drug.kind === "INGREDIENT" && (
+                <p className="w-full text-[12.5px] text-ink-700">
+                  Prescribed by ingredient: use this only when there is no national product for the
+                  medicine, and write the strength and form in the dose.
+                </p>
+              )}
+              {drug.kind === "LOCAL" && (
+                <p className="w-full text-[12.5px] text-ink-700">
+                  This is a local entry, not nationally coded. Search for the national product if
+                  there is one.
+                </p>
+              )}
             </div>
           ) : (
             <div className="flex flex-wrap gap-2">
@@ -257,7 +267,7 @@ export function PrescribingModule({
                   <option value="">— choose the medicine —</option>
                   {matches.map((m) => (
                     <option key={m.code} value={m.code}>
-                      {m.generic_name} {m.strength} {m.form}
+                      {m.label} — {DRUG_KIND_SHORT[m.kind]}
                     </option>
                   ))}
                 </select>

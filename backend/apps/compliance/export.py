@@ -18,6 +18,7 @@ from django.utils import timezone
 from fhir.resources.R4B.allergyintolerance import AllergyIntolerance
 from fhir.resources.R4B.bundle import Bundle, BundleEntry
 from fhir.resources.R4B.codeableconcept import CodeableConcept
+from fhir.resources.R4B.coding import Coding
 from fhir.resources.R4B.reference import Reference
 
 from apps.dha_interop.fhir_mapper import (
@@ -25,7 +26,25 @@ from apps.dha_interop.fhir_mapper import (
     build_condition_resource,
     build_medication_request_resource,
     build_patient_resource,
+    drug_coding,
 )
+
+# hl7.fhir.r4.core 4.0.1 ValueSets allergyintolerance-clinical / -verification. Base R4
+# invariant ait-1 needs clinicalStatus unless the record is entered in error.
+ALLERGY_CLINICAL_SYSTEM = "http://terminology.hl7.org/CodeSystem/allergyintolerance-clinical"
+ALLERGY_VERIFICATION_SYSTEM = (
+    "http://terminology.hl7.org/CodeSystem/allergyintolerance-verification"
+)
+ALLERGY_CLINICAL = {"ACTIVE": "active", "RESOLVED": "resolved"}
+ALLERGY_VERIFICATION = {
+    "UNCONFIRMED": "unconfirmed",
+    "CONFIRMED": "confirmed",
+    "REFUTED": "refuted",
+}
+
+
+def _status(system, code):
+    return CodeableConcept(coding=[Coding(system=system, code=code)])
 
 
 def _iso(value):
@@ -45,12 +64,29 @@ def _fhir_bundle(patient):
     patient_ref = _urn("Patient", patient.id)
     entries = {patient_ref: build_patient_resource(patient)}
 
-    for allergy in patient.allergy_records.exclude(verification_status="REFUTED"):
+    for allergy in patient.allergy_records.exclude(verification_status="REFUTED").select_related(
+        "substance_code"
+    ):
         url = _urn("AllergyIntolerance", allergy.id)
         entries[url] = AllergyIntolerance(
             id=str(allergy.id),
+            clinicalStatus=_status(
+                ALLERGY_CLINICAL_SYSTEM, ALLERGY_CLINICAL[allergy.clinical_status]
+            ),
+            verificationStatus=_status(
+                ALLERGY_VERIFICATION_SYSTEM, ALLERGY_VERIFICATION[allergy.verification_status]
+            ),
             patient=Reference(reference=patient_ref),
-            code=CodeableConcept(text=allergy.substance),
+            # Coded by Kenya Core ingredient when a clinician has coded it; text only
+            # otherwise. Base R4: Kenya Core's AllergyIntolerance profile also needs
+            # criticality, which is not captured.
+            code=(
+                CodeableConcept(
+                    coding=[drug_coding(allergy.substance_code)], text=allergy.substance
+                )
+                if allergy.substance_code_id
+                else CodeableConcept(text=allergy.substance)
+            ),
             recordedDate=allergy.noted_at.isoformat(),
         )
     for diagnosis in DiagnosisCode.objects.filter(encounter__patient=patient).select_related(

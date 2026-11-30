@@ -1,5 +1,7 @@
-from django.db import transaction
+from django.db import IntegrityError, transaction
+from django.utils import timezone
 from rest_framework import mixins, status, viewsets
+from rest_framework.decorators import action
 from rest_framework.exceptions import PermissionDenied, ValidationError
 from rest_framework.pagination import PageNumberPagination
 from rest_framework.response import Response
@@ -13,6 +15,7 @@ from .fefo import InsufficientStock, dispense_fefo
 from .models import (
     DispenseRecord,
     DrugStockItem,
+    ProductIngredient,
     StockAdjustment,
     StockMovement,
     StockReceipt,
@@ -23,6 +26,7 @@ from .receiving import receive_stock
 from .serializers import (
     DispenseRecordSerializer,
     DrugStockItemSerializer,
+    ProductIngredientSerializer,
     StockAdjustmentInSerializer,
     StockAdjustmentSerializer,
     StockMovementSerializer,
@@ -251,6 +255,94 @@ class SupplierReturnViewSet(mixins.CreateModelMixin, viewsets.ReadOnlyModelViewS
             SupplierReturnSerializer(supplier_return).data,
             status=status.HTTP_201_CREATED if created else status.HTTP_200_OK,
         )
+
+
+class ProductIngredientViewSet(mixins.CreateModelMixin, viewsets.ReadOnlyModelViewSet):
+    """
+    Which ingredient(s) each medicine contains, as the pharmacist recorded it, so a
+    coded allergy matches a product by code. GET (?product=, ?include_removed=1),
+    POST {product, ingredient}, POST <id>/remove/ {reason}, GET needs/ (medicines
+    this organisation stocks or prescribes with no ingredient recorded). A link is
+    ended, never edited or deleted.
+    """
+
+    serializer_class = ProductIngredientSerializer
+
+    def get_queryset(self):
+        qs = ProductIngredient.objects.select_related(
+            "product", "ingredient", "added_by", "removed_by"
+        )
+        product = self.request.query_params.get("product")
+        if product:
+            qs = qs.filter(product_id=product)
+        if self.request.query_params.get("include_removed") != "1":
+            qs = qs.filter(removed_at__isnull=True)
+        return qs
+
+    def create(self, request, *args, **kwargs):
+        from apps.dha_interop.models import NationalDrugIndex
+
+        _require_stock_manager(request.user)
+        product = NationalDrugIndex.objects.filter(
+            pk=str(request.data.get("product") or ""),
+            kind__in=[NationalDrugIndex.KIND_PRODUCT, NationalDrugIndex.KIND_LOCAL],
+        ).first()
+        if product is None:
+            raise ValidationError({"product": "Choose a medicine (a product or a local entry)."})
+        ingredient = NationalDrugIndex.objects.filter(
+            pk=str(request.data.get("ingredient") or ""),
+            kind=NationalDrugIndex.KIND_INGREDIENT,
+        ).first()
+        if ingredient is None:
+            raise ValidationError({"ingredient": "Choose an ingredient from the national list."})
+        try:
+            with transaction.atomic():
+                link = ProductIngredient.objects.create(
+                    organization=request.user.organization,
+                    product=product,
+                    ingredient=ingredient,
+                    added_by=request.user,
+                )
+        except IntegrityError:
+            raise ValidationError(
+                {"ingredient": f"{ingredient.generic_name} is already recorded for {product}."}
+            ) from None
+        return Response(ProductIngredientSerializer(link).data, status=status.HTTP_201_CREATED)
+
+    @action(detail=True, methods=["post"])
+    def remove(self, request, pk=None):
+        _require_stock_manager(request.user)
+        link = self.get_object()
+        if link.removed_at:
+            raise ValidationError({"detail": "This ingredient was already removed."})
+        reason = str(request.data.get("reason") or "").strip()
+        if not reason:
+            raise ValidationError({"reason": "Say why this ingredient is being removed."})
+        link.removed_at = timezone.now()
+        link.removed_by = request.user
+        link.removal_reason = reason[:255]
+        link.save(update_fields=["removed_at", "removed_by", "removal_reason", "updated_at"])
+        return Response(ProductIngredientSerializer(link).data)
+
+    @action(detail=False, methods=["get"])
+    def needs(self, request):
+        """Medicines stocked or prescribed here whose ingredients aren't recorded."""
+        from apps.clinical_encounter.models import PrescriptionItem
+        from apps.dha_interop.models import NationalDrugIndex
+        from apps.dha_interop.serializers import NationalDrugIndexSerializer
+
+        used = set(DrugStockItem.objects.values_list("drug_id", flat=True)) | set(
+            PrescriptionItem.objects.values_list("drug_id", flat=True)
+        )
+        linked = set(
+            ProductIngredient.objects.filter(removed_at__isnull=True).values_list(
+                "product_id", flat=True
+            )
+        )
+        drugs = NationalDrugIndex.objects.filter(pk__in=used - linked).exclude(
+            kind=NationalDrugIndex.KIND_INGREDIENT
+        )
+        return Response(NationalDrugIndexSerializer(drugs[:500], many=True).data)
 
 
 class DispenseRecordViewSet(NoHardDeleteMixin, viewsets.ModelViewSet):

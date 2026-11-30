@@ -511,6 +511,17 @@ class AllergyRecord(TenantScopedModel):
 
     patient = models.ForeignKey(Patient, on_delete=models.PROTECT, related_name="allergy_records")
     substance = models.CharField(max_length=255)
+    # The substance as a Kenya Core ingredient (`active-components-cs`), which is what
+    # Kenya Core AllergyIntolerance.code is bound to. Blank: recorded as text only and
+    # not yet coded by a clinician. Never filled in by matching the text.
+    substance_code = models.ForeignKey(
+        "dha_interop.NationalDrugIndex",
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="+",
+        limit_choices_to={"kind": "INGREDIENT"},
+    )
     reaction = models.CharField(max_length=255, blank=True)
     severity = models.CharField(max_length=32, blank=True)
     noted_at = models.DateTimeField(default=timezone.now)

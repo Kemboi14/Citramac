@@ -3,6 +3,7 @@ from rest_framework import serializers
 from .models import (
     DispenseRecord,
     DrugStockItem,
+    ProductIngredient,
     StockAdjustment,
     StockMovement,
     StockReceipt,
@@ -272,3 +273,33 @@ class SupplierReturnSerializer(serializers.ModelSerializer):
             }
             for m in obj.lines.all()
         ]
+
+
+class ProductIngredientSerializer(serializers.ModelSerializer):
+    product_label = serializers.CharField(source="product.__str__", read_only=True)
+    product_kind = serializers.CharField(source="product.kind", read_only=True)
+    ingredient_label = serializers.CharField(source="ingredient.generic_name", read_only=True)
+    added_by_name = serializers.SerializerMethodField()
+    removed_by_name = serializers.SerializerMethodField()
+
+    class Meta:
+        model = ProductIngredient
+        fields = [
+            "id",
+            "product",
+            "product_label",
+            "product_kind",
+            "ingredient",
+            "ingredient_label",
+            "added_by_name",
+            "added_at",
+            "removed_by_name",
+            "removed_at",
+            "removal_reason",
+        ]
+
+    def get_added_by_name(self, obj):
+        return _person(obj.added_by)
+
+    def get_removed_by_name(self, obj):
+        return _person(obj.removed_by)

@@ -22,7 +22,7 @@ import {
   type DischargeWorklist,
   type RecentDischargeRow,
 } from "../../lib/dischargeApi";
-import { searchDrugIndex, type DrugIndexEntry } from "../../lib/pharmacyApi";
+import { DRUG_KIND_SHORT, searchDrugIndex, type DrugIndexEntry } from "../../lib/pharmacyApi";
 import { formatDateTime, formatTime } from "./shared/format";
 import { clientRecordPath } from "./shared/recordRoutes";
 import { BTN, BTN_GHOST, BTN_SM, INPUT, TABLE, TD, TH } from "./shared/styles";
@@ -1036,7 +1036,7 @@ function DischargeForm({
                   {
                     prescription_item: null,
                     drug: drug.code,
-                    drug_name: `${drug.generic_name}${drug.strength ? ` ${drug.strength}` : ""}`,
+                    drug_name: drug.label,
                     dose: "",
                     route: "",
                     frequency: "",
@@ -1256,7 +1256,7 @@ function NewMedicine({ onAdd }: { onAdd: (drug: DrugIndexEntry) => void }) {
             results.slice(0, 8).map((drug) => (
               <li key={drug.code} className="flex items-center justify-between gap-3 px-3 py-2">
                 <span>
-                  {drug.generic_name} {drug.strength} {drug.form && `· ${drug.form}`}
+                  {drug.label} <span className="text-ink-500">— {DRUG_KIND_SHORT[drug.kind]}</span>
                 </span>
                 <button
                   type="button"

@@ -2,18 +2,76 @@ import { apiRequest } from "./apiClient";
 
 // Mirrors apps/pharmacy serializers — docs/07-CLINICAL-MODULES-SPEC.md §7.6.
 
+export type DrugKind = "PRODUCT" | "INGREDIENT" | "LOCAL";
+
 export interface DrugIndexEntry {
   code: string;
   generic_name: string;
   form: string;
   strength: string;
+  /** PRODUCT / INGREDIENT: Kenya Core codes; LOCAL: not nationally coded. */
+  kind: DrugKind;
+  kind_label: string;
+  /** Name with strength and form, as the server shows it. */
+  label: string;
 }
 
-export function searchDrugIndex(accessToken: string, query: string) {
+/** Short labels for a drug-index entry's kind (apps/dha_interop NationalDrugIndex). */
+export const DRUG_KIND_SHORT: Record<DrugKind, string> = {
+  PRODUCT: "National product",
+  INGREDIENT: "Ingredient",
+  LOCAL: "Local, not nationally coded",
+};
+
+/** Every word must match. `kinds` narrows the list, e.g. ["INGREDIENT"]. */
+export function searchDrugIndex(accessToken: string, query: string, kinds?: DrugKind[]) {
+  const kind = kinds?.length ? `&kind=${kinds.join(",")}` : "";
   return apiRequest<DrugIndexEntry[]>(
-    `/terminology/drug-index/search/?q=${encodeURIComponent(query)}`,
+    `/terminology/drug-index/search/?q=${encodeURIComponent(query)}${kind}`,
     { accessToken },
   );
+}
+
+export interface ProductIngredient {
+  id: string;
+  product: string;
+  product_label: string;
+  product_kind: DrugKind;
+  ingredient: string;
+  ingredient_label: string;
+  added_by_name: string;
+  added_at: string;
+  removed_by_name: string;
+  removed_at: string | null;
+  removal_reason: string;
+}
+
+export function listProductIngredients(accessToken: string, product: string) {
+  return apiRequest<Paginated<ProductIngredient>>(
+    `/pharmacy/product-ingredients/?product=${encodeURIComponent(product)}&include_removed=1`,
+    { accessToken },
+  );
+}
+
+export function addProductIngredient(accessToken: string, product: string, ingredient: string) {
+  return apiRequest<ProductIngredient>("/pharmacy/product-ingredients/", {
+    method: "POST",
+    body: { product, ingredient },
+    accessToken,
+  });
+}
+
+export function removeProductIngredient(accessToken: string, id: string, reason: string) {
+  return apiRequest<ProductIngredient>(`/pharmacy/product-ingredients/${id}/remove/`, {
+    method: "POST",
+    body: { reason },
+    accessToken,
+  });
+}
+
+/** Medicines stocked or prescribed here whose ingredients aren't recorded. */
+export function listMedicinesNeedingIngredients(accessToken: string) {
+  return apiRequest<DrugIndexEntry[]>("/pharmacy/product-ingredients/needs/", { accessToken });
 }
 
 export interface Store {

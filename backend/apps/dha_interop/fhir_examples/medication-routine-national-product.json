@@ -1,0 +1,52 @@
+{
+  "resourceType": "Bundle",
+  "id": "27d8fe4f-0354-4dba-8ead-dfcd6006d5c8",
+  "type": "collection",
+  "entry": [
+    {
+      "fullUrl": "urn:uuid:e5e00d15-2faf-47e4-88cf-8ee01a7e5ba7",
+      "resource": {
+        "resourceType": "Patient",
+        "id": "e5e00d15-2faf-47e4-88cf-8ee01a7e5ba7",
+        "name": [
+          {
+            "family": "Wanjiru",
+            "given": [
+              "Grace"
+            ]
+          }
+        ],
+        "gender": "female",
+        "birthDate": "1991-08-19"
+      }
+    },
+    {
+      "fullUrl": "urn:uuid:993b2d05-93ce-4ea3-815d-896e9cafed0e",
+      "resource": {
+        "resourceType": "MedicationRequest",
+        "id": "993b2d05-93ce-4ea3-815d-896e9cafed0e",
+        "status": "active",
+        "intent": "order",
+        "medicationCodeableConcept": {
+          "coding": [
+            {
+              "system": "https://fhir.dha.go.ke/terminology/CodeSystem/generic-products-cs",
+              "version": "1.0.0",
+              "code": "GE10410",
+              "display": "Fluoxetine 20 mg Oral Capsule"
+            }
+          ],
+          "text": "Fluoxetine 20 mg Oral Capsule"
+        },
+        "subject": {
+          "reference": "urn:uuid:e5e00d15-2faf-47e4-88cf-8ee01a7e5ba7"
+        },
+        "dosageInstruction": [
+          {
+            "text": "20 mg Oral Once daily 28 days"
+          }
+        ]
+      }
+    }
+  ]
+}

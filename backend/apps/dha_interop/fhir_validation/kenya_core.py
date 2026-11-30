@@ -117,6 +117,25 @@ def coding(valueset_url, code):
     raise KeyError(f"{code} is not in {valueset_url}")
 
 
+TERMINOLOGY = "https://fhir.dha.go.ke/terminology/CodeSystem"
+
+
+def codesystem(cs_id):
+    """(url, version, [(code, display), ...]) of a package CodeSystem, e.g.
+    'generic-products-cs' — read from the vendored archive, never typed in."""
+    url = f"{TERMINOLOGY}/{cs_id}"
+    cs = artifact(url)
+    if cs is None or cs.get("resourceType") != "CodeSystem":
+        raise KeyError(f"{url} is not in ke.fhir.core 1.0.0")
+    concepts = []
+    stack = list(reversed(cs.get("concept") or []))
+    while stack:
+        concept = stack.pop()
+        concepts.append((concept["code"], concept.get("display") or concept["code"]))
+        stack.extend(reversed(concept.get("concept") or []))
+    return url, cs.get("version", ""), concepts
+
+
 def _values(node, key):
     """Values of `key` on a node, expanding a choice element (`value[x]`)."""
     if not isinstance(node, dict):

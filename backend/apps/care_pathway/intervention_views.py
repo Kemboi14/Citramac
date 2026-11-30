@@ -165,7 +165,12 @@ class SbarView(APIView):
 
 class PrescribingChecksView(APIView):
     def post(self, request, patient_id):
-        return Response(iv.prescribing_checks(_patient(patient_id), request.data.get("drug")))
+        from apps.dha_interop.models import NationalDrugIndex
+
+        # `drug_code` (optional) lets the check match by ingredient code too.
+        code = str(request.data.get("drug_code") or "").strip()
+        drug = NationalDrugIndex.objects.filter(pk=code).first() if code else None
+        return Response(iv.prescribing_checks(_patient(patient_id), request.data.get("drug"), drug))
 
 
 class PrescribingView(APIView):

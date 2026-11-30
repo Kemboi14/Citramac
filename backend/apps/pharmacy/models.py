@@ -239,3 +239,53 @@ class DispenseRecord(TenantScopedModel):
 
     def __str__(self):
         return f"Dispensed {self.quantity_dispensed} of {self.prescription_item}"
+
+
+class ProductIngredient(TenantScopedModel):
+    """
+    Which ingredient(s) a medicine contains, as this organisation's pharmacist
+    recorded it. Kenya Core's product codes don't carry their ingredients, so
+    this link is what lets a coded allergy (an ingredient) be matched by code to
+    a product being prescribed. A link is ended (removed_at, with who and why),
+    never deleted or edited; every change is in the audit trail. Organisation-
+    wide: a medicine's ingredients don't differ by branch. Not patient data.
+    """
+
+    product = models.ForeignKey(NationalDrugIndex, on_delete=models.PROTECT, related_name="+")
+    ingredient = models.ForeignKey(NationalDrugIndex, on_delete=models.PROTECT, related_name="+")
+    added_by = models.ForeignKey(
+        "accounts.User", on_delete=models.SET_NULL, null=True, blank=True, related_name="+"
+    )
+    added_at = models.DateTimeField(default=timezone.now)
+    removed_by = models.ForeignKey(
+        "accounts.User", on_delete=models.SET_NULL, null=True, blank=True, related_name="+"
+    )
+    removed_at = models.DateTimeField(null=True, blank=True)
+    removal_reason = models.CharField(max_length=255, blank=True)
+
+    class Meta(TenantScopedModel.Meta):
+        constraints = [
+            models.UniqueConstraint(
+                fields=["organization", "product", "ingredient"],
+                condition=models.Q(removed_at__isnull=True),
+                name="unique_active_product_ingredient",
+            )
+        ]
+        ordering = ["product__generic_name", "ingredient__generic_name"]
+
+    def __str__(self):
+        return f"{self.product} contains {self.ingredient}"
+
+
+def ingredient_codes(drug, organization_id):
+    """The ingredient codes a drug stands for: itself if it is an ingredient,
+    else the active links this organisation recorded for it."""
+    if drug is None:
+        return set()
+    if drug.kind == NationalDrugIndex.KIND_INGREDIENT:
+        return {drug.code}
+    return set(
+        ProductIngredient.all_objects.filter(
+            organization_id=organization_id, product=drug, removed_at__isnull=True
+        ).values_list("ingredient_id", flat=True)
+    )
