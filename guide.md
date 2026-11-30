@@ -1506,7 +1506,8 @@ Behaviour change: a user without a clinical role who was recording any of the ab
 "Only clinical staff can record this." An Org Admin can add the permission to that role.
 
 Not yet done (found in the review, each needs a decision or a screen):
-- Pharmacy dispensing needs stores and stock, and there is no screen to receive stock yet.
+- Pharmacy dispensing needs stores and stock, and there is no screen to receive stock yet
+  (receiving built 2026-11-30, below).
 - Several backend routes have no screen: cost centres, pre-authorisations / e-claims /
   remittances / payer codes, disclosures, care-team router, client billing summary.
 
@@ -1581,3 +1582,31 @@ VERIFY:
   applications, notices and the AMA acknowledgement. No statute is cited.
 
 Reversibility: cheap. Additive, and forms signed before today keep their method.
+
+### 2026-11-30 — pharmacy stock receiving
+
+On the owner's instruction ("do the pharmacy stock receiving screen"), closing the 2026-11-26 gap
+"there is no screen to receive stock yet":
+
+1. **Receiving a delivery** (Pharmacy & medication → Stock & receiving, `/clinical/pharmacy/stock`;
+   POST `pharmacy/receipts/`, `apps/pharmacy/receiving.py`). One delivery is one append-only
+   `StockReceipt`: store, supplier, the supplier's delivery note or invoice number, date received
+   (not in the future), optional note, who received it. Each line (medicine from the same drug index
+   prescriptions use, batch, expiry, quantity) adds to that store's batch or opens it, and writes a
+   RECEIPT `StockMovement` linked to the receipt, so stock on hand is always explained by the ledger.
+   All lines are taken or none. Refused: an expired batch, a batch already in the store with a
+   different expiry, the same medicine and batch twice in one delivery. Idempotent on
+   `client_request_id`, so a retry never receives a delivery twice. A delivery is never edited.
+2. **Who.** `pharmacy.dispense` or an Org Admin, as for stores and batches. The page shows the
+   store's stock on hand by batch (expired and expiring within 90 days flagged), recent deliveries,
+   and "Add a store". The sidebar item is shown to holders of `pharmacy.dispense`.
+3. **Branch scope.** Stock batches, movements and receipts now follow their store's branch, as the
+   store already did (`branch_scope.py`). A store with no branch stays organisation-wide.
+
+Inventory, not patient data: no FHIR resource, no `EpisodeOfCare` hook. Migration `pharmacy 0004`
+(model + RLS). Reversibility: cheap — additive; no record changes.
+
+Not done: correcting a delivery entered wrongly (a stock adjustment or return with a reason —
+`ADJUSTMENT` exists as a movement type but has no endpoint yet), stock transfers between stores,
+and stock-takes. The drug index (`NationalDrugIndex`) is still the open Kenya Core drug-coding item
+from 2026-11-06; receiving uses whatever the index holds.
