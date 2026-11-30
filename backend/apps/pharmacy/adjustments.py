@@ -81,6 +81,7 @@ def adjust_stock(*, stock_item, user, organization, values):
                 quantity=quantity,
                 note=values["note"],
                 receipt=receipt,
+                stock_take=values.get("stock_take"),
                 recorded_by=user,
                 client_request_id=request_id,
             )

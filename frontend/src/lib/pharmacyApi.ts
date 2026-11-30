@@ -325,6 +325,89 @@ export function transferStock(
   return apiRequest<StockTransfer>("/pharmacy/transfers/", { method: "POST", body, accessToken });
 }
 
+export interface StockTakeLine {
+  id: string;
+  stock_item: string;
+  drug_name: string;
+  batch_number: string;
+  expiry_date: string;
+  /** Stock on hand when this batch was counted. */
+  expected: number;
+  counted: number;
+  difference: number;
+  note: string;
+  counted_by_name: string;
+  counted_at: string;
+}
+
+export interface StockTake {
+  id: string;
+  store: string;
+  store_name: string;
+  status: "OPEN" | "FINALISED" | "CANCELLED";
+  status_label: string;
+  note: string;
+  started_by_name: string;
+  started_at: string;
+  closed_by_name: string;
+  closed_at: string | null;
+  cancel_reason: string;
+  lines: StockTakeLine[];
+  /** While counting: the batches to count, without quantities (a blind count). */
+  to_count: { stock_item: string; drug_name: string; batch_number: string; expiry_date: string }[];
+  /** Only on the finalise response. */
+  result?: {
+    corrected: number;
+    unchanged: number;
+    not_counted: { stock_item: string; drug_name: string; batch_number: string }[];
+  };
+}
+
+export function listStockTakes(accessToken: string, storeId: string) {
+  return apiRequest<Paginated<StockTake>>(
+    `/pharmacy/stock-takes/?store=${encodeURIComponent(storeId)}`,
+    { accessToken },
+  );
+}
+
+/** Start a stock-take, or get the store's open one. */
+export function startStockTake(accessToken: string, store: string) {
+  return apiRequest<StockTake>("/pharmacy/stock-takes/start/", {
+    method: "POST",
+    body: { store },
+    accessToken,
+  });
+}
+
+/** Record (or replace) the count of one batch. */
+export function countStockTakeBatch(
+  accessToken: string,
+  id: string,
+  body: { stock_item: string; counted: number; note: string },
+) {
+  return apiRequest<StockTakeLine>(`/pharmacy/stock-takes/${id}/count/`, {
+    method: "POST",
+    body,
+    accessToken,
+  });
+}
+
+export function finaliseStockTake(accessToken: string, id: string) {
+  return apiRequest<StockTake>(`/pharmacy/stock-takes/${id}/finalise/`, {
+    method: "POST",
+    body: {},
+    accessToken,
+  });
+}
+
+export function cancelStockTake(accessToken: string, id: string, reason: string) {
+  return apiRequest<StockTake>(`/pharmacy/stock-takes/${id}/cancel/`, {
+    method: "POST",
+    body: { reason },
+    accessToken,
+  });
+}
+
 export interface DispenseRecord {
   id: string;
   prescription_item: string;

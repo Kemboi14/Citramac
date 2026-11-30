@@ -96,6 +96,8 @@ BRANCH_SCOPED = {
     "pharmacy.StockReceipt": ("store__branch",),
     "pharmacy.StockAdjustment": ("stock_item__store__branch",),
     "pharmacy.SupplierReturn": ("store__branch",),
+    "pharmacy.StockTake": ("store__branch",),
+    "pharmacy.StockTakeLine": ("stock_take__store__branch",),
     # Visible from either end: the sending and the receiving branch both see it.
     "pharmacy.StockTransfer": ("from_store__branch", "to_store__branch"),
     # Aggregate reports compiled for one branch (facility)

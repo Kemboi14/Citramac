@@ -81,6 +81,83 @@ class StockReceipt(TenantScopedModel):
         return f"{self.supplier} {self.reference} → {self.store.name} ({self.received_on})"
 
 
+class StockTake(TenantScopedModel):
+    """
+    A physical count of a store's stock (apps.pharmacy.stocktake). Counted batch
+    by batch while OPEN; finalising turns each difference into a stock count
+    correction (StockAdjustment) linked here; a batch not counted is left as it
+    is. One open stock-take per store. Cancelled with a reason, never deleted.
+    Inventory, not patient data: no FHIR resource.
+    """
+
+    STATUS_OPEN = "OPEN"
+    STATUS_FINALISED = "FINALISED"
+    STATUS_CANCELLED = "CANCELLED"
+    STATUS_CHOICES = [
+        (STATUS_OPEN, "Counting"),
+        (STATUS_FINALISED, "Finalised"),
+        (STATUS_CANCELLED, "Cancelled"),
+    ]
+
+    store = models.ForeignKey(Store, on_delete=models.PROTECT, related_name="stock_takes")
+    status = models.CharField(max_length=10, choices=STATUS_CHOICES, default=STATUS_OPEN)
+    note = models.TextField(blank=True)
+    started_by = models.ForeignKey(
+        "accounts.User", on_delete=models.SET_NULL, null=True, blank=True, related_name="+"
+    )
+    started_at = models.DateTimeField(default=timezone.now)
+    closed_by = models.ForeignKey(
+        "accounts.User", on_delete=models.SET_NULL, null=True, blank=True, related_name="+"
+    )
+    closed_at = models.DateTimeField(null=True, blank=True)
+    cancel_reason = models.CharField(max_length=255, blank=True)
+
+    class Meta(TenantScopedModel.Meta):
+        constraints = [
+            models.UniqueConstraint(
+                fields=["store"],
+                condition=models.Q(status="OPEN"),
+                name="one_open_stock_take_per_store",
+            )
+        ]
+        ordering = ["-started_at"]
+
+    def __str__(self):
+        return f"Stock-take {self.store.name} {self.started_at:%Y-%m-%d} ({self.status})"
+
+
+class StockTakeLine(TenantScopedModel):
+    """
+    One batch counted in a stock-take: what was on the shelf, and what the system
+    held at the moment it was counted (so stock dispensed after the count is kept
+    when the difference is applied). Recounted in place while the stock-take is open.
+    """
+
+    stock_take = models.ForeignKey(StockTake, on_delete=models.PROTECT, related_name="lines")
+    stock_item = models.ForeignKey(
+        DrugStockItem, on_delete=models.PROTECT, related_name="stock_take_lines"
+    )
+    expected = models.IntegerField(help_text="Stock on hand when this batch was counted.")
+    counted = models.PositiveIntegerField()
+    note = models.CharField(max_length=255, blank=True)
+    counted_by = models.ForeignKey(
+        "accounts.User", on_delete=models.SET_NULL, null=True, blank=True, related_name="+"
+    )
+    counted_at = models.DateTimeField(default=timezone.now)
+
+    class Meta(TenantScopedModel.Meta):
+        constraints = [
+            models.UniqueConstraint(
+                fields=["stock_take", "stock_item"], name="one_line_per_batch_per_stock_take"
+            )
+        ]
+        ordering = ["stock_item__drug__generic_name", "stock_item__expiry_date"]
+
+    @property
+    def difference(self):
+        return self.counted - self.expected
+
+
 class StockAdjustment(TenantScopedModel):
     """
     A correction to one batch's stock on hand, with its reason and who made it.
@@ -110,6 +187,14 @@ class StockAdjustment(TenantScopedModel):
         blank=True,
         related_name="corrections",
         help_text="The delivery being corrected (reason RECEIPT_ERROR).",
+    )
+    stock_take = models.ForeignKey(
+        StockTake,
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="adjustments",
+        help_text="The stock-take whose count this correction applies.",
     )
     recorded_by = models.ForeignKey(
         "accounts.User", on_delete=models.SET_NULL, null=True, blank=True, related_name="+"

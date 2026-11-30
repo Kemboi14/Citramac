@@ -19,6 +19,7 @@ from .models import (
     StockAdjustment,
     StockMovement,
     StockReceipt,
+    StockTake,
     StockTransfer,
     Store,
     SupplierReturn,
@@ -781,3 +782,127 @@ class StockTransferBranchTests(APITestCase):
         with platform_admin_context():
             self.batch.refresh_from_db()
         self.assertEqual(self.batch.quantity_on_hand, 10)
+
+
+class StockTakeTests(PharmacyFixture, APITestCase):
+    """A blind count of a store, applied as stock count corrections when finalised."""
+
+    def _start(self, auth=None):
+        return self.client.post(
+            reverse("pharmacy-stock-take-start"),
+            {"store": str(self.store.id)},
+            format="json",
+            **(auth or self.auth),
+        )
+
+    def _count(self, take_id, batch, counted, **extra):
+        return self.client.post(
+            reverse("pharmacy-stock-take-count", args=[take_id]),
+            {"stock_item": str(batch.id), "counted": counted, **extra},
+            format="json",
+            **self.auth,
+        )
+
+    def _finalise(self, take_id):
+        return self.client.post(
+            reverse("pharmacy-stock-take-finalise", args=[take_id]), {}, format="json", **self.auth
+        )
+
+    def _on_hand(self, batch):
+        with platform_admin_context():
+            batch.refresh_from_db()
+        return batch.quantity_on_hand
+
+    def test_the_count_is_blind_and_finalising_applies_the_differences(self):
+        started = self._start()
+        self.assertEqual(started.status_code, 201, started.data)
+        self.assertEqual(self._start().data["id"], started.data["id"])  # one open per store
+        to_count = started.data["to_count"]
+        self.assertEqual({b["batch_number"] for b in to_count}, {"A1", "A2"})
+        self.assertTrue(all("quantity_on_hand" not in b for b in to_count))
+        take = started.data["id"]
+        line = self._count(take, self.batch_expiring_later, 8)
+        self.assertEqual((line.data["expected"], line.data["difference"]), (10, -2))
+        self.assertEqual(self._count(take, self.batch_expiring_later, 7).data["difference"], -3)
+        self._count(take, self.batch_expiring_soon, 5)
+        done = self._finalise(take)
+        self.assertEqual(done.status_code, 200, done.data)
+        self.assertEqual(done.data["status"], "FINALISED")
+        self.assertEqual(
+            (done.data["result"]["corrected"], done.data["result"]["unchanged"]), (1, 1)
+        )
+        self.assertEqual(self._on_hand(self.batch_expiring_later), 7)
+        with platform_admin_context():
+            adjustment = StockAdjustment.objects.get(stock_take_id=take)
+        self.assertEqual((adjustment.reason, adjustment.quantity), ("COUNT_CORRECTION", -3))
+        self.assertIn("counted 7, expected 10", adjustment.note)
+        self.assertEqual(self._finalise(take).status_code, 400)  # already finalised
+        self.assertEqual(self._count(take, self.batch_expiring_soon, 1).status_code, 400)
+
+    def test_stock_dispensed_after_counting_is_kept(self):
+        take = self._start().data["id"]
+        self._count(take, self.batch_expiring_later, 12)  # expected 10, two found
+        with platform_admin_context():
+            dispense_fefo(
+                store=self.store,
+                drug=self.drug,
+                quantity=7,
+                user=self.clinician,
+                organization=self.org,
+            )  # takes all 5 of A1, then 2 of A2
+        self.assertEqual(self._on_hand(self.batch_expiring_later), 8)
+        self.assertEqual(self._finalise(take).status_code, 200)
+        self.assertEqual(self._on_hand(self.batch_expiring_later), 10)
+
+    def test_a_correction_that_would_go_below_zero_applies_nothing(self):
+        take = self._start().data["id"]
+        self._count(take, self.batch_expiring_soon, 4)  # -1 later
+        self._count(take, self.batch_expiring_later, 2)  # -8
+        with platform_admin_context():
+            dispense_fefo(
+                store=self.store,
+                drug=self.drug,
+                quantity=13,
+                user=self.clinician,
+                organization=self.org,
+            )  # A1 empty, A2 down to 2
+        response = self._finalise(take)
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(len(response.data["lines"]), 2)
+        self.assertIn("Recount this batch", response.data["lines"][0])
+        with platform_admin_context():
+            self.assertFalse(StockAdjustment.objects.exists())
+            self.assertEqual(StockTake.objects.get(pk=take).status, "OPEN")
+        self.assertEqual(self._on_hand(self.batch_expiring_later), 2)
+
+    def test_uncounted_batches_are_left_and_listed(self):
+        take = self._start().data["id"]
+        self._count(take, self.batch_expiring_later, 10)
+        done = self._finalise(take)
+        self.assertEqual([b["batch_number"] for b in done.data["result"]["not_counted"]], ["A1"])
+        self.assertEqual(self._on_hand(self.batch_expiring_soon), 5)
+
+    def test_cancel_needs_a_reason_refusals_and_permissions(self):
+        take = self._start().data["id"]
+        cancel = reverse("pharmacy-stock-take-cancel", args=[take])
+        self.assertEqual(self.client.post(cancel, {}, format="json", **self.auth).status_code, 400)
+        self.assertEqual(self._finalise(take).status_code, 400)  # nothing counted
+        self.assertEqual(self._count(take, self.batch_expiring_later, -1).status_code, 400)
+        with platform_admin_context():
+            ward = Store.objects.create(organization=self.org, name="Ward", store_type="WARD")
+            elsewhere = DrugStockItem.objects.create(
+                organization=self.org,
+                store=ward,
+                drug=self.drug,
+                batch_number="W",
+                expiry_date=timezone.localdate() + timedelta(days=90),
+                quantity_on_hand=1,
+            )
+        self.assertEqual(self._count(take, elsewhere, 1).status_code, 400)
+        cancelled = self.client.post(cancel, {"reason": "Wrong store"}, format="json", **self.auth)
+        self.assertEqual(cancelled.data["status"], "CANCELLED")
+        self.assertEqual(self._start().status_code, 201)  # a new one can start
+        other = {"HTTP_AUTHORIZATION": f"Bearer {issue_tokens(self.other_staff)[0]}"}
+        self.assertEqual(self._start(auth=other).status_code, 403)
+        detail = reverse("pharmacy-stock-take-detail", args=[take])
+        self.assertEqual(self.client.delete(detail, **self.auth).status_code, 405)

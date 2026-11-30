@@ -7,6 +7,7 @@ import {
   listAdjustments,
   listReceipts,
   listReturns,
+  listStockTakes,
   listTransfers,
   listStock,
   listStores,
@@ -18,6 +19,7 @@ import {
   type StockReceipt,
   type Store,
   type SupplierReturn,
+  type StockTake,
   type StockTransfer,
 } from "../../lib/pharmacyApi";
 import { formatDate, formatDateTime, newRequestId } from "../care/shared/format";
@@ -32,6 +34,7 @@ import {
   TransferForm,
   TransfersCard,
 } from "./PharmacyStockCorrections";
+import { StockTakeCard } from "./PharmacyStockTake";
 import { daysUntil, todayLocal } from "./pharmacyDates";
 
 /** Batches expiring within this many days are flagged on the stock list. */
@@ -90,6 +93,7 @@ export function PharmacyStockPage() {
   const [adjustments, setAdjustments] = useState<StockAdjustment[]>([]);
   const [returns, setReturns] = useState<SupplierReturn[]>([]);
   const [transfers, setTransfers] = useState<StockTransfer[]>([]);
+  const [stockTakes, setStockTakes] = useState<StockTake[]>([]);
   const [adjustingId, setAdjustingId] = useState<string | null>(null);
   const [adjusted, setAdjusted] = useState<StockAdjustment | null>(null);
   const [showEmpty, setShowEmpty] = useState(false);
@@ -111,18 +115,20 @@ export function PharmacyStockPage() {
   const loadStore = useCallback(async () => {
     if (!accessToken || !storeId) return;
     try {
-      const [s, r, a, ret, trf] = await Promise.all([
+      const [s, r, a, ret, trf, takes] = await Promise.all([
         listStock(accessToken, storeId),
         listReceipts(accessToken, storeId),
         listAdjustments(accessToken, storeId),
         listReturns(accessToken, storeId),
         listTransfers(accessToken, storeId),
+        listStockTakes(accessToken, storeId),
       ]);
       setStock(s.results);
       setReceipts(r.results);
       setAdjustments(a.results);
       setReturns(ret.results);
       setTransfers(trf.results);
+      setStockTakes(takes.results);
     } catch (e) {
       setError(errorText(e, "Couldn't load this store's stock."));
     }
@@ -140,6 +146,8 @@ export function PharmacyStockPage() {
   const store = stores?.find((s) => s.id === storeId) ?? null;
   const shownStock = showEmpty ? stock : stock.filter((b) => b.quantity_on_hand > 0);
   const adjusting = stock.find((b) => b.id === adjustingId) ?? null;
+  // While a stock-take is open the count is blind: the on-hand figures are hidden here.
+  const counting = stockTakes.some((t) => t.status === "OPEN");
 
   return (
     <div className="flex flex-col gap-5">
@@ -206,6 +214,18 @@ export function PharmacyStockPage() {
         />
       )}
 
+      {canManage && store && (
+        <StockTakeCard
+          key={`take-${store.id}`}
+          store={store}
+          stockTakes={stockTakes}
+          onChanged={() => {
+            setError(null);
+            void loadStore();
+          }}
+        />
+      )}
+
       {canManage && store && stores && (
         <TransferForm
           key={`transfer-${store.id}`}
@@ -243,7 +263,7 @@ export function PharmacyStockPage() {
 
       {store && (
         <Card
-          title={`Stock on hand — ${store.name}`}
+          title={`Stock on hand — ${store.name}${counting ? " (figures hidden during the stock-take)" : ""}`}
           aside={
             <label className="flex items-center gap-2 text-[12.5px] font-normal text-ink-700">
               <input
@@ -284,7 +304,9 @@ export function PharmacyStockPage() {
                         <ExpiryPill expiry={b.expiry_date} />
                       </div>
                     </td>
-                    <td className={`${TD} text-right tabular-nums`}>{b.quantity_on_hand}</td>
+                    <td className={`${TD} text-right tabular-nums`}>
+                      {counting ? "—" : b.quantity_on_hand}
+                    </td>
                     {canManage && (
                       <td className={`${TD} text-right`}>
                         <button
