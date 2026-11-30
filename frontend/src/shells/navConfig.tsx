@@ -127,6 +127,13 @@ export const ORG_ADMIN_NAV: NavGroup[] = [
     ],
   },
   {
+    label: "Pharmacy",
+    items: [
+      { label: "Pharmacy Stock", to: "/org-admin/pharmacy/stock", icon: PackagePlus },
+      { label: "Medicine Ingredients", to: "/org-admin/pharmacy/ingredients", icon: Layers },
+    ],
+  },
+  {
     label: "Governance",
     items: [
       { label: "Audit Log", to: "/org-admin/audit-log", icon: ClipboardList },

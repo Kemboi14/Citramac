@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { useAuth } from "../../auth/useAuth";
+import { useCanManagePharmacy } from "./pharmacyAccess";
 import {
   DRUG_KIND_SHORT,
   addProductIngredient,
@@ -22,8 +23,8 @@ import { errorText } from "../care/triage/helpers";
  * A link is removed with a reason, never edited; every change is audited.
  */
 export function MedicineIngredientsPage() {
-  const { accessToken, profile } = useAuth();
-  const canManage = (profile?.permissions ?? []).includes("pharmacy.dispense");
+  const { accessToken } = useAuth();
+  const canManage = useCanManagePharmacy();
   const [needs, setNeeds] = useState<DrugIndexEntry[] | null>(null);
   const [selected, setSelected] = useState<DrugIndexEntry | null>(null);
   const [error, setError] = useState<string | null>(null);

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useAuth } from "../../auth/useAuth";
+import { useCanManagePharmacy } from "./pharmacyAccess";
 import {
   DRUG_KIND_SHORT,
   STORE_TYPES,
@@ -83,8 +84,8 @@ function drugLabel(d: DrugIndexEntry) {
  * received, dispensed, adjusted and returned. Inventory, not patient data.
  */
 export function PharmacyStockPage() {
-  const { accessToken, profile } = useAuth();
-  const canManage = (profile?.permissions ?? []).includes("pharmacy.dispense");
+  const { accessToken } = useAuth();
+  const canManage = useCanManagePharmacy();
 
   const [stores, setStores] = useState<Store[] | null>(null);
   const [storeId, setStoreId] = useState("");

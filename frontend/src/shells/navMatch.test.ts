@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { CLINICAL_NAV } from "./navConfig";
+import { AUDITOR_NAV, CLINICAL_NAV, ORG_ADMIN_NAV } from "./navConfig";
 import { groupContainsActive } from "./navMatch";
 
 const groups = CLINICAL_NAV.flatMap((group) => group.items).filter((item) => item.children);
@@ -74,5 +74,21 @@ describe("clinical nav matching", () => {
     expect(labels).toContain("Supervision requests");
     expect(labels).not.toContain("Other clinical modules");
     expect(groups.map((g) => g.label)).not.toContain("Other clinical modules");
+  });
+});
+
+describe("org admin nav", () => {
+  it("links the pharmacy screens inside the Org Admin console", () => {
+    const pharmacy = ORG_ADMIN_NAV.find((g) => g.label === "Pharmacy");
+    expect(pharmacy?.items.map((item) => [item.label, item.to])).toEqual([
+      ["Pharmacy Stock", "/org-admin/pharmacy/stock"],
+      ["Medicine Ingredients", "/org-admin/pharmacy/ingredients"],
+    ]);
+  });
+
+  it("gives the Auditor the audit log only", () => {
+    expect(AUDITOR_NAV.flatMap((g) => g.items).map((item) => item.to)).toEqual([
+      "/org-admin/audit-log",
+    ]);
   });
 });
