@@ -25,6 +25,9 @@ import { formErrorSummary } from "../../lib/formErrors";
 import { ClientPicker } from "../../clinical/ClientPicker";
 import { ClientContext } from "../../clinical/ClientContext";
 import { Pager } from "../../components/Pager";
+import { AdmissionDayCard } from "./AdmissionDayCard";
+import { ShiftHandoverPanel } from "./ShiftHandoverPanel";
+import { TabBar } from "../care/shared/TabBar";
 
 // The server pages MAR entries and nursing notes (REST_FRAMEWORK PAGE_SIZE).
 const NURSING_PAGE_SIZE = 25;
@@ -81,6 +84,7 @@ export function NursingCarePage() {
   }, [accessToken, selected]);
 
   const [scheduledTime, setScheduledTime] = useState("");
+  const [tab, setTab] = useState<"today" | "medicines" | "notes" | "plan">("today");
   const [shift, setShift] = useState<"DAY" | "NIGHT">("DAY");
   const [noteText, setNoteText] = useState("");
 
@@ -226,169 +230,197 @@ export function NursingCarePage() {
         subtitle={selected.patientName}
       />
 
-      <div className="rounded-lg border border-surface-border bg-surface-card p-6 shadow-sm">
-        <h2 className="mb-2 font-display text-base font-semibold text-ink-900">
-          Psychiatrist review
-        </h2>
-        <p className="mb-4 text-sm text-ink-500">
-          Request a review from Psychiatry. The SBAR handover is generated from the client record
-          and sent to the psychiatrist’s “Needs my decision” inbox.
-        </p>
-        {reviewRequest && (
-          <p className="mb-3 text-sm text-ink-700">
-            {reviewRequest.status === "INITIATED"
-              ? "Review requested"
-              : reviewRequest.status === "PENDING"
-                ? `Review in progress${reviewRequest.assignee_name ? ` with ${reviewRequest.assignee_name}` : ""}`
-                : `Review completed${reviewRequest.outcome_label ? ` — ${reviewRequest.outcome_label}` : ""}`}
-          </p>
-        )}
-        <button
-          type="button"
-          disabled={busy || Boolean(reviewInProgress)}
-          className={BUTTON_CLASS}
-          onClick={() => void requestReview()}
-        >
-          {reviewRequest?.status === "INITIATED"
-            ? "Review requested"
-            : reviewRequest?.status === "PENDING"
-              ? "Review in progress"
-              : reviewRequest?.status === "COMPLETED"
-                ? "Request another review (SBAR)"
-                : "Request psychiatrist review (SBAR)"}
-        </button>
-      </div>
+      <TabBar
+        label="Nursing care"
+        value={tab}
+        onChange={setTab}
+        tabs={[
+          { key: "today", label: "Today" },
+          { key: "medicines", label: "Medicines" },
+          { key: "notes", label: "Notes & handover" },
+          { key: "plan", label: "Nursing care plan" },
+        ]}
+      />
 
-      <div className="rounded-lg border border-surface-border bg-surface-card p-6 shadow-sm">
-        <h2 className="mb-4 font-display text-base font-semibold text-ink-900">
-          Medication Administration Record
-        </h2>
-        <div className="mb-4 flex flex-wrap items-end gap-3">
-          <label className={LABEL_CLASS}>
-            Schedule time
-            <input
-              type="datetime-local"
-              className={FIELD_CLASS}
-              value={scheduledTime}
-              onChange={(e) => setScheduledTime(e.target.value)}
-            />
-          </label>
-          <button
-            type="button"
-            disabled={busy || !scheduledTime}
-            className={BUTTON_CLASS}
-            onClick={schedule}
-          >
-            Schedule
-          </button>
-        </div>
-        {marCount > 0 && (
-          <div className="flex justify-end">
-            <Pager
-              page={marPage}
-              pageSize={NURSING_PAGE_SIZE}
-              total={marCount}
-              shown={marEntries.length}
-              onPage={(page) => setMarPaging({ admissionId: admission.id, page })}
-            />
-          </div>
-        )}
-        {marEntries.length === 0 && <p className="text-sm text-ink-500">No MAR entries yet.</p>}
-        {marEntries.map((entry) => (
-          <div
-            key={entry.id}
-            className="flex flex-wrap items-center gap-3 border-t border-surface-bg py-2.5 transition-colors duration-150 first:border-t-0 hover:bg-brand-green-tint-2"
-          >
-            <span className="flex-1 text-sm text-ink-700">
-              {new Date(entry.scheduled_time).toLocaleString([], {
-                dateStyle: "medium",
-                timeStyle: "short",
-              })}
-            </span>
-            <span
-              className={`rounded-full px-2.5 py-1 text-[10px] font-semibold ${MAR_TINT[entry.status]}`}
+      {tab === "today" && (
+        <>
+          <AdmissionDayCard key={`day-${admission.id}`} admissionId={admission.id} />
+          <div className="rounded-lg border border-surface-border bg-surface-card p-6 shadow-sm">
+            <h2 className="mb-2 font-display text-base font-semibold text-ink-900">
+              Psychiatrist review
+            </h2>
+            <p className="mb-4 text-sm text-ink-500">
+              Request a review from Psychiatry. The SBAR handover is generated from the client
+              record and sent to the psychiatrist’s “Needs my decision” inbox.
+            </p>
+            {reviewRequest && (
+              <p className="mb-3 text-sm text-ink-700">
+                {reviewRequest.status === "INITIATED"
+                  ? "Review requested"
+                  : reviewRequest.status === "PENDING"
+                    ? `Review in progress${reviewRequest.assignee_name ? ` with ${reviewRequest.assignee_name}` : ""}`
+                    : `Review completed${reviewRequest.outcome_label ? ` — ${reviewRequest.outcome_label}` : ""}`}
+              </p>
+            )}
+            <button
+              type="button"
+              disabled={busy || Boolean(reviewInProgress)}
+              className={BUTTON_CLASS}
+              onClick={() => void requestReview()}
             >
-              {entry.status}
-            </span>
-            {entry.status === "SCHEDULED" && (
-              <div className="flex gap-1.5">
-                <button
-                  type="button"
-                  className="rounded-sm border border-surface-border px-2 py-1 text-[11px] font-semibold text-ink-700 hover:bg-brand-green-tint-2"
-                  onClick={() => administer(entry.id, "ADMINISTERED")}
-                >
-                  Administered
-                </button>
-                <button
-                  type="button"
-                  className="rounded-sm border border-surface-border px-2 py-1 text-[11px] font-semibold text-status-red hover:bg-status-red-tint"
-                  onClick={() => administer(entry.id, "REFUSED")}
-                >
-                  Refused
-                </button>
+              {reviewRequest?.status === "INITIATED"
+                ? "Review requested"
+                : reviewRequest?.status === "PENDING"
+                  ? "Review in progress"
+                  : reviewRequest?.status === "COMPLETED"
+                    ? "Request another review (SBAR)"
+                    : "Request psychiatrist review (SBAR)"}
+            </button>
+          </div>
+        </>
+      )}
+
+      {tab === "medicines" && (
+        <>
+          <div className="rounded-lg border border-surface-border bg-surface-card p-6 shadow-sm">
+            <h2 className="mb-4 font-display text-base font-semibold text-ink-900">
+              Medication Administration Record
+            </h2>
+            <div className="mb-4 flex flex-wrap items-end gap-3">
+              <label className={LABEL_CLASS}>
+                Schedule time
+                <input
+                  type="datetime-local"
+                  className={FIELD_CLASS}
+                  value={scheduledTime}
+                  onChange={(e) => setScheduledTime(e.target.value)}
+                />
+              </label>
+              <button
+                type="button"
+                disabled={busy || !scheduledTime}
+                className={BUTTON_CLASS}
+                onClick={schedule}
+              >
+                Schedule
+              </button>
+            </div>
+            {marCount > 0 && (
+              <div className="flex justify-end">
+                <Pager
+                  page={marPage}
+                  pageSize={NURSING_PAGE_SIZE}
+                  total={marCount}
+                  shown={marEntries.length}
+                  onPage={(page) => setMarPaging({ admissionId: admission.id, page })}
+                />
               </div>
             )}
+            {marEntries.length === 0 && <p className="text-sm text-ink-500">No MAR entries yet.</p>}
+            {marEntries.map((entry) => (
+              <div
+                key={entry.id}
+                className="flex flex-wrap items-center gap-3 border-t border-surface-bg py-2.5 transition-colors duration-150 first:border-t-0 hover:bg-brand-green-tint-2"
+              >
+                <span className="flex-1 text-sm text-ink-700">
+                  {new Date(entry.scheduled_time).toLocaleString([], {
+                    dateStyle: "medium",
+                    timeStyle: "short",
+                  })}
+                </span>
+                <span
+                  className={`rounded-full px-2.5 py-1 text-[10px] font-semibold ${MAR_TINT[entry.status]}`}
+                >
+                  {entry.status}
+                </span>
+                {entry.status === "SCHEDULED" && (
+                  <div className="flex gap-1.5">
+                    <button
+                      type="button"
+                      className="rounded-sm border border-surface-border px-2 py-1 text-[11px] font-semibold text-ink-700 hover:bg-brand-green-tint-2"
+                      onClick={() => administer(entry.id, "ADMINISTERED")}
+                    >
+                      Administered
+                    </button>
+                    <button
+                      type="button"
+                      className="rounded-sm border border-surface-border px-2 py-1 text-[11px] font-semibold text-status-red hover:bg-status-red-tint"
+                      onClick={() => administer(entry.id, "REFUSED")}
+                    >
+                      Refused
+                    </button>
+                  </div>
+                )}
+              </div>
+            ))}
           </div>
-        ))}
-      </div>
+        </>
+      )}
 
-      <div className="rounded-lg border border-surface-border bg-surface-card p-6 shadow-sm">
-        <h2 className="mb-4 font-display text-base font-semibold text-ink-900">Nursing Notes</h2>
-        <div className="mb-4 flex flex-wrap items-end gap-3">
-          <label className={LABEL_CLASS}>
-            Shift
-            <select
-              className={FIELD_CLASS}
-              value={shift}
-              onChange={(e) => setShift(e.target.value as "DAY" | "NIGHT")}
-            >
-              <option value="DAY">Day</option>
-              <option value="NIGHT">Night</option>
-            </select>
-          </label>
-          <label className={`${LABEL_CLASS} w-full sm:w-auto sm:flex-1`}>
-            Note
-            <AutoResizeTextarea
-              rows={2}
-              value={noteText}
-              onChange={(e) => setNoteText(e.target.value)}
-            />
-          </label>
-          <button
-            type="button"
-            disabled={busy || !noteText.trim()}
-            className={BUTTON_CLASS}
-            onClick={addNote}
-          >
-            Add note
-          </button>
-        </div>
-        {notesCount > 0 && (
-          <div className="flex justify-end">
-            <Pager
-              page={notesPage}
-              pageSize={NURSING_PAGE_SIZE}
-              total={notesCount}
-              shown={notes.length}
-              onPage={(page) => setNotesPaging({ admissionId: admission.id, page })}
-            />
+      {tab === "notes" && (
+        <>
+          <ShiftHandoverPanel key={`handover-${admission.id}`} admissionId={admission.id} />
+          <div className="rounded-lg border border-surface-border bg-surface-card p-6 shadow-sm">
+            <h2 className="mb-4 font-display text-base font-semibold text-ink-900">
+              Nursing Notes
+            </h2>
+            <div className="mb-4 flex flex-wrap items-end gap-3">
+              <label className={LABEL_CLASS}>
+                Shift
+                <select
+                  className={FIELD_CLASS}
+                  value={shift}
+                  onChange={(e) => setShift(e.target.value as "DAY" | "NIGHT")}
+                >
+                  <option value="DAY">Day</option>
+                  <option value="NIGHT">Night</option>
+                </select>
+              </label>
+              <label className={`${LABEL_CLASS} w-full sm:w-auto sm:flex-1`}>
+                Note
+                <AutoResizeTextarea
+                  rows={2}
+                  value={noteText}
+                  onChange={(e) => setNoteText(e.target.value)}
+                />
+              </label>
+              <button
+                type="button"
+                disabled={busy || !noteText.trim()}
+                className={BUTTON_CLASS}
+                onClick={addNote}
+              >
+                Add note
+              </button>
+            </div>
+            {notesCount > 0 && (
+              <div className="flex justify-end">
+                <Pager
+                  page={notesPage}
+                  pageSize={NURSING_PAGE_SIZE}
+                  total={notesCount}
+                  shown={notes.length}
+                  onPage={(page) => setNotesPaging({ admissionId: admission.id, page })}
+                />
+              </div>
+            )}
+            {notes.length === 0 && <p className="text-sm text-ink-500">No nursing notes yet.</p>}
+            {notes.map((note) => (
+              <div
+                key={note.id}
+                className="border-t border-surface-bg py-2.5 transition-colors duration-150 first:border-t-0 hover:bg-brand-green-tint-2"
+              >
+                <p className="text-sm text-ink-700">{note.note}</p>
+                <p className="mt-1 text-xs text-ink-500">
+                  {note.shift} shift · {new Date(note.recorded_at).toLocaleString()}
+                </p>
+              </div>
+            ))}
           </div>
-        )}
-        {notes.length === 0 && <p className="text-sm text-ink-500">No nursing notes yet.</p>}
-        {notes.map((note) => (
-          <div
-            key={note.id}
-            className="border-t border-surface-bg py-2.5 transition-colors duration-150 first:border-t-0 hover:bg-brand-green-tint-2"
-          >
-            <p className="text-sm text-ink-700">{note.note}</p>
-            <p className="mt-1 text-xs text-ink-500">
-              {note.shift} shift · {new Date(note.recorded_at).toLocaleString()}
-            </p>
-          </div>
-        ))}
-      </div>
+        </>
+      )}
 
-      {planWs?.patientId === selected.patientId && (
+      {tab === "plan" && planWs?.patientId === selected.patientId && (
         <NursingCarePlan patientId={selected.patientId} ws={planWs.ws} />
       )}
 

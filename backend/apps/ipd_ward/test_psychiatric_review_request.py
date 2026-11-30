@@ -12,7 +12,9 @@ from .models import Admission, Bed, Ward
 from .tests import active_legal_status
 
 
-class PsychiatricReviewRequestTests(APITestCase):
+class AdmissionTestMixin:
+    """An organisation, a nurse, a psychiatrist and a bed; `admit()` admits the client."""
+
     def setUp(self):
         self.addCleanup(clear_tenant_context)
         with platform_admin_context():
@@ -76,6 +78,8 @@ class PsychiatricReviewRequestTests(APITestCase):
         with platform_admin_context():
             return Admission.objects.get(pk=response.data["id"])
 
+
+class PsychiatricReviewRequestTests(AdmissionTestMixin, APITestCase):
     def request_url(self, admission):
         return reverse("ipd-admission-psychiatric-review", args=[admission.id])
 

@@ -1,8 +1,15 @@
+from django.urls import path
 from rest_framework.routers import DefaultRouter
 
 from .views import (
     AccommodationTypeViewSet,
+    AdmissionHandoversView,
+    AdmissionShiftNurseView,
+    AdmissionWardActivitiesView,
+    AdmissionTodayView,
     AdmissionViewSet,
+    HandoverAcknowledgeView,
+    WardActivityStatusView,
     BedViewSet,
     MedicationAdministrationViewSet,
     NursingNoteViewSet,
@@ -21,4 +28,36 @@ router.register("ipd/admissions", AdmissionViewSet, basename="ipd-admission")
 router.register("ipd/mar", MedicationAdministrationViewSet, basename="ipd-mar")
 router.register("ipd/nursing-notes", NursingNoteViewSet, basename="ipd-nursing-note")
 
-urlpatterns = router.urls
+urlpatterns = [
+    path(
+        "ipd/admissions/<uuid:admission_id>/handovers/",
+        AdmissionHandoversView.as_view(),
+        name="ipd-admission-handovers",
+    ),
+    path(
+        "ipd/admissions/<uuid:admission_id>/today/",
+        AdmissionTodayView.as_view(),
+        name="ipd-admission-today",
+    ),
+    path(
+        "ipd/handovers/<uuid:pk>/acknowledge/",
+        HandoverAcknowledgeView.as_view(),
+        name="ipd-handover-acknowledge",
+    ),
+    path(
+        "ipd/admissions/<uuid:admission_id>/shift-nurse/",
+        AdmissionShiftNurseView.as_view(),
+        name="ipd-admission-shift-nurse",
+    ),
+    path(
+        "ipd/admissions/<uuid:admission_id>/activities/",
+        AdmissionWardActivitiesView.as_view(),
+        name="ipd-admission-activities",
+    ),
+    path(
+        "ipd/activities/<uuid:pk>/status/",
+        WardActivityStatusView.as_view(),
+        name="ipd-activity-status",
+    ),
+    *router.urls,
+]

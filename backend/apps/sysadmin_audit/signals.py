@@ -32,7 +32,13 @@ FINGERPRINTED_FIELDS = {
 }
 # Kept only as a short hash: free-text clinical answers and task details, the
 # SBAR handover text, and a drawn consent signature (the signature itself).
-CLINICAL_CONTENT_FIELDS = {"answers", "action_detail", "sbar", "image_png"}
+CLINICAL_CONTENT_FIELDS = {
+    "answers",
+    "action_detail",
+    "sbar",
+    "image_png",
+    "acknowledgement_note",
+}
 
 
 def _is_fingerprinted(name):
