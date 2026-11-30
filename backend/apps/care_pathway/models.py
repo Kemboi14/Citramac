@@ -1035,6 +1035,23 @@ class BillingService(TenantScopedModel):
     remarks = models.TextField(blank=True)
     active = models.BooleanField(default=True)
     # The platform catalogue entry this line was added from, if any.
+    # The medicine or lab test this line prices, so a dispense or a collected
+    # sample is charged at it automatically (apps.billing.order_payments). Set by
+    # the cashier ("use this line next time") or on the Service Tariff page.
+    drug = models.ForeignKey(
+        "dha_interop.NationalDrugIndex",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="+",
+    )
+    lab_test = models.ForeignKey(
+        "dha_interop.LoincCodeIndex",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="+",
+    )
     catalogue_item = models.ForeignKey(
         ServiceCatalogueItem,
         on_delete=models.SET_NULL,
@@ -1046,6 +1063,16 @@ class BillingService(TenantScopedModel):
     class Meta(TenantScopedModel.Meta):
         ordering = ["category", "name"]
         constraints = [
+            models.UniqueConstraint(
+                fields=["organization", "drug"],
+                condition=models.Q(drug__isnull=False),
+                name="one_tariff_line_per_drug",
+            ),
+            models.UniqueConstraint(
+                fields=["organization", "lab_test"],
+                condition=models.Q(lab_test__isnull=False),
+                name="one_tariff_line_per_lab_test",
+            ),
             models.UniqueConstraint(
                 fields=["organization", "name"], name="unique_billing_service_per_org"
             ),
@@ -1162,6 +1189,16 @@ class ChargeItem(TenantScopedModel):
     )
     lab_order = models.OneToOneField(
         "lims.LabOrder",
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="charge_item",
+    )
+    # One supply of a medicine, charged when it was dispensed (cleared clients:
+    # inpatient, SHA, insurer, employer, waiver, emergency). A self-pay order is
+    # charged once, before dispensing, through `prescription_item` instead.
+    dispense_record = models.OneToOneField(
+        "pharmacy.DispenseRecord",
         on_delete=models.PROTECT,
         null=True,
         blank=True,

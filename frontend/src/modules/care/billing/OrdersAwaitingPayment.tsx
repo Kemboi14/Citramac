@@ -6,6 +6,8 @@ import {
   addOrderToBill,
   listOrdersAwaitingPayment,
   type AwaitingOrder,
+  type BillableKind,
+  type NotChargedItem,
 } from "../../../lib/orderPaymentApi";
 import { formatDateTime } from "../shared/format";
 import { OrderPaymentStatus } from "../shared/OrderPayment";
@@ -23,13 +25,16 @@ export function OrdersAwaitingPayment() {
   const { accessToken, profile } = useAuth();
   const canBill = (profile?.permissions ?? []).includes("finance.manage");
   const [orders, setOrders] = useState<AwaitingOrder[] | null>(null);
+  const [notCharged, setNotCharged] = useState<NotChargedItem[]>([]);
   const [services, setServices] = useState<BillingService[]>([]);
   const [error, setError] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     if (!accessToken) return;
     try {
-      setOrders((await listOrdersAwaitingPayment(accessToken)).orders);
+      const data = await listOrdersAwaitingPayment(accessToken);
+      setOrders(data.orders);
+      setNotCharged(data.not_charged);
     } catch (e) {
       setError(errorText(e, "Couldn't load the orders awaiting payment."));
     }
@@ -96,7 +101,11 @@ export function OrdersAwaitingPayment() {
                     <td className={TD}>
                       <div className="flex flex-col items-start gap-1.5">
                         {canBill && !o.on_bill && (
-                          <AddToBill order={o} services={services} onAdded={() => void load()} />
+                          <AddToBill
+                            item={{ ...o, quantity: 1 }}
+                            services={services}
+                            onAdded={() => void load()}
+                          />
                         )}
                         <Link
                           className="text-[12.5px] font-semibold text-brand-green hover:underline"
@@ -112,25 +121,83 @@ export function OrdersAwaitingPayment() {
             </table>
           )
         )}
+        {notCharged.length > 0 && (
+          <>
+            <h3 className="px-[18px] pt-3 text-[13px] font-bold text-ink-900">
+              Handed over, not charged
+            </h3>
+            <p className="px-[18px] text-[12.5px] text-ink-700">
+              Dispensed or collected for clients who don&apos;t pay upfront, with no tariff line
+              linked to the medicine or test. Add each to the bill; tick &ldquo;use this line next
+              time&rdquo; and later ones are charged automatically.
+            </p>
+            <table className={TABLE}>
+              <thead>
+                <tr>
+                  <th className={TH}>Client</th>
+                  <th className={TH}>Handed over</th>
+                  <th className={TH}>
+                    <span className="sr-only">Actions</span>
+                  </th>
+                </tr>
+              </thead>
+              <tbody>
+                {notCharged.map((n) => (
+                  <tr key={`${n.kind}-${n.id}`}>
+                    <td className={TD}>
+                      {n.client_name}
+                      <div className="text-[12px] text-ink-500">{n.client_number}</div>
+                    </td>
+                    <td className={TD}>
+                      {n.kind === "dispense" ? "Medicine" : "Lab test"}: {n.what}
+                      <div className="text-[12px] text-ink-500">
+                        {n.handed_over_by || "—"} · {formatDateTime(n.handed_over_at)}
+                      </div>
+                    </td>
+                    <td className={TD}>
+                      {canBill ? (
+                        <AddToBill item={n} services={services} onAdded={() => void load()} />
+                      ) : (
+                        <span className="text-[12.5px] text-ink-500">For finance staff</span>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </>
+        )}
       </div>
     </Card>
   );
 }
 
+interface BillableItem {
+  kind: BillableKind;
+  id: string;
+  what: string;
+  search_hint: string;
+  quantity: number;
+  linked_service: string;
+}
+
 function AddToBill({
-  order,
+  item,
   services,
   onAdded,
 }: {
-  order: AwaitingOrder;
+  item: BillableItem;
   services: BillingService[];
   onAdded: () => void;
 }) {
   const { accessToken } = useAuth();
+  const order = item;
+  const linked = services.find((s) => s.id === item.linked_service);
   const [open, setOpen] = useState(false);
-  const [query, setQuery] = useState(order.search_hint);
-  const [serviceId, setServiceId] = useState("");
-  const [quantity, setQuantity] = useState("1");
+  const [query, setQuery] = useState(linked ? "" : item.search_hint);
+  const [serviceId, setServiceId] = useState(linked?.id ?? "");
+  const [quantity, setQuantity] = useState(String(item.quantity || 1));
+  const [remember, setRemember] = useState(!linked);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -157,7 +224,14 @@ function AddToBill({
     setBusy(true);
     setError(null);
     try {
-      await addOrderToBill(accessToken, order.kind, order.id, serviceId, Number(quantity));
+      await addOrderToBill(
+        accessToken,
+        order.kind,
+        order.id,
+        serviceId,
+        Number(quantity),
+        remember && serviceId !== item.linked_service,
+      );
       setOpen(false);
       onAdded();
     } catch (e) {
@@ -206,6 +280,10 @@ function AddToBill({
           value={quantity}
           onChange={(e) => setQuantity(e.target.value)}
         />
+      </label>
+      <label className="flex items-center gap-2 text-[12.5px] text-ink-700">
+        <input type="checkbox" checked={remember} onChange={(e) => setRemember(e.target.checked)} />
+        Use this line for {item.search_hint} next time
       </label>
       <ErrorNote>{error}</ErrorNote>
       <div className="flex gap-1.5">

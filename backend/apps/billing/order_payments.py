@@ -12,6 +12,13 @@ Medication and lab orders that wait for payment, and how they are released
   is cleared.
 - `override()` — a senior clinician (`clinical.cosign`) records "emergency —
   give now, bill later" with the reason. The charge still goes on the bill.
+- `charge_dispense()` / `charge_collection()` — at hand-over, a cleared order
+  (not one the client paid for upfront) is charged automatically at the tariff
+  line linked to the medicine or test (BillingService.drug / .lab_test): one
+  charge per dispense, at the quantity dispensed; one per collected sample.
+  With no linked line nothing is charged, and the item is listed in
+  `not_charged()` for the cashier to add — nothing handed over goes unbilled
+  without anyone seeing it.
 """
 
 from datetime import timedelta
@@ -26,7 +33,7 @@ from .gate import billing_events, order_clearance, payer_clearance
 from .models import PaymentOverride
 
 AWAITING_DAYS = 30
-KINDS = ("medication", "lab")
+KINDS = ("medication", "lab", "dispense")
 
 
 def _order(kind, pk):
@@ -44,11 +51,24 @@ def _order(kind, pk):
         return get_object_or_404(
             LabOrder.objects.select_related("loinc_code", "encounter__patient"), pk=pk
         )
+    if kind == "dispense":
+        from apps.pharmacy.models import DispenseRecord
+
+        return get_object_or_404(
+            DispenseRecord.objects.select_related(
+                "prescription_item__drug", "prescription_item__prescription__encounter__patient"
+            ),
+            pk=pk,
+        )
     raise ValidationError({"kind": "Unknown order kind."})
 
 
 def _patient(kind, order):
-    return order.prescription.encounter.patient if kind == "medication" else order.encounter.patient
+    if kind == "medication":
+        return order.prescription.encounter.patient
+    if kind == "dispense":
+        return order.prescription_item.prescription.encounter.patient
+    return order.encounter.patient
 
 
 def _clearance(kind, order, events=None):
@@ -74,7 +94,9 @@ def _row(kind, order, clearance):
         when = order.ordered_at
         by = order.ordered_by
     charge = getattr(order, "charge_item", None)
+    line = tariff_line_for(kind, order)
     return {
+        "linked_service": str(line.pk) if line else "",
         "kind": kind,
         "id": str(order.pk),
         "client_id": str(patient.pk),
@@ -137,47 +159,51 @@ def awaiting():
 
 
 @transaction.atomic
-def add_to_bill(user, kind, pk, service_id, quantity):
-    from apps.care_pathway.models import BillingService, ChargeItem
+def add_to_bill(user, kind, pk, service_id, quantity, remember=False):
+    """The cashier charges an order before it is handed over (medication, lab), or
+    a dispense / collected sample that was handed over uncharged (dispense, lab).
+    `remember` links the line to the medicine or test, so later hand-overs are
+    charged at it automatically."""
+    from apps.care_pathway.models import BillingService
     from apps.care_pathway.pricing import charge_fields
 
     order = _order(kind, pk)
     patient = _patient(kind, order)
+    already = "This is already on the client's bill."
     if getattr(order, "charge_item", None) is not None:
-        raise ValidationError({"detail": "This order is already on the client's bill."})
+        raise ValidationError({"detail": already})
+    if kind == "medication" and order.dispense_records.filter(charge_item__isnull=False).exists():
+        raise ValidationError({"detail": "This order's dispenses are already on the bill."})
     service = BillingService.objects.filter(pk=service_id, active=True).first()
     if service is None:
-        raise ValidationError({"service": "Choose the tariff line for this order."})
+        raise ValidationError({"service": "Choose the tariff line for this."})
     try:
         quantity = int(quantity)
     except (TypeError, ValueError):
         quantity = 0
     if not 1 <= quantity <= 1000:
         raise ValidationError({"quantity": "Enter the quantity (1 to 1000)."})
-    fields = charge_fields(service, patient)
-    if fields.get("unit_price") is None:
+    if charge_fields(service, patient).get("unit_price") is None:
         raise ValidationError(
             {
                 "service": f"{service.name} has no price yet. An Org Admin sets it on the "
                 "Service Tariff page."
             }
         )
-    from apps.care_pathway.services import open_episode_for
-
-    episode = open_episode_for(patient)
+    link = {
+        "medication": "prescription_item",
+        "lab": "lab_order",
+        "dispense": "dispense_record",
+    }[kind]
     try:
-        ChargeItem.objects.create(
-            organization_id=patient.organization_id,
-            patient=patient,
-            episode=episode,
-            quantity=quantity,
-            created_by=user,
-            prescription_item=order if kind == "medication" else None,
-            lab_order=order if kind == "lab" else None,
-            **fields,
-        )
+        with transaction.atomic():
+            _create_charge(user, patient, service, quantity, **{link: order})
     except IntegrityError:
-        raise ValidationError({"detail": "This order is already on the client's bill."}) from None
+        raise ValidationError({"detail": already}) from None
+    if remember:
+        remember_line(kind, order, service)
+    if kind == "dispense":
+        return {"kind": kind, "id": str(order.pk), "charged": True}
     order = _order(kind, pk)
     return _row(kind, order, _clearance(kind, order))
 
@@ -194,6 +220,8 @@ def override(user, kind, pk, reason):
     reason = (reason or "").strip()
     if len(reason) < 5:
         raise ValidationError({"reason": "Give the clinical reason this can't wait for payment."})
+    if kind not in ("medication", "lab"):
+        raise ValidationError({"kind": "An emergency override is for a medication or lab order."})
     order = _order(kind, pk)
     if getattr(order, "payment_override", None) is not None:
         raise ValidationError(
@@ -214,3 +242,146 @@ def override(user, kind, pk, reason):
         ) from None
     order = _order(kind, pk)
     return _row(kind, order, _clearance(kind, order))
+
+
+# ── charging at hand-over ──────────────────────────────────────────────────
+
+
+def tariff_line_for(kind, order):
+    """The active tariff line linked to this order's medicine or test, if any."""
+    from apps.care_pathway.models import BillingService
+
+    lines = BillingService.objects.filter(active=True)
+    if kind in ("medication", "dispense"):
+        drug_id = order.drug_id if kind == "medication" else order.prescription_item.drug_id
+        return lines.filter(drug_id=drug_id).first()
+    return lines.filter(lab_test_id=order.loinc_code_id).first()
+
+
+def _create_charge(user, patient, service, quantity, **link):
+    from apps.care_pathway.models import ChargeItem
+    from apps.care_pathway.pricing import charge_fields
+    from apps.care_pathway.services import open_episode_for
+
+    return ChargeItem.objects.create(
+        organization_id=patient.organization_id,
+        patient=patient,
+        episode=open_episode_for(patient),
+        quantity=quantity,
+        created_by=user,
+        **link,
+        **charge_fields(service, patient),
+    )
+
+
+def charge_dispense(user, prescription_item, records, clearance):
+    """Charge each dispense record of a cleared order at the linked tariff line.
+    An order the client paid for upfront (PAID) is already charged."""
+    if clearance["basis"] == "PAID":
+        return []
+    service = tariff_line_for("medication", prescription_item)
+    if service is None:
+        return []
+    patient = prescription_item.prescription.encounter.patient
+    return [
+        _create_charge(user, patient, service, record.quantity_dispensed, dispense_record=record)
+        for record in records
+    ]
+
+
+def charge_collection(user, lab_order, clearance):
+    """Charge a collected sample's test at the linked tariff line, unless the
+    order is already on the bill (paid upfront, or added by the cashier)."""
+    if clearance["basis"] == "PAID" or getattr(lab_order, "charge_item", None) is not None:
+        return None
+    service = tariff_line_for("lab", lab_order)
+    if service is None:
+        return None
+    return _create_charge(user, lab_order.encounter.patient, service, 1, lab_order=lab_order)
+
+
+def not_charged():
+    """Medicines dispensed and samples collected (last AWAITING_DAYS) with no
+    charge — no tariff line was linked when they were handed over."""
+    from apps.lims.models import LabOrder
+    from apps.pharmacy.models import DispenseRecord
+
+    since = timezone.now() - timedelta(days=AWAITING_DAYS)
+    rows = []
+    for record in (
+        DispenseRecord.objects.filter(dispensed_at__gte=since, charge_item__isnull=True)
+        .exclude(prescription_item__charge_item__isnull=False)
+        .select_related(
+            "prescription_item__drug",
+            "prescription_item__prescription__encounter__patient",
+            "dispensed_by",
+        )
+        .order_by("-dispensed_at")[:300]
+    ):
+        item = record.prescription_item
+        patient = item.prescription.encounter.patient
+        rows.append(
+            {
+                "kind": "dispense",
+                "id": str(record.pk),
+                "client_id": str(patient.pk),
+                "client_name": patient.preferred_name or patient.get_full_name(),
+                "client_number": patient.citramac_number,
+                "what": f"{item.drug} × {record.quantity_dispensed}",
+                "search_hint": item.drug.generic_name,
+                "quantity": record.quantity_dispensed,
+                "linked_service": _linked("dispense", record),
+                "handed_over_at": record.dispensed_at,
+                "handed_over_by": _name(record.dispensed_by),
+            }
+        )
+    for order in (
+        LabOrder.objects.filter(
+            ordered_at__gte=since, charge_item__isnull=True, specimens__isnull=False
+        )
+        .select_related("loinc_code", "encounter__patient")
+        .distinct()
+        .order_by("-ordered_at")[:300]
+    ):
+        patient = order.encounter.patient
+        specimen = order.specimens.order_by("collected_at").first()
+        rows.append(
+            {
+                "kind": "lab",
+                "id": str(order.pk),
+                "client_id": str(patient.pk),
+                "client_name": patient.preferred_name or patient.get_full_name(),
+                "client_number": patient.citramac_number,
+                "what": order.loinc_code.description,
+                "search_hint": order.loinc_code.description,
+                "quantity": 1,
+                "linked_service": _linked("lab", order),
+                "handed_over_at": specimen.collected_at if specimen else order.ordered_at,
+                "handed_over_by": _name(specimen.collected_by) if specimen else "",
+            }
+        )
+    rows.sort(key=lambda r: r["handed_over_at"], reverse=True)
+    return rows
+
+
+def _linked(kind, order):
+    line = tariff_line_for(kind, order)
+    return str(line.pk) if line else ""
+
+
+def remember_line(kind, order, service):
+    """Link `service` to the order's medicine or test for next time, moving the
+    link off any other line (one line per medicine / test)."""
+    from apps.care_pathway.models import BillingService
+
+    if kind in ("medication", "dispense"):
+        drug_id = order.drug_id if kind == "medication" else order.prescription_item.drug_id
+        BillingService.objects.filter(drug_id=drug_id).exclude(pk=service.pk).update(drug=None)
+        service.drug_id = drug_id
+        service.save(update_fields=["drug", "updated_at"])
+    else:
+        BillingService.objects.filter(lab_test_id=order.loinc_code_id).exclude(
+            pk=service.pk
+        ).update(lab_test=None)
+        service.lab_test_id = order.loinc_code_id
+        service.save(update_fields=["lab_test", "updated_at"])

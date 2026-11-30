@@ -57,11 +57,17 @@ class LabSpecimenViewSet(AuditedReadMixin, NoHardDeleteMixin, viewsets.ModelView
         _require_lab_or_clinical(request.user)
         serializer = self.get_serializer(data=request.data)
         serializer.is_valid(raise_exception=True)
+        lab_order = serializer.validated_data["lab_order"]
         try:
-            require_clearance(lab_order=serializer.validated_data["lab_order"])
+            clearance = require_clearance(lab_order=lab_order)
         except BillingNotCleared as exc:
             return payment_required(exc)
-        self.perform_create(serializer)
+        with transaction.atomic():
+            self.perform_create(serializer)
+            # A cleared order is charged at its linked tariff line on collection.
+            from apps.billing.order_payments import charge_collection
+
+            charge_collection(request.user, lab_order, clearance)
         return Response(serializer.data, status=status.HTTP_201_CREATED)
 
     def perform_create(self, serializer):
