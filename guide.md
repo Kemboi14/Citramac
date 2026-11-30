@@ -1710,6 +1710,32 @@ page. `apps/pharmacy/transfers.py`, POST `pharmacy/transfers/`.
 Inventory, not patient data: no FHIR resource, no `EpisodeOfCare` hook. Migration `pharmacy 0007`
 (model + RLS). Reversibility: cheap — additive; no record changes.
 
-Not done: stock-takes; a dispatch-then-receive flow for transfers between distant branches (owner to
-say if stock in transit needs tracking).
+Not done: a dispatch-then-receive flow for transfers between distant branches (owner to say if
+stock in transit needs tracking). Stock-takes: built the same day, below.
+
+### 2026-11-30 — pharmacy stock-takes
+
+On the owner's instruction ("do the stock-takes next"), on the Stock & receiving page.
+`apps/pharmacy/stocktake.py`, `pharmacy/stock-takes/` (start, count, finalise, cancel).
+
+1. **Start** a stock-take for a store; only one is open per store at a time (a second start returns
+   the open one).
+2. **Count blind.** The batches to count are listed without quantities, and the on-hand column on
+   the page shows "—" while a stock-take is open. Once a batch is counted, the system's figure and
+   the difference appear. The system's stock on hand at that moment is stored with the count
+   (`StockTakeLine.expected`), so a dose dispensed after a batch was counted stays dispensed when the
+   difference is applied. A batch can be recounted while the stock-take is open.
+3. **Finalise.** Each difference becomes one stock count correction (`StockAdjustment`, reason
+   COUNT_CORRECTION, linked by `stock_take`, note "counted X, expected Y"), through the same locked,
+   never-below-zero path as a manual adjustment. All or none: a batch that would go below zero
+   (dispensed from after counting) is named, to be recounted, and nothing is applied. Batches not
+   counted are left as they were and listed, so a partial (cycle) count works.
+4. **Cancel** with a reason; nothing is applied. Nothing is deleted. `pharmacy.dispense` or an Org
+   Admin; branch-scoped through the store; every change audited.
+
+Inventory, not patient data: no FHIR resource, no `EpisodeOfCare` hook. Migration `pharmacy 0008`
+(models + RLS). Reversibility: cheap — additive; corrections are ordinary adjustments.
+
+Not done: a batch found on the shelf that the system doesn't hold is received (or corrected against
+its delivery), not added by the count.
 
