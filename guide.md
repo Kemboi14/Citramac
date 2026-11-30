@@ -1606,7 +1606,33 @@ On the owner's instruction ("do the pharmacy stock receiving screen"), closing t
 Inventory, not patient data: no FHIR resource, no `EpisodeOfCare` hook. Migration `pharmacy 0004`
 (model + RLS). Reversibility: cheap — additive; no record changes.
 
-Not done: correcting a delivery entered wrongly (a stock adjustment or return with a reason —
-`ADJUSTMENT` exists as a movement type but has no endpoint yet), stock transfers between stores,
-and stock-takes. The drug index (`NationalDrugIndex`) is still the open Kenya Core drug-coding item
+Not done: correcting a delivery entered wrongly (built the same day, below), stock transfers
+between stores, and stock-takes. The drug index (`NationalDrugIndex`) is still the open Kenya Core drug-coding item
 from 2026-11-06; receiving uses whatever the index holds.
+
+### 2026-11-30 — pharmacy stock adjustments and returns to suppliers
+
+On the owner's instruction ("do the stock adjustment and returns endpoint next"), on the same
+page (Stock & receiving) and the same ledger. `apps/pharmacy/adjustments.py`.
+
+1. **Adjustment** (POST `pharmacy/adjustments/`, "Adjust" on a batch row). One batch, a reason, a
+   signed quantity and what happened (required). Append-only `StockAdjustment` with one ADJUSTMENT
+   `StockMovement`. The reason fixes the direction: a stock count correction or a delivery entered
+   wrongly may add or take away; damaged, lost or stolen, and expired and destroyed only take away;
+   expired and destroyed only for a batch that has expired. A delivery entered wrongly names that
+   delivery, which must have brought the batch in. A wrong adjustment is undone by another.
+2. **Return to supplier** (POST `pharmacy/returns/`). Supplier, their return or credit note number,
+   date (not in the future), reason (expired or short-dated, damaged, recalled, not ordered / wrong
+   item, other — other needs a note), optionally the delivery it came with, and lines (batch,
+   quantity) from that store. Append-only `SupplierReturn`, one RETURN `StockMovement` per line
+   (new movement type). All lines or none. Expired batches can go back; FEFO already skips them.
+3. **Both:** stock never goes below zero (each batch is locked and checked first); idempotent on
+   `client_request_id`; `pharmacy.dispense` or an Org Admin; never edited or deleted (GET and POST
+   only); branch-scoped through the store; listed on the page as recent adjustments and returns.
+
+Inventory, not patient data: no FHIR resource, no `EpisodeOfCare` hook. Migration `pharmacy 0005`
+(models + RLS). Reversibility: cheap — additive; no record changes.
+
+Still not done: stock transfers between stores and stock-takes (a count is recorded today as one
+count correction per batch). Adjustments carry no second-person approval; add one if the owner
+wants it for large or controlled-drug adjustments.
