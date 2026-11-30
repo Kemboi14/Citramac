@@ -30,6 +30,7 @@ describe("clinical nav matching", () => {
     expect(topLevel.find((item) => item.label === "Laboratory")?.to).toBe("/clinical/lims");
     expect(group("Pharmacy & medication").children?.map((item) => item.label)).toEqual([
       "Medication orders & review",
+      "Stock & receiving",
       "Medication administration",
     ]);
   });
@@ -48,6 +49,9 @@ describe("clinical nav matching", () => {
 
   it("opens the group that holds the current route", () => {
     expect(groupContainsActive(group("Reports & analytics"), "/clinical/mhp/nacada")).toBe(true);
+    expect(groupContainsActive(group("Pharmacy & medication"), "/clinical/pharmacy/stock")).toBe(
+      true,
+    );
     expect(everyLeaf.some((item) => item.label === "Laboratory records")).toBe(false);
   });
 

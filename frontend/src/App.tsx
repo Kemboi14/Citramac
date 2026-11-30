@@ -180,6 +180,10 @@ const GroupProgrammePage = lazyNamed(
 );
 const LimsPage = lazyNamed(() => import("./modules/clinical/LimsPage"), "LimsPage");
 const PharmacyPage = lazyNamed(() => import("./modules/clinical/PharmacyPage"), "PharmacyPage");
+const PharmacyStockPage = lazyNamed(
+  () => import("./modules/clinical/PharmacyStockPage"),
+  "PharmacyStockPage",
+);
 const ClinicalReviewPage = lazyNamed(
   () => import("./modules/clinical/ClinicalReviewPage"),
   "ClinicalReviewPage",
@@ -454,6 +458,7 @@ function App() {
             <Route path="encounter" element={<Navigate to="/clinical/registry" replace />} />
             <Route path="lims" element={<LimsPage />} />
             <Route path="pharmacy" element={<PharmacyPage />} />
+            <Route path="pharmacy/stock" element={<PharmacyStockPage />} />
             {/* One admission flow (legal status first): the old ADT screen redirects. */}
             <Route path="ipd" element={<Navigate to="/clinical/inpatient" replace />} />
             {/* The v3 session pages are retired: sessions are recorded in the

@@ -91,6 +91,9 @@ BRANCH_SCOPED = {
     "insurance_claims.PreAuthorization": ("encounter__branch",),
     # Pharmacy stores
     "pharmacy.Store": ("branch",),
+    "pharmacy.DrugStockItem": ("store__branch",),
+    "pharmacy.StockMovement": ("stock_item__store__branch",),
+    "pharmacy.StockReceipt": ("store__branch",),
     # Aggregate reports compiled for one branch (facility)
     "mhp_program.NacadaNdoReport": ("branch",),
     "mhp_program.NacadaReportSend": ("report__branch",),
