@@ -318,6 +318,23 @@ export function DashboardPage() {
           />
         </div>
 
+        {data?.mine?.interventions && (
+          <p className="mb-4 flex flex-wrap items-center gap-x-4 gap-y-1 rounded-lg border border-surface-border bg-surface-card px-4 py-2.5 text-[13px] text-ink-700">
+            <span className="font-semibold text-ink-900">Interventions I'm responsible for</span>
+            <span>
+              <strong className="text-ink-900">{data.mine.interventions.assigned}</strong> to start
+            </span>
+            <span>
+              <strong className="text-ink-900">{data.mine.interventions.in_progress}</strong> in
+              progress
+            </span>
+            <span>
+              <strong className="text-ink-900">{data.mine.interventions.completed}</strong>{" "}
+              completed
+            </span>
+          </p>
+        )}
+
         {data?.mine && data.mine.red_orange.length > 0 && (
           <Card
             title={

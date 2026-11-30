@@ -1681,6 +1681,8 @@ export interface CarePlanNote {
 
 export interface InterventionAction {
   id: string;
+  /** Catalogue key ("" for an action documented on the earlier care-plan screen). */
+  key?: string;
   title: string;
   goal: string;
   modules: string[];
@@ -1694,6 +1696,15 @@ export interface InterventionAction {
   due_at: string | null;
   /** Past due, not completed, and not Routine (v4). */
   overdue: boolean;
+  /** The live care-plan goals this action works towards. */
+  goals?: string[];
+  /** Who is responsible for delivering it ("" when no one is named). */
+  responsible?: string;
+  responsible_id?: string;
+  /** Served `care-plan-frequency` code, or "". */
+  frequency?: string;
+  frequency_display?: string;
+  planned_sessions?: number | null;
   records: number;
   /** How many of `records` are this client's group-session entries. */
   group_records?: number;
@@ -1745,6 +1756,9 @@ export interface InterventionContext {
 }
 
 export interface InterventionWorkspace {
+  /** False once the episode has ended: nothing is recommended any more. */
+  episode_open: boolean;
+  episode_ended_at: string | null;
   has_plan: boolean;
   /** The care plan has a signed version (v4 "confirmed"). */
   plan_signed: boolean;
@@ -2041,6 +2055,8 @@ export interface CareDashboard {
     tasks: number;
     tasks_overdue: number;
     decisions: number;
+    /** Care-plan actions this clinician is responsible for (open episodes). */
+    interventions?: { assigned: number; in_progress: number; completed: number };
     appointments_today: CareDashboard["todays_appointments"];
     red_orange: { patient_id: string; name: string; priority: "RED" | "ORANGE" }[];
   };
@@ -2462,6 +2478,68 @@ export interface PlanAction {
   note: CarePlanNote | null;
   tasks: PlanTask[];
   triage_tasks?: PlanTriageTask[];
+  /** Delivery (care_plan_delivery): the goals it serves and who delivers it. */
+  goal_ids: string[];
+  responsible: StaffOption | null;
+  participants: StaffOption[];
+  /** Served `care-plan-frequency` code, or "". */
+  frequency: string;
+  planned_sessions: number | null;
+  /** Who may be responsible, in words ("a prescriber"). */
+  scope: string;
+  can_reassign: boolean;
+  /** True once the action is signed: reassigning then needs a reason. */
+  reassign_needs_reason: boolean;
+  /** Staff whose role covers this action ([] when you can't reassign it). */
+  eligible: StaffOption[];
+}
+
+export interface StaffOption {
+  id: string;
+  name: string;
+}
+
+/** A treatment goal on the care plan (FHIR Goal). Signed goals are never
+ * edited: they are ended with a coded outcome and a new goal is added. */
+export interface CarePlanGoalRow {
+  id: string;
+  /** Served `care-plan-goal-category` code. */
+  category: string;
+  description: string;
+  expected_outcome: string;
+  target_date: string | null;
+  signed: boolean;
+  signed_in_version: number | null;
+  created_by: string;
+  created_at: string;
+  ended_at: string | null;
+  ended_by: string;
+  /** Served `care-plan-goal-outcome` code once ended. */
+  outcome: string;
+  end_reason: string;
+  action_keys: string[];
+  /** Newest first; the first entry is the goal's current progress. */
+  progress: GoalProgressEntry[];
+}
+
+export interface GoalProgressEntry {
+  id: string;
+  /** Served `care-plan-goal-progress` code. */
+  status: string;
+  note: string;
+  recorded_by: string;
+  recorded_at: string;
+}
+
+export interface CarePlanReviewRow {
+  id: string;
+  plan_version: number;
+  /** Served `care-plan-review-decision` code. */
+  decision: string;
+  summary: string;
+  next_review_date: string | null;
+  reviewed_by: string;
+  reviewed_at: string;
 }
 
 /** A goal in the client's own words (FHIR Goal), linked to an action and a 5P heading. */
@@ -2486,6 +2564,9 @@ export interface CarriedScore {
 }
 
 export interface PlanWorkspace {
+  /** False once the plan's episode has ended: the plan is then read-only. */
+  episode_open: boolean;
+  episode_ended_at: string | null;
   version: number;
   confirmed_at: string | null;
   confirmed_by: string;
@@ -2500,6 +2581,21 @@ export interface PlanWorkspace {
     decided: boolean;
   }[];
   actions: PlanAction[];
+  goals: CarePlanGoalRow[];
+  staff: StaffOption[];
+  /** When the plan is next reviewed (YYYY-MM-DD); required to sign. */
+  review_date: string | null;
+  reviews: CarePlanReviewRow[];
+  /** The latest signed psychiatric assessment's formulation, else the plan's own text. */
+  formulation: {
+    source: "psychiatric_assessment" | "plan";
+    text: string;
+    author: string;
+    at: string | null;
+  };
+  primary_clinician: StaffOption | null;
+  /** Prescribers at the branch who can be the primary clinician. */
+  primary_candidates: StaffOption[];
   details: {
     rationale: string;
     senior_reviewer: string;
@@ -3103,6 +3199,8 @@ export interface MyTask extends AttentionItem {
   kind?: string;
   /** Why it is this clinician's: "Your client", "Assigned to you", "Your team · <role>", "Decision for you". */
   why?: string;
+  /** A care-plan action you are responsible for: not started, being delivered, or done. */
+  state?: "assigned" | "in_progress" | "completed";
 }
 export interface RiskProposalRow {
   id: string;

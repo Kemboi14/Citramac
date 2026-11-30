@@ -170,6 +170,31 @@ CATALOGUE = [
         "roles": ["therapist", "nurse"],
         "tasks": ["Nutrition assessment", "Fitness programme"],
     },
+    # Added 2026-11-27 (care-plan / interventions / assignment review).
+    {
+        "key": "psychoeducation",
+        "name": "Psychoeducation",
+        "low": True,
+        "module": "NURSING",
+        "roles": ["nurse", "clinician", "therapist"],
+        "tasks": ["Agree topics with the client", "Record topics covered and understanding"],
+    },
+    {
+        "key": "sud_counselling",
+        "name": "Substance-use counselling",
+        "low": True,
+        "module": "THERAPY",
+        "roles": ["therapist", "clinician"],
+        "tasks": ["Substance-use assessment", "Agree a recovery plan", "Counselling sessions"],
+    },
+    {
+        "key": "sleep_review",
+        "name": "Sleep and functioning review",
+        "low": True,
+        "module": "NURSING",
+        "roles": ["nurse", "clinician"],
+        "tasks": ["Review sleep pattern and daily routine", "Record changes and advice given"],
+    },
     {
         "key": "referral",
         "name": "Referral / emergency transfer",
@@ -201,6 +226,10 @@ IMPR_MAP = {
     _code("Nutrition/fitness"): "nutrition",
     _code("Referral/emergency transfer"): "referral",
 }
+
+
+def user_name(user):
+    return (user.get_full_name() or str(user)) if user else ""
 
 
 def higher(a, b):
@@ -559,7 +588,7 @@ def sync_tasks(activity, base_time):
             activity=activity,
             label=label,
             owner_role=spec["roles"][0],
-            assignee_id=triage_task.assignee_id if triage_task else None,
+            assignee_id=triage_task.assignee_id if triage_task else activity.responsible_id,
             due_at=due,
         )
 
@@ -673,6 +702,14 @@ def outstanding(plan, signer=None):
     for key in recs:
         if key not in decided:
             items.append(f"Accept or decline the recommendation: {BY_KEY[key]['name']}")
+    from . import care_plan_delivery
+
+    items.extend(care_plan_delivery.outstanding(plan, live))
+    from . import care_plan_review
+
+    items.extend(care_plan_review.outstanding(plan))
+    if not plan.primary_clinician_id:
+        items.append("Primary clinician")
     found = conflicts(plan)
     if found:
         if len((plan.rationale or "").strip()) < 10:
@@ -687,6 +724,8 @@ def outstanding(plan, signer=None):
 @transaction.atomic
 def confirm_plan(plan, user, bulk_reviewed=False):
     from apps.accounts.practitioner_profile import require_current_licence
+
+    from . import care_plan_delivery
 
     require_current_licence(user)
     items, found = outstanding(plan, signer=user)
@@ -741,6 +780,10 @@ def confirm_plan(plan, user, bulk_reviewed=False):
         "follow_up_clinician": plan.follow_up_clinician,
         "rationale": plan.rationale,
         "rules_version": RULES_VERSION,
+        **care_plan_delivery.snapshot(plan, list(live_activities(plan))),
+        "review_date": plan.review_date.isoformat() if plan.review_date else "",
+        "primary_clinician": user_name(plan.primary_clinician),
+        "formulation": care_plan_delivery.formulation(plan)["text"],
     }
     CarePlanVersion.objects.create(
         organization_id=plan.organization_id,
@@ -760,6 +803,7 @@ def confirm_plan(plan, user, bulk_reviewed=False):
             )
             activity.status = "ACTIVE" if activity.status == "PLANNED" else activity.status
             activity.save(update_fields=["due_at", "status", "updated_at"])
+    care_plan_delivery.mark_signed(plan, list(live_activities(plan)), user)
     plan.activities.filter(bulk_accepted=True).update(bulk_accepted=False)
     book_72h_contact(plan, user)
     return plan

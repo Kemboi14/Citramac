@@ -318,6 +318,51 @@ urlpatterns = [
         name="care-plan-mdt",
     ),
     path("care/mdt/<uuid:pk>/record/", plan_views.MdtRecordView.as_view(), name="care-mdt-record"),
+    path(
+        "care/clients/<uuid:patient_id>/care-plan/goals/",
+        plan_views.CarePlanGoalsView.as_view(),
+        name="care-plan-goals",
+    ),
+    path(
+        "care/clients/<uuid:patient_id>/care-plan/goals/<uuid:goal_id>/",
+        plan_views.CarePlanGoalView.as_view(),
+        name="care-plan-goal",
+    ),
+    path(
+        "care/clients/<uuid:patient_id>/care-plan/goals/<uuid:goal_id>/end/",
+        plan_views.CarePlanGoalEndView.as_view(),
+        name="care-plan-goal-end",
+    ),
+    path(
+        "care/clients/<uuid:patient_id>/care-plan/actions/<str:key>/delivery/",
+        plan_views.CarePlanActionDeliveryView.as_view(),
+        name="care-plan-action-delivery",
+    ),
+    path(
+        "care/clients/<uuid:patient_id>/care-plan/actions/<str:key>/sessions/",
+        plan_views.CarePlanActionSessionView.as_view(),
+        name="care-plan-action-sessions",
+    ),
+    path(
+        "care/clients/<uuid:patient_id>/care-plan/goals/<uuid:goal_id>/progress/",
+        plan_views.CarePlanGoalProgressView.as_view(),
+        name="care-plan-goal-progress",
+    ),
+    path(
+        "care/clients/<uuid:patient_id>/care-plan/reviews/",
+        plan_views.CarePlanReviewView.as_view(),
+        name="care-plan-reviews",
+    ),
+    path(
+        "care/clients/<uuid:patient_id>/care-plan/actions/<str:key>/complete/",
+        plan_views.CarePlanActionCompleteView.as_view(),
+        name="care-plan-action-complete",
+    ),
+    path(
+        "care/clients/<uuid:patient_id>/care-plan/actions/<str:key>/",
+        plan_views.CarePlanActionView.as_view(),
+        name="care-plan-action",
+    ),
     path("care/plan-tasks/<uuid:pk>/", plan_views.PlanTaskView.as_view(), name="care-plan-task"),
     path("care/seniors/", plan_views.SeniorsView.as_view(), name="care-seniors"),
     path(

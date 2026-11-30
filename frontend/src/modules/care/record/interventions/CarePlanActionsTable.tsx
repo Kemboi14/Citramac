@@ -6,10 +6,13 @@ import {
   type InterventionAction,
   type Priority,
 } from "../../../../lib/carePathwayApi";
+import { useAuth } from "../../../../auth/useAuth";
+import { bookActionSession } from "../../../../lib/carePlanDeliveryApi";
 import { formatDate } from "../../shared/format";
+import { errorText } from "../../triage/helpers";
 import { clientReportPath } from "../../shared/recordRoutes";
-import { BTN, BTN_GHOST, BTN_SM } from "../../shared/styles";
-import { Card } from "../../shared/ui";
+import { BTN, BTN_GHOST, BTN_SM, FIELD_LABEL, INPUT } from "../../shared/styles";
+import { Card, ErrorNote } from "../../shared/ui";
 
 /** Where an action's records are listed in the client report. */
 function recordsList(modules: string[]) {
@@ -75,6 +78,7 @@ export function CarePlanActionsTable({
   moduleNames = {},
   patientId,
   onOpen,
+  onBooked,
 }: {
   actions: InterventionAction[];
   loading: boolean;
@@ -84,6 +88,8 @@ export function CarePlanActionsTable({
   patientId: string;
   /** Open the module that delivers this action. */
   onOpen?: (moduleCode: string) => void;
+  /** A session was booked for an action (refresh the workspace). */
+  onBooked?: (message: string) => void;
 }) {
   if (actions.length === 0) {
     return (
@@ -104,6 +110,7 @@ export function CarePlanActionsTable({
             moduleNames={moduleNames}
             patientId={patientId}
             onOpen={onOpen}
+            onBooked={onBooked}
           />
         ))}
       </ul>
@@ -119,11 +126,13 @@ function ActionRow({
   moduleNames,
   patientId,
   onOpen,
+  onBooked,
 }: {
   action: InterventionAction;
   moduleNames: Record<string, string>;
   patientId: string;
   onOpen?: (moduleCode: string) => void;
+  onBooked?: (message: string) => void;
 }) {
   const [open, setOpen] = useState(false);
   const from = origin(action);
@@ -131,11 +140,25 @@ function ActionRow({
   const progress = action.overdue
     ? "Overdue"
     : action.latest_at
-      ? `${action.records} · ${formatDate(action.latest_at)}`
+      ? `${action.records} ${action.records === 1 ? "session" : "sessions"} · last ${formatDate(action.latest_at)}`
       : action.status === "COMPLETED"
         ? "Done"
         : "Not started";
+  // Every planned session delivered but the action not closed: the clinician
+  // decides whether it is complete — the system says so, it never closes it.
+  const sessionsReached = Boolean(
+    action.planned_sessions &&
+    action.records >= action.planned_sessions &&
+    action.status !== "COMPLETED",
+  );
   const details: [string, string][] = [
+    ["Works towards", (action.goals ?? []).join("; ")],
+    ["Responsible", action.responsible ?? ""],
+    ["Frequency", action.frequency_display ?? ""],
+    [
+      "Sessions",
+      action.planned_sessions ? `${action.records} of ${action.planned_sessions} delivered` : "",
+    ],
     ["Delivered through", through.join(", ")],
     ["Why", from],
     ["Instructions", action.instructions],
@@ -164,6 +187,12 @@ function ActionRow({
           className="min-w-0 flex-1 truncate text-left text-[14px] font-semibold text-ink-900 hover:text-accent-info hover:underline"
         >
           {action.title}
+          {action.responsible && (
+            <span className="block truncate text-[12px] font-normal text-ink-500">
+              {action.responsible}
+              {action.goals?.length ? ` · ${action.goals.join("; ")}` : ""}
+            </span>
+          )}
         </button>
         <span className="hidden w-40 sm:block">
           {action.priority && (
@@ -226,16 +255,154 @@ function ActionRow({
                 </div>
               ))}
           </dl>
-          {action.records > 0 && (
-            <Link
-              to={clientReportPath(patientId, recordsList(action.modules))}
-              className="mt-2 inline-block text-[12.5px] font-semibold text-brand-green hover:underline"
-            >
-              See the records →
-            </Link>
+          {sessionsReached && (
+            <p className="mt-3 rounded-lg bg-priority-orange-tint px-3 py-2 text-[12.5px] text-ink-900">
+              All {action.planned_sessions} planned sessions are delivered. If the work is done,
+              open the intervention and choose <strong>Complete this action</strong>; otherwise plan
+              more sessions on the care plan.
+            </p>
           )}
+          <div className="mt-3 flex flex-wrap items-center gap-x-5 gap-y-2">
+            {action.key &&
+              action.responsible &&
+              action.status !== "COMPLETED" &&
+              !sessionsReached && (
+                <BookSession
+                  patientId={patientId}
+                  actionKey={action.key}
+                  responsible={action.responsible}
+                  onBooked={onBooked}
+                />
+              )}
+            {action.key && (
+              <Link
+                to={`/clinical/clients/${patientId}/actions/${action.key}`}
+                className="text-[12.5px] font-semibold text-brand-green hover:underline"
+              >
+                Open the intervention →
+              </Link>
+            )}
+            {action.records > 0 && (
+              <Link
+                to={clientReportPath(patientId, recordsList(action.modules))}
+                className="text-[12.5px] font-semibold text-brand-green hover:underline"
+              >
+                See the records →
+              </Link>
+            )}
+          </div>
         </div>
       )}
     </li>
+  );
+}
+
+/** Book the next session of an action with its responsible clinician. */
+function BookSession({
+  patientId,
+  actionKey,
+  responsible,
+  onBooked,
+}: {
+  patientId: string;
+  actionKey: string;
+  responsible: string;
+  onBooked?: (message: string) => void;
+}) {
+  const { accessToken } = useAuth();
+  const [showing, setShowing] = useState(false);
+  const [when, setWhen] = useState("");
+  const [minutes, setMinutes] = useState("30");
+  const [mode, setMode] = useState<"IN_PERSON" | "PHONE" | "VIDEO">("IN_PERSON");
+  const [requestId, setRequestId] = useState(() => crypto.randomUUID());
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  if (!showing) {
+    return (
+      <button type="button" className={`${BTN_GHOST} ${BTN_SM}`} onClick={() => setShowing(true)}>
+        Book a session
+      </button>
+    );
+  }
+
+  async function book() {
+    if (!accessToken || !when) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await bookActionSession(accessToken, patientId, actionKey, {
+        scheduled_for: when,
+        duration_minutes: Number(minutes) || 30,
+        mode,
+        client_request_id: requestId,
+      });
+      setShowing(false);
+      setWhen("");
+      setRequestId(crypto.randomUUID());
+      onBooked?.(`Session booked with ${responsible}.`);
+    } catch (e) {
+      setError(errorText(e, "Couldn't book the session."));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="flex basis-full flex-col gap-2 border-t border-surface-border pt-3">
+      <ErrorNote>{error}</ErrorNote>
+      <p className="text-[12.5px] text-ink-700">With {responsible}</p>
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+        <label className="flex flex-col gap-1.5">
+          <span className={FIELD_LABEL}>Date and time</span>
+          <input
+            type="datetime-local"
+            className={INPUT}
+            value={when}
+            onChange={(e) => setWhen(e.target.value)}
+          />
+        </label>
+        <label className="flex flex-col gap-1.5">
+          <span className={FIELD_LABEL}>Minutes</span>
+          <input
+            type="number"
+            min={5}
+            max={240}
+            className={INPUT}
+            value={minutes}
+            onChange={(e) => setMinutes(e.target.value)}
+          />
+        </label>
+        <label className="flex flex-col gap-1.5">
+          <span className={FIELD_LABEL}>How</span>
+          <select
+            className={INPUT}
+            value={mode}
+            onChange={(e) => setMode(e.target.value as typeof mode)}
+          >
+            <option value="IN_PERSON">In person</option>
+            <option value="PHONE">Phone</option>
+            <option value="VIDEO">Video</option>
+          </select>
+        </label>
+      </div>
+      <div className="flex gap-2">
+        <button
+          type="button"
+          className={`${BTN} ${BTN_SM}`}
+          disabled={busy || !when}
+          onClick={() => void book()}
+        >
+          {busy ? "Booking…" : "Book"}
+        </button>
+        <button
+          type="button"
+          className={`${BTN_GHOST} ${BTN_SM}`}
+          onClick={() => setShowing(false)}
+        >
+          Cancel
+        </button>
+      </div>
+    </div>
   );
 }

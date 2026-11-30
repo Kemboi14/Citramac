@@ -55,6 +55,7 @@ EFFECTIVE_STATUS_LABELS = {
     "COMPLETED": "Triage completed",
     "RECHECK_COMPLETED": "Re-check completed",
     "RECHECK_DUE": "Re-check due",
+    "ENDED_UNSIGNED": "Ended unsigned (episode closed)",
 }
 
 
@@ -891,6 +892,7 @@ def _record_vitals(
 
 
 @transaction.atomic
+@transaction.atomic
 def sign_triage(triage_encounter, user, payload):
     from apps.accounts.practitioner_profile import require_current_licence
 
@@ -1063,10 +1065,7 @@ def _check_recheck_ranges(measured):
 def open_psychiatry_review(triage_encounter, user):
     if triage_encounter.triage_version == 0:
         raise ValidationError(
-            {
-                "detail": "A signed triage record is required before opening the Psychiatry "
-                "workflow."
-            }
+            {"detail": "A signed triage record is required before opening the Psychiatry workflow."}
         )
     if triage_encounter.psychiatry_encounter is None:
         now = timezone.now()
@@ -1424,6 +1423,19 @@ def get_or_create_care_plan(patient, user):
     return plan
 
 
+def writable_care_plan(patient, user):
+    """The care plan to change — refused once its episode has ended: a draft
+    left at the episode's close stays an unsigned draft (episode_close.py), and
+    a returning client starts a new episode with a new plan."""
+    plan = get_or_create_care_plan(patient, user)
+    if plan.episode.status not in EpisodeOfCare.OPEN_STATUSES:
+        raise StateConflict(
+            "This care plan's episode has ended, so the plan can no longer be changed. "
+            "Start a new episode of care for a returning client."
+        )
+    return plan
+
+
 def care_plan_suggestions(patient, plan):
     alerts = list(ClinicalAlert.objects.filter(patient=patient, status="ACTIVE"))
     existing = {title.lower() for title in plan.activities.values_list("title", flat=True)}
@@ -1452,6 +1464,13 @@ def care_plan_suggestions(patient, plan):
 def record_intervention(user, patient, data, activity=None):
     """Record care delivered. Linking to a care-plan activity is optional; when
     `completes_activity` is set the linked activity is marked done."""
+    if activity is None and data.get("auto_link", True):
+        # Modules communicate (2026-11-27): a delivery from a module counts
+        # towards the plan's open action that module delivers, without the
+        # clinician linking it by hand.
+        from .care_plan_delivery import action_for_module
+
+        activity = action_for_module(patient, data.get("module", ""))
     episode = activity.care_plan.episode if activity else current_or_latest_episode(patient)
     record = InterventionRecord.objects.create(
         organization_id=patient.organization_id,
@@ -1479,6 +1498,10 @@ def record_intervention(user, patient, data, activity=None):
         from .triage_care_plan import work_recorded
 
         work_recorded(activity, user, record.completes_activity)
+        if not record.completes_activity:
+            from .care_plan_delivery import complete_when_sessions_delivered
+
+            complete_when_sessions_delivered(activity, user)
     if record.billable and record.billing_service:
         ChargeItem.objects.create(
             organization_id=record.organization_id,
@@ -1912,8 +1935,7 @@ def client_timeline(patient):
                 "kind": "intervention",
                 "title": record.intervention,
                 "detail": (
-                    f"{user_display(record.provider)} — "
-                    f"{record.response or 'No response noted'}"
+                    f"{user_display(record.provider)} — {record.response or 'No response noted'}"
                 ),
             }
         )

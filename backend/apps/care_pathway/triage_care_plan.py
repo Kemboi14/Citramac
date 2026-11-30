@@ -110,6 +110,12 @@ def link_registered_tasks(te, tasks, user):
     for key, group in by_key.items():
         activity = _accept(plan, te, key, user)
         CareTask.objects.filter(pk__in=[t.pk for t in group]).update(care_plan_activity=activity)
+        # The person the triage task was given to is responsible for the action
+        # until the care plan says otherwise (care_plan_delivery).
+        owner = next((t.assignee_id for t in group if t.assignee_id), None)
+        if owner and activity.responsible_id is None:
+            activity.responsible_id = owner
+            activity.save(update_fields=["responsible", "updated_at"])
         for task in group:
             task.care_plan_activity = activity
         activities.append(activity)
@@ -166,7 +172,8 @@ def _unlinked_tasks(activity):
             action_code__in=codes,
             care_plan_activity__isnull=True,
             focus_type="",
-        ).exclude(status="COMPLETED")
+            status__in=CareTask.OPEN_STATUSES,
+        )
     )
 
 

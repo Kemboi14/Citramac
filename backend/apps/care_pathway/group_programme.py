@@ -455,7 +455,7 @@ def _shared_facts(session):
 
 
 def _follow_up_open(entry):
-    return bool(entry.follow_up_task_id) and entry.follow_up_task.status != "COMPLETED"
+    return bool(entry.follow_up_task_id) and entry.follow_up_task.status in CareTask.OPEN_STATUSES
 
 
 def session_row(session):

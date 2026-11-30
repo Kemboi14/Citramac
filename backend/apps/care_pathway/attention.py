@@ -309,11 +309,9 @@ def my_tasks(user):
                 }
             )
 
-    open_tasks = (
-        CareTask.objects.filter(completed_at__isnull=True)
-        .exclude(status="COMPLETED")
-        .select_related("patient")
-    )
+    open_tasks = CareTask.objects.filter(
+        completed_at__isnull=True, status__in=CareTask.OPEN_STATUSES
+    ).select_related("patient")
     role_names = list(user.roles.filter(is_active=True).values_list("name", flat=True))
     assigned = [(t, "Assigned to you") for t in open_tasks.filter(assignee=user)]
     team = [
@@ -337,6 +335,23 @@ def my_tasks(user):
                 "why": why,
             }
         )
+
+    # Care-plan actions this clinician is responsible for (care_plan_delivery).
+    from . import care_plan_delivery
+
+    for item in care_plan_delivery.my_interventions(user, now):
+        out.append(item)
+    from . import care_plan_review
+
+    out.extend(care_plan_review.reviews_due(user, now))
+    out.extend(care_plan_delivery.goals_to_close(user, now))
+    out.extend(care_plan_delivery.ready_for_discharge(user, now))
+    from apps.ipd_ward import handover
+
+    out.extend(handover.to_acknowledge(user, now))
+    from apps.ipd_ward import ward_day
+
+    out.extend(ward_day.my_activities(user, now))
 
     for req, kind in plan_extras.inbox(user):
         out.append(
@@ -396,7 +411,9 @@ def ward_board():
             trend = (
                 "rising"
                 if ews_now["score"] > before["score"]
-                else "improving" if ews_now["score"] < before["score"] else "steady"
+                else "improving"
+                if ews_now["score"] < before["score"]
+                else "steady"
             )
         obs = iv.observation_state(patient)
         scales = {s["instrument"]: s["latest"] for s in withdrawal.overview(patient) if s["latest"]}

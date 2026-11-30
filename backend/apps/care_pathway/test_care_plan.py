@@ -51,7 +51,56 @@ class CarePlanTestCase(IntakeTestCase):
             reverse("care-plan-details", args=[self.pid]), body, format="json", **self.auth
         )
 
-    def confirm(self):
+    def fill_delivery(self, auth=None):
+        """Give the plan a goal and link every action to it with an eligible
+        responsible clinician (care_plan_delivery), as a clinician would."""
+        auth = auth or self.auth
+        ws = self.ws(auth).data
+        goals = [g["id"] for g in ws["goals"] if not g["ended_at"]]
+        if not goals:
+            ws = self.client.post(
+                reverse("care-plan-goals", args=[self.pid]),
+                {"category": "SYMPTOMS", "description": "Improve anxiety management"},
+                format="json",
+                **auth,
+            ).data
+            goals = [g["id"] for g in ws["goals"] if not g["ended_at"]]
+        if not ws.get("primary_clinician") and ws.get("primary_candidates"):
+            self.client.patch(
+                reverse("care-plan-details", args=[self.pid]),
+                {"primary_clinician": ws["primary_candidates"][0]["id"]},
+                format="json",
+                **auth,
+            )
+        if not ws.get("review_date"):
+            from datetime import date, timedelta
+
+            self.client.patch(
+                reverse("care-plan-details", args=[self.pid]),
+                {"review_date": (date.today() + timedelta(days=14)).isoformat()},
+                format="json",
+                **auth,
+            )
+        for action in ws["actions"]:
+            if action["decision"] == "DECLINED":
+                continue
+            body = {}
+            if not action["goal_ids"]:
+                body["goals"] = goals[:1]
+            if not action["responsible"] and action["eligible"]:
+                body["responsible"] = action["eligible"][0]["id"]
+            if body:
+                response = self.client.patch(
+                    reverse("care-plan-action-delivery", args=[self.pid, action["key"]]),
+                    body,
+                    format="json",
+                    **auth,
+                )
+                self.assertEqual(response.status_code, 200, response.data)
+
+    def confirm(self, fill=True):
+        if fill:
+            self.fill_delivery()
         return self.client.post(
             reverse("care-plan-confirm", args=[self.pid]), format="json", **self.auth
         )

@@ -803,6 +803,13 @@ class CarePlan(TenantScopedModel):
     # Planned-discharge checklist answers for an episode that ends without an
     # inpatient discharge summary (same keys as DischargeSummary.readiness).
     discharge_readiness = models.JSONField(default=dict, blank=True)
+    # 2026-11-27: the primary clinician who oversees the plan's clinical
+    # direction (a prescriber at the branch), and a short formulation written on
+    # the plan when no signed psychiatric assessment carries one.
+    primary_clinician = models.ForeignKey(
+        "accounts.User", on_delete=models.SET_NULL, null=True, blank=True, related_name="+"
+    )
+    formulation = models.TextField(blank=True)
 
 
 class CarePlanVersion(TenantScopedModel):
@@ -861,12 +868,96 @@ class CarePlanActivity(TenantScopedModel):
     reason = models.TextField(blank=True)  # lowering the priority, or declining
     why = models.JSONField(default=list, blank=True)
     due_at = models.DateTimeField(null=True, blank=True)
+    # ── Delivery (2026-11-27). The goals this action works towards (R4
+    # CarePlan.activity → Goal), the one clinician responsible for delivering it
+    # (activity.detail.performer, Task.owner), others taking part, and how often.
+    goals = models.ManyToManyField("CarePlanGoal", blank=True, related_name="activities")
+    responsible = models.ForeignKey(
+        "accounts.User", on_delete=models.SET_NULL, null=True, blank=True, related_name="+"
+    )
+    participants = models.ManyToManyField("accounts.User", blank=True, related_name="+")
+    # Code from the served `care-plan-frequency` value set.
+    frequency = models.CharField(max_length=24, blank=True)
+    planned_sessions = models.PositiveSmallIntegerField(null=True, blank=True)
     # Accepted with "Accept the N remaining" — the signer must confirm they
     # reviewed each one before the plan can be signed (RULE-05).
     bulk_accepted = models.BooleanField(default=False)
 
     class Meta(TenantScopedModel.Meta):
         ordering = ["created_at"]
+
+
+class CarePlanGoal(TenantScopedModel):
+    """One treatment goal on an episode's care plan (FHIR R4 Goal, referenced
+    from CarePlan.goal). The category is coded (`care-plan-goal-category`); the
+    description and expected outcome are the clinician's words for this client.
+
+    A goal signed into a plan version is never edited: it is ended with a coded
+    outcome (`care-plan-goal-outcome`) and a reason, and a new goal is added.
+    """
+
+    care_plan = models.ForeignKey(CarePlan, on_delete=models.PROTECT, related_name="goal_rows")
+    patient = models.ForeignKey(Patient, on_delete=models.PROTECT, related_name="+")
+    category = models.CharField(max_length=24)
+    description = models.CharField(max_length=500)
+    expected_outcome = models.CharField(max_length=500, blank=True)
+    target_date = models.DateField(null=True, blank=True)
+    created_by = models.ForeignKey(
+        "accounts.User", on_delete=models.SET_NULL, null=True, blank=True, related_name="+"
+    )
+    # The plan version that first signed it; null while it is a draft.
+    signed_in_version = models.PositiveSmallIntegerField(null=True, blank=True)
+    ended_at = models.DateTimeField(null=True, blank=True)
+    ended_by = models.ForeignKey(
+        "accounts.User", on_delete=models.SET_NULL, null=True, blank=True, related_name="+"
+    )
+    outcome = models.CharField(max_length=24, blank=True)
+    end_reason = models.CharField(max_length=500, blank=True)
+
+    class Meta(TenantScopedModel.Meta):
+        ordering = ["created_at"]
+
+
+class CarePlanGoalProgress(TenantScopedModel):
+    """One progress entry against a goal (FHIR R4 Goal.achievementStatus over
+    time, with an Observation-style note). Append-only: a later entry
+    supersedes, nothing is edited."""
+
+    goal = models.ForeignKey(CarePlanGoal, on_delete=models.PROTECT, related_name="progress")
+    # The signed session note this progress was recorded from, when there is one.
+    source_note = models.ForeignKey(
+        "ProgressNote", on_delete=models.PROTECT, null=True, blank=True, related_name="+"
+    )
+    # Code from the served `care-plan-goal-progress` value set.
+    status = models.CharField(max_length=24)
+    note = models.TextField(blank=True)
+    recorded_by = models.ForeignKey(
+        "accounts.User", on_delete=models.SET_NULL, null=True, blank=True, related_name="+"
+    )
+    recorded_at = models.DateTimeField(default=timezone.now)
+
+    class Meta(TenantScopedModel.Meta):
+        ordering = ["-recorded_at"]
+
+
+class CarePlanReview(TenantScopedModel):
+    """A review of the care plan: what was decided (`care-plan-review-decision`),
+    why, and when it is next reviewed. Append-only. A decision to change the
+    plan is carried out by editing it and signing the next version."""
+
+    care_plan = models.ForeignKey(CarePlan, on_delete=models.PROTECT, related_name="reviews")
+    patient = models.ForeignKey(Patient, on_delete=models.PROTECT, related_name="+")
+    plan_version = models.PositiveSmallIntegerField()
+    decision = models.CharField(max_length=24)
+    summary = models.TextField()
+    next_review_date = models.DateField(null=True, blank=True)
+    reviewed_by = models.ForeignKey(
+        "accounts.User", on_delete=models.SET_NULL, null=True, blank=True, related_name="+"
+    )
+    reviewed_at = models.DateTimeField(default=timezone.now)
+
+    class Meta(TenantScopedModel.Meta):
+        ordering = ["-reviewed_at"]
 
 
 class CarePlanTask(TenantScopedModel):

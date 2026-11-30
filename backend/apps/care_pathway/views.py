@@ -778,6 +778,14 @@ class CareTaskView(APIView):
         from . import psychiatric_review, triage_psychiatric_review
 
         task = get_object_or_404(CareTask, pk=pk)
+        # A cancelled task ended with its episode (episode_close.py); it is
+        # never reopened, and only an episode's close cancels a task.
+        if task.status == "CANCELLED":
+            raise ValidationError(
+                {"status": "This task was cancelled when its episode ended and cannot change."}
+            )
+        if request.data.get("status") == "CANCELLED":
+            raise ValidationError({"status": "A task is cancelled only when its episode ends."})
         if task.focus_type == psychiatric_review.FOCUS:
             # A psychiatric review is completed with its outcome, never by a bare status.
             from apps.accounts.access import has_permission
@@ -2350,8 +2358,13 @@ class ClientInterventionsView(APIView):
         activity = serializer.validated_data.get("activity")
         if activity and activity.care_plan.patient_id != patient.id:
             raise PermissionDenied("That care plan action belongs to a different client.")
+        # The clinician chose the action here (or "Not linked" on purpose), so
+        # the delivery is not linked for them.
         record = services.record_intervention(
-            request.user, patient, serializer.validated_data, activity=activity
+            request.user,
+            patient,
+            {**serializer.validated_data, "auto_link": False},
+            activity=activity,
         )
         return Response(InterventionRecordSerializer(record).data, status=status.HTTP_201_CREATED)
 
@@ -2451,6 +2464,8 @@ def _my_work(user, bounds):
 
     from . import attention
 
+    from . import care_plan_delivery
+
     clients = list(caseload_patients(user))
     tasks = attention.my_tasks(user)
     at_risk = []
@@ -2471,6 +2486,7 @@ def _my_work(user, bounds):
         "tasks": len(tasks),
         "tasks_overdue": sum(1 for t in tasks if t["overdue"]),
         "decisions": sum(1 for t in tasks if t.get("why") == "Decision for you"),
+        "interventions": care_plan_delivery.my_intervention_counts(user),
         "appointments_today": _todays_appointments(bounds, provider=user),
         "red_orange": at_risk,
     }

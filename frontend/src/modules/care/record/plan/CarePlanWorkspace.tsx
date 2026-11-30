@@ -12,10 +12,13 @@ import {
 import { confirmPlanReviewed } from "../../../../lib/carePlanOutcomesApi";
 import { formatDateTime } from "../../shared/format";
 import { BTN, BTN_GHOST, FIELD_LABEL, INPUT } from "../../shared/styles";
-import { ErrorNote, PageHeader } from "../../shared/ui";
+import { Callout, ErrorNote, PageHeader } from "../../shared/ui";
 import { errorText } from "../../triage/helpers";
 import type { RecordViewProps } from "../types";
 import { DecisionsTab } from "./DecisionsTab";
+import { PlanOverview } from "./PlanOverview";
+import { ReviewSection } from "./ReviewSection";
+import { TabBar } from "../../shared/TabBar";
 
 /** Care Plan — one screen: the suggested actions to accept, modify or decline,
  * and — only when the plan conflicts with the client's
@@ -31,6 +34,7 @@ export function CarePlanStage(props: RecordViewProps) {
   const [signing, setSigning] = useState(false);
   const [reviewing, setReviewing] = useState(false);
   const [bulkReviewed, setBulkReviewed] = useState(false);
+  const [tab, setTab] = useState<"plan" | "team" | "review">("plan");
 
   useEffect(() => {
     if (!accessToken) return;
@@ -93,6 +97,11 @@ export function CarePlanStage(props: RecordViewProps) {
     );
   }
 
+  const ended = !ws.episode_open;
+  // Which tab each outstanding signing item belongs to, so the tab shows it.
+  const teamGaps = ws.outstanding.filter((o) => o === "Primary clinician").length;
+  const reviewGaps = ws.outstanding.filter((o) => o.startsWith("Next review date")).length;
+  const planGaps = ws.outstanding.length - teamGaps - reviewGaps;
   const ready = ws.outstanding.length === 0;
   const planCosign = cosign.filter((c) => c.kind.startsWith("CARE_PLAN"));
   const intakeNote =
@@ -124,17 +133,33 @@ export function CarePlanStage(props: RecordViewProps) {
             )}
           </p>
         </div>
-        <div className="flex flex-col items-end gap-1">
-          <button type="button" className={BTN} disabled={signing || !ready} onClick={startSigning}>
-            {signing ? "Signing…" : ws.version ? "Sign new version" : "Sign care plan"}
-          </button>
-          {!ready && (
-            <span className="text-[11.5px] text-ink-500">
-              {ws.outstanding.length} item{ws.outstanding.length === 1 ? "" : "s"} before signing
-            </span>
-          )}
-        </div>
+        {!ended && (
+          <div className="flex flex-col items-end gap-1">
+            <button
+              type="button"
+              className={BTN}
+              disabled={signing || !ready}
+              onClick={startSigning}
+            >
+              {signing ? "Signing…" : ws.version ? "Sign new version" : "Sign care plan"}
+            </button>
+            {!ready && (
+              <span className="text-[11.5px] text-ink-500">
+                {ws.outstanding.length} item{ws.outstanding.length === 1 ? "" : "s"} before signing
+              </span>
+            )}
+          </div>
+        )}
       </header>
+
+      {ended && (
+        <Callout tone="info">
+          This episode ended
+          {ws.episode_ended_at ? ` on ${formatDateTime(ws.episode_ended_at)}` : ""}, so its care
+          plan is read-only{ws.version ? "" : " and was never signed"}. A returning client starts a
+          new episode of care from Outcomes.
+        </Callout>
+      )}
 
       {(intakeNote || ws.rules_approval === "illustrative") && (
         <p className="-mt-3 text-[12px] text-ink-500">
@@ -218,11 +243,38 @@ export function CarePlanStage(props: RecordViewProps) {
         </p>
       ))}
 
-      {ws.conflicts.length > 0 && <ConflictCard patientId={patientId} ws={ws} onChange={setWs} />}
+      {!ended && ws.conflicts.length > 0 && (
+        <ConflictCard patientId={patientId} ws={ws} onChange={setWs} />
+      )}
 
-      <DecisionsTab patientId={patientId} ws={ws} onChange={setWs} disabled={false} />
+      <TabBar
+        label="Care plan"
+        value={tab}
+        onChange={setTab}
+        tabs={[
+          { key: "plan", label: "Goals & actions", badge: planGaps },
+          { key: "team", label: "Team & formulation", badge: teamGaps },
+          { key: "review", label: "Review", badge: reviewGaps },
+        ]}
+      />
 
-      {!ready && (
+      {tab === "plan" && (
+        <DecisionsTab patientId={patientId} ws={ws} onChange={setWs} disabled={ended} />
+      )}
+      {tab === "team" && (
+        <PlanOverview
+          patientId={patientId}
+          ws={ws}
+          onChange={setWs}
+          disabled={ended}
+          onRecordChanged={onRecordChanged}
+        />
+      )}
+      {tab === "review" && (
+        <ReviewSection patientId={patientId} ws={ws} onChange={setWs} disabled={ended} />
+      )}
+
+      {!ended && !ready && (
         <section
           aria-labelledby="before-signing"
           className="max-w-[880px] rounded-xl border border-surface-border bg-surface-bg px-4 py-3"

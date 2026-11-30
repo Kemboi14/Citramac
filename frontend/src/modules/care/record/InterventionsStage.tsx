@@ -136,7 +136,16 @@ export function InterventionsStage({ patientId, banner, onRecordChanged }: Recor
       </p>
       <ErrorNote>{workspace.error ?? records.error}</ErrorNote>
 
-      {data && !data.plan_signed && (
+      {data && !data.episode_open && (
+        <Callout tone="info">
+          This episode ended
+          {data.episode_ended_at ? ` on ${formatDateTime(data.episode_ended_at)}` : ""}. Its records
+          stay here to read; nothing is recommended, and a returning client starts a new episode of
+          care from Outcomes.
+        </Callout>
+      )}
+
+      {data && data.episode_open && !data.plan_signed && (
         <Callout tone="warning">
           The care plan is not signed yet. Actions confirmed for this client are shown below and
           appear here as they are accepted; sign the plan to complete the confirmed care plan.
@@ -161,6 +170,7 @@ export function InterventionsStage({ patientId, banner, onRecordChanged }: Recor
             moduleNames={Object.fromEntries(modules.map((m) => [m.code, m.name]))}
             patientId={patientId}
             onOpen={openModule_}
+            onBooked={refresh}
           />
           {actions.some((action) => action.status === "COMPLETED") && (
             <details className="mt-2">
@@ -182,7 +192,7 @@ export function InterventionsStage({ patientId, banner, onRecordChanged }: Recor
       )}
 
       {(data?.scheduled_sessions ?? []).length > 0 && (
-        <Card title="Upcoming psychiatry sessions" className="mt-3">
+        <Card title="Upcoming sessions" className="mt-3">
           <ul className="divide-y divide-surface-border">
             {(data?.scheduled_sessions ?? []).map((session) => (
               <li key={session.id} className="py-2 first:pt-0 last:pb-0">

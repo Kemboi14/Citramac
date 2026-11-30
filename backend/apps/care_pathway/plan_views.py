@@ -12,11 +12,12 @@ from apps.accounts.access import users_with_permission
 from apps.accounts.models import User
 from apps.accounts.practitioner_profile import require_current_licence
 
-from . import care_plan, plan_extras, services
+from . import care_plan, care_plan_delivery, care_plan_review, plan_extras, services, task_assignees
 from .access import clinical_only
 from .models import (
     CarePlanTask,
     CosignRequest,
+    EpisodeOfCare,
     MdtReview,
     NursingCarePlanEntry,
     ProgressNote,
@@ -57,8 +58,9 @@ def _record_care_plan_note(patient, plan, activity, user, note):
     )
 
 
-def _activity_row(a, note=None):
+def _activity_row(a, note=None, plan=None, user=None):
     return {
+        **(care_plan_delivery.assignment_row(plan, a, user) if plan is not None else {}),
         "id": str(a.id),
         "key": a.action_key,
         "name": a.title,
@@ -98,7 +100,7 @@ def _activity_row(a, note=None):
     }
 
 
-def _workspace(patient, plan):
+def _workspace(patient, plan, user):
     recs = care_plan.recommend(patient)
     by_key = {a.action_key: a for a in plan.activities.all() if a.action_key}
     activities = list(plan.activities.all())
@@ -112,7 +114,11 @@ def _workspace(patient, plan):
     ):
         notes[note.care_plan_activity_id] = note
     items, found = care_plan.outstanding(plan)
+    episode = plan.episode
     return {
+        # A plan whose episode has ended is read-only (services.writable_care_plan).
+        "episode_open": episode.status in EpisodeOfCare.OPEN_STATUSES,
+        "episode_ended_at": episode.period_end,
         "version": plan.version,
         "confirmed_at": plan.confirmed_at,
         "confirmed_by": _user_name(plan.confirmed_by),
@@ -130,7 +136,32 @@ def _workspace(patient, plan):
             for key, rec in sorted(recs.items(), key=lambda kv: care_plan.RANK[kv[1]["priority"]])
         ],
         "actions": [
-            _activity_row(a, notes.get(a.pk)) for a in plan.activities.exclude(action_key="")
+            _activity_row(a, notes.get(a.pk), plan, user)
+            for a in plan.activities.exclude(action_key="")
+            .select_related("responsible")
+            .prefetch_related("goals", "participants", "tasks", "triage_tasks")
+        ],
+        # Clinical staff at the episode's branch: the participants picker.
+        "staff": task_assignees.people_at_branch(plan.organization_id, episode.branch_id),
+        "goals": [
+            care_plan_delivery.goal_row(g)
+            for g in plan.goal_rows.select_related("created_by", "ended_by").prefetch_related(
+                "activities"
+            )
+        ],
+        "review_date": plan.review_date,
+        "formulation": care_plan_delivery.formulation(plan),
+        "primary_clinician": (
+            {
+                "id": str(plan.primary_clinician_id),
+                "name": services.user_display(plan.primary_clinician),
+            }
+            if plan.primary_clinician_id
+            else None
+        ),
+        "primary_candidates": care_plan_delivery.primary_candidates(plan),
+        "reviews": [
+            care_plan_review.review_row(r) for r in plan.reviews.select_related("reviewed_by")
         ],
         "details": {
             "rationale": plan.rationale,
@@ -169,14 +200,14 @@ class CarePlanWorkspaceView(APIView):
     def get(self, request, patient_id):
         patient = _patient(patient_id)
         plan = services.get_or_create_care_plan(patient, request.user)
-        return Response(_workspace(patient, plan))
+        return Response(_workspace(patient, plan, request.user))
 
 
 class CarePlanActionDecisionView(APIView):
     @transaction.atomic
     def post(self, request, patient_id, key):
         patient = _patient(patient_id)
-        plan = services.get_or_create_care_plan(patient, request.user)
+        plan = services.writable_care_plan(patient, request.user)
         d = request.data
         note = str(d.get("note") or "").strip()
         if len(note) > 4000:
@@ -192,22 +223,158 @@ class CarePlanActionDecisionView(APIView):
         )
         if note:
             _record_care_plan_note(patient, plan, activity, request.user, note)
-        return Response(_workspace(patient, plan))
+        return Response(_workspace(patient, plan, request.user))
 
     def delete(self, request, patient_id, key):
         """Take back an action from the plan, before it is signed."""
         patient = _patient(patient_id)
-        plan = services.get_or_create_care_plan(patient, request.user)
+        plan = services.writable_care_plan(patient, request.user)
         care_plan.remove_added(plan, key)
-        return Response(_workspace(patient, plan))
+        return Response(_workspace(patient, plan, request.user))
+
+
+def _action(plan, key):
+    activity = plan.activities.filter(action_key=key).first()
+    if activity is None:
+        raise ValidationError({"action_key": "This action is not in the plan."})
+    return activity
+
+
+class CarePlanGoalsView(APIView):
+    """POST care/clients/<id>/care-plan/goals/ — add a treatment goal."""
+
+    @clinical_only()
+    def post(self, request, patient_id):
+        patient = _patient(patient_id)
+        plan = services.writable_care_plan(patient, request.user)
+        care_plan_delivery.add_goal(plan, request.user, request.data)
+        return Response(_workspace(patient, plan, request.user), status=status.HTTP_201_CREATED)
+
+
+class CarePlanGoalView(APIView):
+    """PATCH / DELETE a draft goal."""
+
+    @clinical_only()
+    def patch(self, request, patient_id, goal_id):
+        patient = _patient(patient_id)
+        plan = services.writable_care_plan(patient, request.user)
+        care_plan_delivery.edit_goal(plan, request.user, goal_id, request.data)
+        return Response(_workspace(patient, plan, request.user))
+
+    @clinical_only()
+    def delete(self, request, patient_id, goal_id):
+        patient = _patient(patient_id)
+        plan = services.writable_care_plan(patient, request.user)
+        care_plan_delivery.remove_goal(plan, request.user, goal_id)
+        return Response(_workspace(patient, plan, request.user))
+
+
+class CarePlanGoalEndView(APIView):
+    """POST …/goals/<id>/end/ — end a signed goal with its coded outcome."""
+
+    @clinical_only()
+    def post(self, request, patient_id, goal_id):
+        patient = _patient(patient_id)
+        plan = services.writable_care_plan(patient, request.user)
+        care_plan_delivery.end_goal(
+            plan, request.user, goal_id, request.data.get("outcome"), request.data.get("reason")
+        )
+        return Response(_workspace(patient, plan, request.user))
+
+
+class CarePlanActionDeliveryView(APIView):
+    """PATCH …/actions/<key>/delivery/ — goals, responsible clinician,
+    participants and frequency of one action."""
+
+    @clinical_only()
+    def patch(self, request, patient_id, key):
+        patient = _patient(patient_id)
+        plan = services.writable_care_plan(patient, request.user)
+        care_plan_delivery.assign(plan, request.user, _action(plan, key), request.data)
+        return Response(_workspace(patient, plan, request.user))
+
+
+class CarePlanActionSessionView(APIView):
+    """POST …/actions/<key>/sessions/ — book a session of a signed action with
+    its responsible clinician."""
+
+    @clinical_only()
+    def post(self, request, patient_id, key):
+        patient = _patient(patient_id)
+        plan = services.writable_care_plan(patient, request.user)
+        appointment = care_plan_delivery.book_session(
+            plan, request.user, _action(plan, key), request.data
+        )
+        return Response(
+            {"id": str(appointment.pk), "scheduled_for": appointment.scheduled_for},
+            status=status.HTTP_201_CREATED,
+        )
+
+
+class CarePlanGoalProgressView(APIView):
+    """POST …/goals/<id>/progress/ — record progress against a signed goal."""
+
+    @clinical_only()
+    def post(self, request, patient_id, goal_id):
+        patient = _patient(patient_id)
+        plan = services.writable_care_plan(patient, request.user)
+        care_plan_review.record_progress(
+            plan,
+            request.user,
+            goal_id,
+            request.data.get("status"),
+            request.data.get("note"),
+            request.data.get("source_note") or None,
+        )
+        return Response(_workspace(patient, plan, request.user), status=status.HTTP_201_CREATED)
+
+
+class CarePlanReviewView(APIView):
+    """POST …/care-plan/reviews/ — record a review decision and the next review date."""
+
+    @clinical_only()
+    def post(self, request, patient_id):
+        patient = _patient(patient_id)
+        plan = services.writable_care_plan(patient, request.user)
+        care_plan_review.record_review(plan, request.user, request.data)
+        return Response(_workspace(patient, plan, request.user), status=status.HTTP_201_CREATED)
+
+
+class CarePlanActionView(APIView):
+    """GET …/actions/<key>/ — one intervention: client, plan, goals, what is
+    expected, deliveries, sessions and recent notes (read-time)."""
+
+    def get(self, request, patient_id, key):
+        patient = _patient(patient_id)
+        plan = services.get_or_create_care_plan(patient, request.user)
+        return Response(
+            care_plan_delivery.intervention_view(plan, _action(plan, key), request.user)
+        )
+
+
+class CarePlanActionCompleteView(APIView):
+    """POST …/actions/<key>/complete/ {summary} — close an action whose work is done."""
+
+    @clinical_only()
+    def post(self, request, patient_id, key):
+        patient = _patient(patient_id)
+        plan = services.writable_care_plan(patient, request.user)
+        care_plan_delivery.complete_action(
+            plan,
+            request.user,
+            _action(plan, key),
+            request.data.get("summary"),
+            request.data.get("goal_outcomes"),
+        )
+        return Response(_workspace(patient, plan, request.user))
 
 
 class CarePlanAcceptRemainingView(APIView):
     def post(self, request, patient_id):
         patient = _patient(patient_id)
-        plan = services.get_or_create_care_plan(patient, request.user)
+        plan = services.writable_care_plan(patient, request.user)
         care_plan.accept_remaining(plan, request.user)
-        return Response(_workspace(patient, plan))
+        return Response(_workspace(patient, plan, request.user))
 
 
 def _coded(valueset_id, value, field, message):
@@ -266,10 +433,21 @@ class CarePlanDetailsView(APIView):
     @clinical_only()
     def patch(self, request, patient_id):
         patient = _patient(patient_id)
-        plan = services.get_or_create_care_plan(patient, request.user)
+        plan = services.writable_care_plan(patient, request.user)
         data = request.data
         if "goal_items" in data:
             plan.goal_items = _clean_goals(data["goal_items"])
+        if "primary_clinician" in data:
+            care_plan_delivery.set_primary_clinician(plan, request.user, data["primary_clinician"])
+        if "formulation" in data:
+            text = str(data["formulation"] or "").strip()
+            if len(text) > 4000:
+                raise ValidationError(
+                    {"formulation": "Keep the formulation under 4,000 characters."}
+                )
+            plan.formulation = text
+        if "review_date" in data:
+            plan.review_date = care_plan_review.check_review_date(data["review_date"])
         if "oat_offer" in data:
             plan.oat_offer = _coded(
                 "oat-offer", data["oat_offer"], "oat_offer", "Choose an option from the list."
@@ -302,14 +480,14 @@ class CarePlanDetailsView(APIView):
             # Booked as soon as it is agreed, so the contact is on the follow-up
             # worklist whether or not the care plan has been signed yet.
             care_plan.book_72h_contact(plan, request.user)
-        return Response(_workspace(patient, plan))
+        return Response(_workspace(patient, plan, request.user))
 
 
 class CarePlanConfirmView(APIView):
     @clinical_only()
     def post(self, request, patient_id):
         patient = _patient(patient_id)
-        plan = services.get_or_create_care_plan(patient, request.user)
+        plan = services.writable_care_plan(patient, request.user)
         had_conflict = bool(care_plan.outstanding(plan, signer=request.user)[1])
         care_plan.confirm_plan(
             plan, request.user, bulk_reviewed=request.data.get("bulk_reviewed") is True
@@ -326,7 +504,7 @@ class CarePlanConfirmView(APIView):
             if req.what != what:
                 req.what = what
                 req.save(update_fields=["what"])
-        return Response(_workspace(patient, plan))
+        return Response(_workspace(patient, plan, request.user))
 
 
 class SeniorsView(APIView):
@@ -464,7 +642,7 @@ class NursingCarePlanView(APIView):
 
     @clinical_only()
     def post(self, request, patient_id):
-        plan = services.get_or_create_care_plan(_patient(patient_id), request.user)
+        plan = services.writable_care_plan(_patient(patient_id), request.user)
         entry = plan_extras.add_nursing_problem(plan, request.user, request.data)
         return Response(_nursing_row(entry), status=status.HTTP_201_CREATED)
 
@@ -485,7 +663,7 @@ class MdtView(APIView):
 
     @clinical_only()
     def post(self, request, patient_id):
-        plan = services.get_or_create_care_plan(_patient(patient_id), request.user)
+        plan = services.writable_care_plan(_patient(patient_id), request.user)
         review = plan_extras.schedule_mdt(plan, request.user, request.data.get("scheduled_for"))
         return Response(_mdt_row(review), status=status.HTTP_201_CREATED)
 

@@ -279,6 +279,9 @@ ACTION_MODULES = {
     "safeguarding": ["psychosocial_support"],
     "nutrition": ["nutrition_fitness"],
     "referral": ["emergency_care"],
+    "psychoeducation": ["psychosocial_support", "psychiatric_nursing"],
+    "sud_counselling": ["psychosocial_support", "withdrawal_management"],
+    "sleep_review": ["psychiatric_nursing", "appointments"],
 }
 # A clinician-added action has no catalogue key; its `care-module` code decides.
 CARE_MODULE_MODULES = {
@@ -495,6 +498,7 @@ def workspace(patient):
     from . import attention, care_plan, services
     from .models import (
         CarePlan,
+        EpisodeOfCare,
         InterventionRecord,
         MedicationHistoryEntry,
         ProgressNote,
@@ -502,7 +506,16 @@ def workspace(patient):
 
     episode = services.current_or_latest_episode(patient)
     plan = CarePlan.objects.filter(episode=episode).first() if episode else None
-    actions = list(plan.activities.exclude(decision="DECLINED")) if plan else []
+    episode_open = bool(episode and episode.status in EpisodeOfCare.OPEN_STATUSES)
+    actions = (
+        list(
+            plan.activities.exclude(decision="DECLINED")
+            .select_related("responsible")
+            .prefetch_related("goals")
+        )
+        if plan
+        else []
+    )
     records = list(
         InterventionRecord.objects.filter(patient=patient, voided_at__isnull=True).select_related(
             "provider"
@@ -551,6 +564,7 @@ def workspace(patient):
     ):
         notes[note.care_plan_activity_id] = note
 
+    displays_all = services.concept_labels()
     action_rows = []
     linked = {}
     now = timezone.now()
@@ -578,6 +592,7 @@ def workspace(patient):
         action_rows.append(
             {
                 "id": str(activity.id),
+                "key": activity.action_key,
                 "title": activity.title,
                 "goal": activity.goal,
                 "modules": modules,
@@ -595,6 +610,15 @@ def workspace(patient):
                     and activity.status != "COMPLETED"
                     and activity.priority != "GREEN"
                 ),
+                # Care plan delivery (care_plan_delivery): the goals it serves and who delivers it.
+                "goals": [g.description for g in activity.goals.all() if g.ended_at is None],
+                "responsible": services.user_display(activity.responsible),
+                "responsible_id": str(activity.responsible_id) if activity.responsible_id else "",
+                "frequency": activity.frequency,
+                "frequency_display": displays_all.get(
+                    ("care-plan-frequency", activity.frequency), ""
+                ),
+                "planned_sessions": activity.planned_sessions,
                 "records": len(own),
                 "group_records": sum(1 for r in own if r.module == "group_psychotherapy"),
                 "latest_by": services.user_display(latest.provider) if latest else "",
@@ -637,6 +661,9 @@ def workspace(patient):
         delivers = [a for a in actions if code in modules_for_activity(a)]
         if delivers and all(a.status == "COMPLETED" for a in delivers):
             reason = ""
+        # Nothing is recommended for an episode that has ended.
+        if not episode_open:
+            reason = ""
         service = services_by_name.get(spec["billing_service"]) if spec["billing_service"] else None
         action = linked.get(code)
         history = spec.get("history_modules", [code])
@@ -665,6 +692,10 @@ def workspace(patient):
         )
 
     return {
+        "episode_open": episode_open,
+        "episode_ended_at": (
+            episode.period_end.isoformat() if episode and episode.period_end else None
+        ),
         "has_plan": bool(actions),
         "plan_signed": bool(plan and plan.versions.exists()),
         "actions": action_rows,

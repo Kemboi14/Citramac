@@ -218,8 +218,11 @@ def score_recorded(patient, user, instrument):
     _start(
         list(
             CareTask.objects.filter(
-                patient=patient, action_code="withdrawal_monitoring", focus_type=""
-            ).exclude(status="COMPLETED")
+                patient=patient,
+                action_code="withdrawal_monitoring",
+                focus_type="",
+                status__in=CareTask.OPEN_STATUSES,
+            )
         )
     )
 

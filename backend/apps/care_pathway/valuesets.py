@@ -649,9 +649,82 @@ VALUESETS = {
             ("OUTREACH", "Missed-appointment outreach"),
             ("OTHER", "Other"),
             ("CONTACT_72H", "72-hour safety contact"),
+            ("CARE_PLAN_SESSION", "Care-plan session"),
         ],
     ),
     # ── Care plan, outcomes and follow-up (mockup v4 stages 4 and 6) ──
+    # Care plan goals and delivery (2026-11-27). Local codes; VERIFY SNOMED CT
+    # before any goal category is emitted outside the facility.
+    "care-plan-goal-category": (
+        "Care plan goal category",
+        [
+            ("SAFETY", "Safety and risk"),
+            ("SYMPTOMS", "Symptoms and mental state"),
+            ("SUBSTANCE_USE", "Substance use and recovery"),
+            ("PHYSICAL_HEALTH", "Physical health"),
+            ("FUNCTIONING", "Sleep, routine and daily functioning"),
+            ("RELATIONSHIPS", "Family and relationships"),
+            ("SOCIAL", "Housing, work, education and income"),
+            ("LEGAL", "Legal matters"),
+            ("OTHER", "Other"),
+        ],
+    ),
+    "care-plan-goal-outcome": (
+        "Care plan goal outcome",
+        [
+            ("ACHIEVED", "Achieved"),
+            ("PARTLY_ACHIEVED", "Partly achieved"),
+            ("NOT_ACHIEVED", "Not achieved"),
+            ("NO_LONGER_RELEVANT", "No longer relevant"),
+        ],
+    ),
+    "care-plan-goal-progress": (
+        "Progress towards a care plan goal",
+        [
+            ("IMPROVING", "Improving"),
+            ("NO_CHANGE", "No change"),
+            ("WORSENING", "Worsening"),
+            ("ACHIEVED", "Achieved"),
+            ("NOT_ASSESSED", "Not assessed this time"),
+        ],
+    ),
+    "care-plan-review-decision": (
+        "Care plan review decision",
+        [
+            ("CONTINUE", "Continue the plan as it is"),
+            ("CHANGE", "Change the plan"),
+            ("ASSESSMENT", "Request a further assessment"),
+            ("CLOSE", "Prepare to close treatment"),
+        ],
+    ),
+    "ward-activity": (
+        "Ward activity",
+        [
+            ("NURSING_ASSESSMENT", "Nursing assessment"),
+            ("OBSERVATIONS", "Observations / vital signs"),
+            ("NURSING_FOLLOW_UP", "Nursing follow-up"),
+            ("PSYCHIATRIC_REVIEW", "Psychiatric review"),
+            ("MEDICAL_REVIEW", "Medical review"),
+            ("INDIVIDUAL_COUNSELLING", "Individual counselling"),
+            ("GROUP_THERAPY", "Group therapy"),
+            ("PSYCHOEDUCATION", "Psychoeducation"),
+            ("WITHDRAWAL_SCORE", "Withdrawal score"),
+            ("OTHER", "Other"),
+        ],
+    ),
+    "care-plan-frequency": (
+        "Care plan action frequency",
+        [
+            ("ONCE", "Once"),
+            ("DAILY", "Daily"),
+            ("SEVERAL_WEEKLY", "Several times a week"),
+            ("WEEKLY", "Weekly"),
+            ("FORTNIGHTLY", "Every two weeks"),
+            ("MONTHLY", "Monthly"),
+            ("AS_NEEDED", "As needed"),
+            ("PER_PROTOCOL", "As the facility protocol sets"),
+        ],
+    ),
     "care-plan-agreement": (
         "Client agreement with the care plan",
         [
