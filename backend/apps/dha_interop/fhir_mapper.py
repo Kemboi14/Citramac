@@ -249,9 +249,12 @@ def _build_psychiatric_review_task(task, patient_ref, encounter_ref):
     requester = task.created_by
     reviewer = task.completed_by
     assignee = task.assignee
-    status = {"INITIATED": "requested", "PENDING": "in-progress", "COMPLETED": "completed"}[
-        task.status
-    ]
+    status = {
+        "INITIATED": "requested",
+        "PENDING": "in-progress",
+        "COMPLETED": "completed",
+        "CANCELLED": "cancelled",
+    }[task.status]
     fhir_task = Task(
         id=str(task.id),
         meta=Meta(

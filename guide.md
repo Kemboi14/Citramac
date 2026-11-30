@@ -1335,6 +1335,34 @@ management" action and its tasks and raises the facility's charge when priced. T
 coded outcome are never touched. FHIR: scores are the existing Observations, the delivery the
 existing Procedure mapping. Reversibility: cheap — a delivery and its charge can be voided.
 
+### 2026-11-23 — an episode's open work ends with it
+
+On the owner's decision of 2026-11-23 (design stated before building, §7), after a transferred client
+still showed "In triage", 18 open tasks, care-plan decisions waiting and recommended modules:
+recording an episode outcome (`records.close_episode`) now ends the work still open inside the
+episode (`episode_close.py`), in the same transaction.
+
+1. **Tasks.** Open tasks (initiated / in progress) of the episode, its triage or its care-plan actions
+   become **Cancelled** (`CareTask.status` `CANCELLED`, R4 `Task.status` `cancelled`) with who, when and
+   "Episode ended: <outcome>". A task that needs a coded outcome is cancelled, never given one. A
+   cancelled task cannot be changed or reopened, and only an episode's close cancels a task.
+2. **Triage.** An unsigned triage becomes **Ended unsigned** (`TriageEncounter` `ENDED_UNSIGNED`, R4
+   `Encounter.status` `finished`). Its draft answers are kept and it can no longer be signed.
+3. **Care plan.** A draft plan stays an unsigned draft. Once its episode has ended, the plan is
+   read-only (`services.writable_care_plan` refuses changes) and Interventions recommends nothing.
+   A returning client starts a new episode with a new plan.
+4. **Shown first.** Outcomes → Discharge lists what recording the outcome will end, and asks for
+   confirmation. Each row change is audited by the model signals, plus one
+   `EPISODE_OPEN_WORK_ENDED` entry on the episode with the counts.
+5. **Earlier episodes.** `manage.py end_open_work_of_closed_episodes` (`--dry-run` first; re-runnable)
+   applies 1 and 2 to episodes closed before today. Run it on each server after deploying.
+
+Signed records never change. Reversibility: cheap. Migration `care_pathway 0068` adds a status and
+the cancel / end fields; nothing is deleted, and a cancelled row keeps everything it held.
+
+Still open for the owner: whether an admission should need a signed triage and a signed care plan
+first. Mathew was admitted, discharged and transferred with neither.
+
 ### 2026-11-24 — "Deliver psychotherapy" permission
 
 Until now any signed-in user could start a course of therapy, write and sign a psychotherapy session

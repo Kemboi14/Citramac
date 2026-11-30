@@ -108,6 +108,8 @@ def complete(task, user, outcome, note=""):
         raise ValidationError({"outcome": "Only a psychiatric review records an outcome."})
     if task.status == "COMPLETED":
         raise ValidationError({"detail": "This review is already completed."})
+    if task.status == "CANCELLED":
+        raise ValidationError({"detail": "This review was cancelled when its episode ended."})
     if outcome not in OUTCOMES:
         raise ValidationError({"outcome": "Choose the outcome of the review."})
     note = (note or "").strip()

@@ -308,3 +308,76 @@ class MeasureDueTests(RecordsTestCase):
         with override_settings(MEASURE_REPEAT_DAYS=14):
             items = self.get("care-client-attention").data["items"]
         self.assertTrue(any(i["key"] == "measure:PHQ9" and i["overdue"] for i in items))
+
+
+class EpisodeCloseEndsOpenWorkTests(RecordsTestCase):
+    """Owner, 2026-11-23: an episode's open work ends with it (episode_close.py)."""
+
+    def open_task(self):
+        from .models import CareTask, TriageEncounter
+
+        with platform_admin_context():
+            te = TriageEncounter.objects.get(patient_id=self.pid)
+            return CareTask.objects.create(
+                organization_id=te.organization_id,
+                patient_id=self.pid,
+                triage_encounter=te,
+                episode=te.episode,
+                action_code="outpatient_appointment",
+                action_label="Outpatient appointment",
+                owner="Front desk",
+            )
+
+    def test_closing_the_episode_cancels_tasks_ends_the_unsigned_triage_and_freezes_the_plan(
+        self,
+    ):
+        from .models import CareTask, TriageEncounter
+
+        task = self.open_task()
+        self.decide("outpatient", "ACCEPTED")
+        work = self.get("care-client-outcomes-overview").data["episode"]["open_work"]
+        self.assertEqual(work["open_tasks"], 1)
+        self.assertEqual(work["unsigned_triages"], 1)
+        self.assertTrue(work["draft_care_plan"])
+
+        closed = self.post(
+            "care-client-episode-outcome",
+            {"outcome": "TRANSFERRED", "destination": "OTHER_FACILITY", "reason": "Referral"},
+        )
+        self.assertEqual(closed.status_code, 201, closed.data)
+        with platform_admin_context():
+            task = CareTask.objects.get(pk=task.pk)
+            te = TriageEncounter.objects.get(patient_id=self.pid)
+        self.assertEqual(task.status, "CANCELLED")
+        self.assertEqual(task.cancel_reason, "Episode ended: Transferred")
+        self.assertEqual(te.status, TriageEncounter.STATUS_ENDED_UNSIGNED)
+
+        # The draft plan is read-only, a cancelled task never reopens, and the
+        # unsigned triage cannot be signed.
+        ws = self.ws().data
+        self.assertFalse(ws["episode_open"])
+        self.assertEqual(self.decide("safety", "ACCEPTED").status_code, 409)
+        reopened = self.client.patch(
+            reverse("care-task", args=[task.pk]),
+            {"status": "PENDING"},
+            format="json",
+            **self.auth,
+        )
+        self.assertEqual(reopened.status_code, 400)
+        self.assertFalse(self.get("care-client-interventions-workspace").data["episode_open"])
+
+    def test_the_command_ends_open_work_of_episodes_closed_earlier(self):
+        from django.core.management import call_command
+
+        from .models import CareTask, EpisodeOfCare
+
+        task = self.open_task()
+        with platform_admin_context():
+            episode = EpisodeOfCare.objects.get(patient_id=self.pid)
+            episode.transition("finished", None)
+        call_command("end_open_work_of_closed_episodes", "--dry-run", stdout=open("/dev/null", "w"))
+        with platform_admin_context():
+            self.assertEqual(CareTask.objects.get(pk=task.pk).status, "INITIATED")
+        call_command("end_open_work_of_closed_episodes", stdout=open("/dev/null", "w"))
+        with platform_admin_context():
+            self.assertEqual(CareTask.objects.get(pk=task.pk).status, "CANCELLED")

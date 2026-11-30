@@ -117,6 +117,13 @@ export interface OutcomesOverview {
   discharge_measures_due: boolean;
   episode: {
     open: boolean;
+    /** What recording the outcome will end (open tasks cancelled, an unsigned
+     * triage ended, a draft care plan left unsigned). Null with no open episode. */
+    open_work: {
+      open_tasks: number;
+      unsigned_triages: number;
+      draft_care_plan: boolean;
+    } | null;
     outcome: {
       outcome: string;
       destination: string;

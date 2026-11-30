@@ -167,11 +167,15 @@ class TriageEncounter(TenantScopedModel):
     STATUS_IN_TRIAGE = "IN_TRIAGE"
     STATUS_COMPLETED = "COMPLETED"
     STATUS_RECHECK_COMPLETED = "RECHECK_COMPLETED"
+    # The episode closed before this triage was signed (episode_close.py): kept
+    # as the unsigned draft it was, and never signed afterwards.
+    STATUS_ENDED_UNSIGNED = "ENDED_UNSIGNED"
     STATUS_CHOICES = [
         (STATUS_AWAITING, "Awaiting triage"),
         (STATUS_IN_TRIAGE, "In triage"),
         (STATUS_COMPLETED, "Triage completed"),
         (STATUS_RECHECK_COMPLETED, "Re-check completed"),
+        (STATUS_ENDED_UNSIGNED, "Ended unsigned (episode closed)"),
     ]
 
     patient = models.ForeignKey(Patient, on_delete=models.PROTECT, related_name="triage_encounters")
@@ -224,6 +228,8 @@ class TriageEncounter(TenantScopedModel):
     registered_by = models.ForeignKey(
         "accounts.User", on_delete=models.SET_NULL, null=True, blank=True, related_name="+"
     )
+    ended_at = models.DateTimeField(null=True, blank=True)
+    ended_reason = models.CharField(max_length=300, blank=True)
 
     class Meta(TenantScopedModel.Meta):
         ordering = ["-arrival_at"]
@@ -432,7 +438,11 @@ class CareTask(TenantScopedModel):
         ("INITIATED", "Initiated"),
         ("PENDING", "Pending"),
         ("COMPLETED", "Completed"),
+        # Ended without being done because its episode closed (episode_close.py).
+        # R4 Task.status `cancelled`; never reopened.
+        ("CANCELLED", "Cancelled"),
     ]
+    OPEN_STATUSES = ("INITIATED", "PENDING")
 
     patient = models.ForeignKey(Patient, on_delete=models.PROTECT, related_name="care_tasks")
     triage_encounter = models.ForeignKey(
@@ -487,6 +497,11 @@ class CareTask(TenantScopedModel):
     # psychiatric_review.py). FHIR Task.output.
     outcome = models.CharField(max_length=40, blank=True)
     outcome_note = models.CharField(max_length=500, blank=True)
+    cancelled_at = models.DateTimeField(null=True, blank=True)
+    cancelled_by = models.ForeignKey(
+        "accounts.User", on_delete=models.SET_NULL, null=True, blank=True, related_name="+"
+    )
+    cancel_reason = models.CharField(max_length=300, blank=True)
     # Frozen record-derived handover for a nurse-requested psychiatric review.
     sbar = models.TextField(blank=True)
 
