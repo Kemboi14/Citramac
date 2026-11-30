@@ -1,13 +1,12 @@
 """Shift handover per client, SBAR, acknowledged by the incoming nurse (2026-11-27)."""
 
 from django.urls import reverse
+from rest_framework.test import APITestCase
 
 from apps.sysadmin_audit.models import AuditLogEntry
 from apps.tenancy.context import platform_admin_context
 
 from .models import ShiftHandover
-from rest_framework.test import APITestCase
-
 from .test_psychiatric_review_request import AdmissionTestMixin
 
 SBAR = {
@@ -94,4 +93,6 @@ class HandoverTests(AdmissionTestMixin, APITestCase):
             reverse("ipd-admission-today", args=[self.admission.id]), **self.nurse_auth
         )
         self.assertEqual(today.status_code, 200)
-        self.assertEqual(set(today.data), {"medicines", "sessions", "actions", "activities", "nurses"})
+        self.assertEqual(
+            set(today.data), {"medicines", "sessions", "actions", "activities", "nurses"}
+        )

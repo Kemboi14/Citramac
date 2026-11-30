@@ -398,11 +398,10 @@ class CompletingTheLastActionEndsItsGoalTests(DeliveryTestCase):
 
 class ModulesCommunicateTests(DeliveryTestCase):
     def test_a_module_delivery_links_itself_and_planned_sessions_complete_the_action(self):
+        from apps.client_registry.models import Patient
         from apps.tenancy.context import platform_admin_context
 
         from . import services
-        from apps.client_registry.models import Patient
-
         from .models import CarePlanActivity
 
         self.decide("outpatient", "ADDED")
