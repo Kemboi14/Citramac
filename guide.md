@@ -1815,5 +1815,26 @@ Not clinical data capture; no FHIR change. Reversibility: cheap — additive fie
 no signed record changes. Behaviour change: clinicians can always order; pharmacies and labs now
 wait for payment on self-pay orders, where before nothing could be ordered at all.
 
-Open for the owner: medicines and tests for insured clients are still not charged automatically
-(no link from a drug or lab test to its tariff line); a pre-authorisation still has no screen.
+Both items first left open here were done the same day (below). A pre-authorisation already had
+a screen: each claim line in the client's billing has Request pre-auth and the payer's decision.
+
+### 2026-11-30 — medicines and tests charged when handed over
+
+On the owner's instruction ("do all"), after the payment change above: medicines and lab tests were
+never charged, so nothing an insured, inpatient or waiver client received reached their bill.
+
+1. **Tariff lines know their medicine or test.** `BillingService.drug` / `.lab_test`
+   (`care_pathway 0074`), one line per medicine / test per organisation. The cashier sets it while
+   charging ("Use this line for … next time"), so the links grow as the price list is used.
+2. **Charged at hand-over.** A cleared order (inpatient, SHA, insurer, employer, waiver, emergency)
+   is charged automatically at its linked line: one charge per dispense record at the quantity
+   dispensed (`ChargeItem.dispense_record`; an inpatient order dispensed many times is charged each
+   time), one per collected sample. Priced at the client's rate (`care_pathway.pricing`). A self-pay
+   order the client paid for upfront is not charged again.
+3. **Nothing handed over goes unseen.** With no linked line nothing is charged, and the item is
+   listed under Billing → Orders awaiting payment → **Handed over, not charged** (last 30 days) for
+   the cashier to add.
+
+Not clinical data capture; FHIR unchanged (a charge is the existing ChargeItem mapping, not
+emitted). Reversibility: cheap — additive fields; a charge can be voided as any other.
+
