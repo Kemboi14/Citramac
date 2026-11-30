@@ -1,5 +1,6 @@
 from django.db.models import DecimalField, ExpressionWrapper, F, Sum
-from rest_framework import viewsets
+from rest_framework import status, viewsets
+from rest_framework.exceptions import NotFound, PermissionDenied
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
@@ -43,4 +44,65 @@ class CostCenterReportView(APIView):
                 }
                 for row in rows
             ]
+        )
+
+
+class OrdersAwaitingPaymentView(APIView):
+    """GET billing/orders-awaiting-payment/ — medication and lab orders the
+    pharmacy or lab can't hand over yet (apps.billing.order_payments). Finance
+    staff and clinicians can read it; only finance adds an order to a bill."""
+
+    def get(self, request):
+        from apps.accounts.access import has_permission
+
+        from . import order_payments
+        from .permissions import is_finance
+
+        # It names clients and what was ordered for them.
+        allowed = is_finance(request.user) or any(
+            has_permission(request.user, p)
+            for p in ("clinical.care.record", "pharmacy.dispense", "laboratory.results.validate")
+        )
+        if not allowed:
+            raise PermissionDenied(
+                "Only finance, clinical, pharmacy or lab staff can see this list."
+            )
+        return Response({"orders": order_payments.awaiting()})
+
+
+class OrderAddToBillView(APIView):
+    """POST billing/orders/<kind>/<id>/add-to-bill/ {service, quantity} — finance."""
+
+    def post(self, request, kind, pk):
+        from . import order_payments
+        from .permissions import IsFinanceOrReadOnly, is_finance
+
+        if not is_finance(request.user):
+            raise PermissionDenied(IsFinanceOrReadOnly.message)
+        if kind not in order_payments.KINDS:
+            raise NotFound()
+        return Response(
+            order_payments.add_to_bill(
+                request.user,
+                kind,
+                pk,
+                request.data.get("service"),
+                request.data.get("quantity", 1),
+            ),
+            status=status.HTTP_201_CREATED,
+        )
+
+
+class OrderEmergencyOverrideView(APIView):
+    """POST billing/orders/<kind>/<id>/emergency/ {reason} — a senior clinician's
+    "give now, bill later" (`clinical.cosign`)."""
+
+    def post(self, request, kind, pk):
+        from . import order_payments
+
+        if kind not in order_payments.KINDS:
+            raise NotFound()
+        return Response(
+            order_payments.override(request.user, kind, pk, request.data.get("reason")),
+            status=status.HTTP_201_CREATED,
         )

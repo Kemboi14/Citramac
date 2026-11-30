@@ -329,10 +329,14 @@ class PrescribingOrderTests(ModulesTestCase):
         self.assertEqual(placed.status_code, 201, placed.data)
         self.assertTrue(placed.data["orders"][0]["is_prn"])
 
-    def test_no_cleared_payment_blocks_the_order(self):
+    def test_payment_never_blocks_the_order_and_the_panel_says_how_it_is_paid(self):
+        # Owner decision 2026-11-30: the pharmacy checks payment when it dispenses.
         with platform_admin_context():
             InsuranceCoverage.objects.filter(patient_id=self.pid).delete()
-        self.assertEqual(self.order().status_code, 402)
+        placed = self.order()
+        self.assertEqual(placed.status_code, 201, placed.data)
+        self.assertEqual(placed.data["payment"]["basis"], "SELF_PAY")
+        self.assertFalse(placed.data["orders"][0]["payment"]["cleared"])
 
 
 class MarOrderTests(ModulesTestCase):

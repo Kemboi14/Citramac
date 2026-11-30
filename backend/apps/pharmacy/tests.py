@@ -184,7 +184,7 @@ class PharmacyFefoTests(PharmacyFixture, APITestCase):
             405,
         )
 
-    def test_dispense_endpoint_blocked_by_pos_gate_with_no_cleared_billing(self):
+    def test_dispensing_waits_for_payment_on_a_self_pay_order(self):
         response = self.client.post(
             reverse("pharmacy-dispense-list"),
             {
@@ -196,25 +196,12 @@ class PharmacyFefoTests(PharmacyFixture, APITestCase):
             **self.auth,
         )
         self.assertEqual(response.status_code, 402)
-        self.assertEqual(response.data["error"]["code"], "BILLING_NOT_CLEARED")
+        self.assertEqual(response.data["error"]["code"], "PAYMENT_NOT_CLEARED")
+        self.assertEqual(response.data["error"]["clearance"]["basis"], "NOT_ON_BILL")
 
-    def test_dispense_endpoint_succeeds_once_billing_is_cleared(self):
-        from apps.billing.models import Invoice, InvoiceLine, Payment
-
+    def test_dispensing_goes_ahead_once_the_payer_clears_the_order(self):
         with platform_admin_context():
-            invoice = Invoice.objects.create(
-                organization=self.org, patient=self.patient, encounter=self.encounter
-            )
-            InvoiceLine.objects.create(
-                organization=self.org,
-                invoice=invoice,
-                description="Fluoxetine",
-                quantity=3,
-                unit_price="10.00",
-            )
-            Payment.objects.create(
-                organization=self.org, invoice=invoice, amount="30.00", method="CASH"
-            )
+            Patient.objects.filter(pk=self.patient.pk).update(payer="WAIVER")
 
         response = self.client.post(
             reverse("pharmacy-dispense-list"),

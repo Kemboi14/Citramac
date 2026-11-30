@@ -1,3 +1,4 @@
+import type { OrderClearance } from "./orderPaymentApi";
 import { apiRequest } from "./apiClient";
 import type { LegalBanner } from "./legalStatusApi";
 import type { NacadaSummary } from "./mhpExtrasApi";
@@ -2922,6 +2923,8 @@ export interface MedicationOrder {
   };
   /** Telephone order: the prescriber who gave it (only they confirm it). */
   authorised_by: string;
+  /** Whether the pharmacy may dispense it yet (prescribing panel only). */
+  payment?: OrderClearance;
 }
 export interface MarOrder extends MedicationOrder {
   /** Today's dose times; `entry` is null until the dose is charted. */
@@ -2979,6 +2982,8 @@ export interface PrescribingState {
   orders: (MedicationOrder & { can_confirm: boolean })[];
   /** PRN doses given to the client in the last 14 days, newest first. */
   prn_given: PrnDoseGiven[];
+  /** How this client's medicines are paid for (shown before an order is placed). */
+  payment: OrderClearance;
 }
 /** A PRN dose given, from the MAR (R4 MedicationAdministration). */
 export interface PrnDoseGiven {

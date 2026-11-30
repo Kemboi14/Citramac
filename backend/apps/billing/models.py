@@ -158,3 +158,47 @@ class Payment(TenantScopedModel):
 
     def __str__(self):
         return f"{self.amount} {self.invoice.currency} via {self.get_method_display()}"
+
+
+class PaymentOverride(TenantScopedModel):
+    """
+    "Emergency — give now, bill later" for one medication or lab order whose
+    payment is not cleared (apps.billing.gate.order_clearance). Recorded by a
+    senior clinician (`clinical.cosign`) with the clinical reason; the order's
+    charge still goes on the client's bill. Append-only: one per order, never
+    edited or deleted; audited like every model save.
+    """
+
+    prescription_item = models.OneToOneField(
+        "clinical_encounter.PrescriptionItem",
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="payment_override",
+    )
+    lab_order = models.OneToOneField(
+        "lims.LabOrder",
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="payment_override",
+    )
+    reason = models.TextField()
+    overridden_by = models.ForeignKey(
+        "accounts.User", on_delete=models.SET_NULL, null=True, blank=True, related_name="+"
+    )
+    overridden_at = models.DateTimeField(default=timezone.now)
+
+    class Meta(TenantScopedModel.Meta):
+        constraints = [
+            models.CheckConstraint(
+                condition=(
+                    Q(prescription_item__isnull=False, lab_order__isnull=True)
+                    | Q(prescription_item__isnull=True, lab_order__isnull=False)
+                ),
+                name="payment_override_one_order",
+            )
+        ]
+
+    def __str__(self):
+        return f"Emergency override by {self.overridden_by} at {self.overridden_at:%Y-%m-%d %H:%M}"

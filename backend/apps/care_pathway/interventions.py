@@ -417,16 +417,33 @@ def _order_row(item):
 
 
 def prescribing_state(patient, user):
+    from apps.billing.gate import billing_events, order_clearance, payer_clearance
     from apps.clinical_encounter.models import PrescriptionItem
 
     from . import plan_extras
 
-    orders = (
+    orders = list(
         PrescriptionItem.objects.filter(prescription__encounter__patient=patient)
-        .select_related("drug", "prescription__prescribed_by")
+        .select_related(
+            "drug",
+            "prescription__prescribed_by",
+            "prescription__encounter__patient",
+            "payment_override__overridden_by",
+            "charge_item",
+        )
         .order_by("-prescription__prescribed_at")[:20]
     )
+    payer = payer_clearance(patient)
+    events = billing_events(patient) if payer is None else {}
     return {
+        # How this client's medicines are paid for, shown before an order is placed.
+        "payment": payer
+        or {
+            "cleared": False,
+            "basis": "SELF_PAY",
+            "label": "Self-pay",
+            "detail": "The client pays at Billing before the pharmacy dispenses.",
+        },
         "allergy_status": patient.allergy_status,
         "allergy_text": allergy_text(patient),
         "locked": patient.allergy_status in PRESCRIBING_LOCKED,
@@ -443,6 +460,7 @@ def prescribing_state(patient, user):
                 **_order_row(i),
                 # A senior clinician may confirm an order someone else placed.
                 "can_confirm": may_confirm(i, user),
+                "payment": order_clearance(prescription_item=i, events=events),
             }
             for i in orders
         ],
@@ -492,9 +510,8 @@ def prn_given_recent(patient, now=None):
 def place_order(patient, user, data):
     """Every check runs before the order exists: a true allergy is a hard stop
     that needs a written override reason (and a senior co-signature when the
-    prescriber is not one); warnings must be acknowledged. Raises
-    apps.billing.gate.BillingNotCleared when the encounter has no cleared payment."""
-    from apps.billing.gate import check_billing_clearance
+    prescriber is not one); warnings must be acknowledged. Payment never blocks an
+    order: it is checked when the pharmacy dispenses (apps.billing.gate)."""
     from apps.clinical_encounter.models import Prescription, PrescriptionItem
     from apps.dha_interop.models import NationalDrugIndex
 
@@ -582,7 +599,6 @@ def place_order(patient, user, data):
         encounter = services.clinical_encounter_for(
             patient, services.get_or_open_episode(patient, user), user
         )
-    check_billing_clearance(encounter)
     rx = Prescription.objects.create(
         organization_id=patient.organization_id, encounter=encounter, prescribed_by=user
     )

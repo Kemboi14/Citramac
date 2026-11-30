@@ -8,6 +8,7 @@ import { SaveButton } from "../../components/SaveButton";
 import {
   collectSpecimen,
   createLabOrder,
+  getLabOrder,
   listLabResults,
   recordLabResult,
   searchLoinc,
@@ -18,6 +19,7 @@ import {
   type LoincCode,
 } from "../../lib/limsApi";
 import { PageHeader } from "../care/shared/ui";
+import { EmergencyOverride, OrderPaymentStatus } from "../care/shared/OrderPayment";
 import { ClientPicker } from "../../clinical/ClientPicker";
 
 const FIELD_CLASS =
@@ -38,8 +40,10 @@ const BUTTON_CLASS =
  * `can_see_unvalidated_results` gate allows this user to see.
  */
 export function LimsPage() {
-  const { accessToken } = useAuth();
+  const { accessToken, profile } = useAuth();
   const { selected, setEncounter, clear: clearPatient } = usePatientContext();
+  // A senior clinician may record an emergency "give now, bill later".
+  const isSenior = (profile?.permissions ?? []).includes("clinical.cosign");
 
   const [query, setQuery] = useState("");
   const [matches, setMatches] = useState<LoincCode[]>([]);
@@ -118,6 +122,15 @@ export function LimsPage() {
       setError(err instanceof ApiError ? err.message : "Couldn't create the lab order.");
     } finally {
       setBusy(false);
+    }
+  };
+
+  const refreshOrder = async () => {
+    if (!accessToken || !order) return;
+    try {
+      setOrder(await getLabOrder(accessToken, order.id));
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Couldn't refresh the order.");
     }
   };
 
@@ -267,9 +280,15 @@ export function LimsPage() {
                   </ul>
                 )}
                 {order && (
-                  <p className="mt-4 rounded-sm bg-brand-green-tint px-3 py-2 text-sm text-brand-green-dark">
-                    Ordered {order.loinc_code} — status: {order.status}
-                  </p>
+                  <div className="mt-4 flex flex-col gap-2">
+                    <p className="rounded-sm bg-brand-green-tint px-3 py-2 text-sm text-brand-green-dark">
+                      Ordered {order.loinc_code} — status: {order.status}
+                    </p>
+                    <div className="flex flex-col gap-1 text-sm">
+                      <span className="font-semibold text-ink-700">Payment before collection</span>
+                      <OrderPaymentStatus clearance={order.payment} />
+                    </div>
+                  </div>
                 )}
               </div>
 
@@ -298,12 +317,24 @@ export function LimsPage() {
                     <button
                       type="button"
                       className={BUTTON_CLASS}
-                      disabled={busy || !!specimen}
+                      disabled={busy || !!specimen || !order.payment.cleared}
                       onClick={collect}
                     >
                       {specimen ? "Collected" : "Collect"}
                     </button>
                   </div>
+                  {!specimen && !order.payment.cleared && (
+                    <div className="mt-3 flex flex-col gap-2 text-sm text-ink-700">
+                      <span>Collect once the payment is cleared: {order.payment.detail}</span>
+                      {isSenior && (
+                        <EmergencyOverride
+                          kind="lab"
+                          orderId={order.id}
+                          onDone={() => void refreshOrder()}
+                        />
+                      )}
+                    </div>
+                  )}
                   {specimen && (
                     <p className="mt-3 text-sm text-ink-700">
                       Barcode: <span className="font-mono font-semibold">{specimen.barcode}</span>

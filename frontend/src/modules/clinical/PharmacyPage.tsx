@@ -11,6 +11,7 @@ import {
 } from "../../lib/pharmacyApi";
 import { PrescribingModule } from "../care/record/modules/PrescribingModule";
 import { PageHeader } from "../care/shared/ui";
+import { OrderPaymentStatus } from "../care/shared/OrderPayment";
 import { ClientPicker } from "../../clinical/ClientPicker";
 import { ClientContext } from "../../clinical/ClientContext";
 
@@ -23,9 +24,10 @@ const BUTTON_CLASS =
 /**
  * Prescribe, then dispense with FEFO batch selection. Orders are placed through
  * the same structured prescribing module as the client record (allergy lock and
- * hard stop, acknowledged warnings, coded route, prescriber and licence checks,
- * billing clearance) and land in the one MedicationRequest store; dispensing is
- * against one of those orders.
+ * hard stop, acknowledged warnings, coded route, prescriber and licence checks)
+ * and land in the one MedicationRequest store; dispensing is against one of
+ * those orders. Payment never blocks the order; it is checked here, when the
+ * medicine is handed over (apps/billing/gate.py).
  */
 export function PharmacyPage() {
   const { accessToken } = useAuth();
@@ -56,6 +58,8 @@ export function PharmacyPage() {
   if (!selected) return <ClientPicker action="prescribe or dispense for" />;
 
   const order = orders.find((o) => o.id === orderId) ?? null;
+  const payment = order?.payment;
+  const blocked = payment ? !payment.cleared : false;
 
   const dispense = async () => {
     if (!accessToken || !order || !storeId) return;
@@ -64,7 +68,9 @@ export function PharmacyPage() {
     try {
       setDispensed(await dispenseMedication(accessToken, order.id, storeId, quantity));
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : "Couldn't dispense — check billing/stock.");
+      setError(
+        err instanceof ApiError ? err.message : "Couldn't reach the server. Nothing was dispensed.",
+      );
     } finally {
       setBusy(false);
     }
@@ -89,9 +95,7 @@ export function PharmacyPage() {
       </div>
 
       <div className="rounded-lg border border-surface-border bg-surface-card p-6 shadow-sm">
-        <h2 className="mb-4 font-display text-base font-semibold text-ink-900">
-          2. Dispense (FEFO + POS Gate)
-        </h2>
+        <h2 className="mb-4 font-display text-base font-semibold text-ink-900">2. Dispense</h2>
         {orders.length === 0 ? (
           <p className="text-sm text-ink-500">No medication orders for this client yet.</p>
         ) : (
@@ -141,12 +145,23 @@ export function PharmacyPage() {
             </label>
             <button
               type="button"
-              disabled={busy || !order || !storeId}
+              disabled={busy || !order || !storeId || blocked}
               className={BUTTON_CLASS}
               onClick={dispense}
             >
               Dispense
             </button>
+          </div>
+        )}
+        {payment && (
+          <div className="mt-3 flex flex-col gap-1 text-sm">
+            <span className="font-semibold text-ink-700">Payment for this order</span>
+            <OrderPaymentStatus clearance={payment} />
+            {blocked && (
+              <span className="text-[12px] text-ink-500">
+                A senior clinician can record an emergency override in the order list above.
+              </span>
+            )}
           </div>
         )}
         {dispensed && (

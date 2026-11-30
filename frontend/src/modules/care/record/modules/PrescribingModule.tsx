@@ -10,6 +10,7 @@ import {
   type PrescribingState,
 } from "../../../../lib/carePathwayApi";
 import { DRUG_KIND_SHORT, searchDrugIndex, type DrugIndexEntry } from "../../../../lib/pharmacyApi";
+import { EmergencyOverride, OrderPaymentStatus } from "../../shared/OrderPayment";
 import { formatDateTime } from "../../shared/format";
 import {
   BTN,
@@ -209,6 +210,12 @@ export function PrescribingModule({
       {!state.locked && (
         <div className="flex flex-col gap-2 rounded-lg border border-surface-border p-3">
           <div className={FIELD_LABEL}>New order — checks run before the order is placed</div>
+          {state.payment && (
+            <div className="flex flex-wrap items-center gap-2 text-[12.5px] text-ink-700">
+              <span className="font-semibold">Payment:</span>
+              <OrderPaymentStatus clearance={state.payment} />
+            </div>
+          )}
           {drug ? (
             <div className="flex flex-wrap items-center gap-2 text-[13px]">
               <strong>{drug.label}</strong>
@@ -482,6 +489,7 @@ export function PrescribingModule({
                 <th className={TH}>Order</th>
                 <th className={TH}>Type</th>
                 <th className={TH}>Checks</th>
+                <th className={TH}>Payment</th>
                 <th className={TH}>By</th>
               </tr>
             </thead>
@@ -541,6 +549,20 @@ export function PrescribingModule({
                   <td className={TD}>
                     {o.allergy_override_reason && <Tag tone="risk">allergy override</Tag>}{" "}
                     {o.findings.length ? `${o.findings.length} finding(s) acknowledged` : "clear"}
+                  </td>
+                  <td className={TD}>
+                    {o.payment && (
+                      <div className="flex flex-col items-start gap-1.5">
+                        <OrderPaymentStatus clearance={o.payment} compact />
+                        {!o.payment.cleared && state.is_senior && (
+                          <EmergencyOverride
+                            kind="medication"
+                            orderId={o.id}
+                            onDone={() => void load()}
+                          />
+                        )}
+                      </div>
+                    )}
                   </td>
                   <td className={TD}>
                     {o.prescribed_by} · {formatDateTime(o.prescribed_at)}

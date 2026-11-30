@@ -84,6 +84,10 @@ BRANCH_SCOPED = {
     "billing.Invoice": ("encounter__branch",),
     "billing.InvoiceLine": ("invoice__encounter__branch", "charge_item__episode__branch"),
     "billing.Payment": ("invoice__encounter__branch",),
+    "billing.PaymentOverride": (
+        "prescription_item__prescription__encounter__branch",
+        "lab_order__encounter__branch",
+    ),
     "insurance_claims.ShaEligibilityCheck": ("branch",),
     "insurance_claims.ShaVisit": ("branch",),
     "insurance_claims.InsuranceClaim": ("sha_visit__branch", "encounter__branch"),

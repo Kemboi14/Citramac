@@ -6,7 +6,7 @@ from rest_framework.exceptions import PermissionDenied, ValidationError
 from rest_framework.response import Response
 
 from apps.accounts.access import has_permission
-from apps.billing.gate import BillingNotCleared, check_billing_clearance
+from apps.billing.gate import BillingNotCleared, payment_required, require_clearance
 from apps.retention.mixins import NoHardDeleteMixin
 from apps.sysadmin_audit.mixins import AuditedReadMixin
 
@@ -24,9 +24,9 @@ def _require_lab_or_clinical(user):
 
 class LabOrderViewSet(AuditedReadMixin, NoHardDeleteMixin, viewsets.ModelViewSet):
     """
-    docs/10-API-SPECIFICATION.md §10.6 — Module 4. Gated by the same POS
-    validation check as generic clinical orders — docs/07-CLINICAL-MODULES-SPEC.md
-    §7.10 names "order a lab test" explicitly.
+    docs/10-API-SPECIFICATION.md §10.6 — Module 4. Ordering a test is never
+    blocked by payment (owner decision 2026-11-30); the sample is collected only
+    once the order is cleared (LabSpecimenViewSet, apps.billing.gate).
     """
 
     serializer_class = LabOrderSerializer
@@ -38,14 +38,6 @@ class LabOrderViewSet(AuditedReadMixin, NoHardDeleteMixin, viewsets.ModelViewSet
         _require_lab_or_clinical(request.user)
         serializer = self.get_serializer(data=request.data)
         serializer.is_valid(raise_exception=True)
-        encounter = serializer.validated_data["encounter"]
-        try:
-            check_billing_clearance(encounter)
-        except BillingNotCleared as exc:
-            return Response(
-                {"error": {"code": "BILLING_NOT_CLEARED", "message": str(exc)}},
-                status=status.HTTP_402_PAYMENT_REQUIRED,
-            )
         serializer.save(organization=request.user.organization, ordered_by=request.user)
         return Response(serializer.data, status=status.HTTP_201_CREATED)
 
@@ -59,6 +51,18 @@ class LabSpecimenViewSet(AuditedReadMixin, NoHardDeleteMixin, viewsets.ModelView
 
     def get_queryset(self):
         return LabSpecimen.objects.select_related("lab_order").order_by("-collected_at")
+
+    def create(self, request, *args, **kwargs):
+        # The sample is collected only once the order's payment is cleared.
+        _require_lab_or_clinical(request.user)
+        serializer = self.get_serializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        try:
+            require_clearance(lab_order=serializer.validated_data["lab_order"])
+        except BillingNotCleared as exc:
+            return payment_required(exc)
+        self.perform_create(serializer)
+        return Response(serializer.data, status=status.HTTP_201_CREATED)
 
     def perform_create(self, serializer):
         _require_lab_or_clinical(self.request.user)
