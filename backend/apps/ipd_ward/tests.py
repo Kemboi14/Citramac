@@ -11,6 +11,32 @@ from apps.tenancy.models import Organization
 from .models import Admission, Bed, MedicationAdministration, NursingNote, Ward
 
 
+def signed_admission_decision(patient, user, episode):
+    """A care plan signed with "Inpatient admission" accepted — what rule 8
+    (care_pathway.admission_gate) asks for before a planned admission."""
+    from apps.care_pathway.models import CarePlan, CarePlanActivity
+
+    plan, _ = CarePlan.objects.get_or_create(
+        episode=episode, defaults={"organization_id": patient.organization_id, "patient": patient}
+    )
+    plan.version = max(plan.version, 1)
+    plan.confirmed_at = timezone.now()
+    plan.confirmed_by = user
+    plan.save()
+    CarePlanActivity.objects.get_or_create(
+        care_plan=plan,
+        action_key="admission",
+        defaults={
+            "organization_id": patient.organization_id,
+            "title": "Inpatient admission / residential care",
+            "decision": "ADDED",
+            "priority": "ORANGE",
+            "status": "ACTIVE",
+            "due_at": timezone.now(),
+        },
+    )
+
+
 def active_legal_status(patient, user, category="VOLUNTARY"):
     """An Active legal admission status on the client's open episode — what the
     legal-status workflow leaves behind once the admitting officer decides."""
@@ -20,6 +46,7 @@ def active_legal_status(patient, user, category="VOLUNTARY"):
 
     with platform_admin_context():
         episode = get_or_open_episode(patient, user)
+        signed_admission_decision(patient, user, episode)
         return LegalStatus.objects.create(
             organization_id=patient.organization_id,
             patient=patient,

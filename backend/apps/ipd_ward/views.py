@@ -4,6 +4,7 @@ from rest_framework import viewsets
 from rest_framework.decorators import action
 from rest_framework.exceptions import PermissionDenied, ValidationError
 from rest_framework.response import Response
+from rest_framework.views import APIView
 
 from apps.accounts.permissions import _has_org_admin_role
 from apps.care_pathway import pricing
@@ -211,6 +212,21 @@ class AdmissionViewSet(AuditedReadMixin, NoHardDeleteMixin, viewsets.ModelViewSe
         # The admission is an Encounter (class IMP) inside the client's
         # EpisodeOfCare — guide.md §4, docs/15-CLINICAL-WORKSPACE-V3.md §1.10.
         episode = get_or_open_episode(patient, user)
+        # Rule 8 (2026-11-27): admission is decided on the care plan, with
+        # emergency / involuntary / admitting-officer exceptions (admission_gate).
+        from apps.care_pathway import admission_gate
+
+        bypassed = admission_gate.check(
+            user,
+            patient,
+            episode,
+            serializer.validated_data.get("admission_type") or "VOLUNTARY",
+            serializer.validated_data.get("priority") or "ROUTINE",
+            self.request.data.get("plan_override_reason", ""),
+            serializer.validated_data.get("clinical_priority") or "",
+        )
+        if bypassed:
+            admission_gate.add_to_plan(user, patient, episode)
         admitted_at = serializer.validated_data.get("admitted_at") or timezone.now()
         encounter = serializer.validated_data.get("encounter") or Encounter.objects.create(
             organization=user.organization,
@@ -460,3 +476,128 @@ class NursingNoteViewSet(AuditedReadMixin, NoHardDeleteMixin, viewsets.ModelView
 
         require(self.request.user)
         serializer.save(organization=self.request.user.organization, author=self.request.user)
+
+
+class AdmissionHandoversView(APIView):
+    """GET / POST ipd/admissions/<id>/handovers/ — the client's shift handovers,
+    and signing a new one (apps.ipd_ward.handover)."""
+
+    def get(self, request, admission_id):
+        from . import handover, ward_day
+
+        admission = handover.admission_for(request.user, admission_id)
+        log_view(admission)
+        return Response(
+            {
+                "results": [
+                    handover.row(h, request.user) for h in handover.for_admission(admission)
+                ],
+                "receivers": handover.receivers(admission),
+                "shifts": [{"code": c, "display": d} for c, d in NursingNote.SHIFT_CHOICES],
+                # The nurse assigned to the next shift, offered as the receiver.
+                "default_incoming": {
+                    code: ward_day.default_receiver(admission, ward_day.parse_day(None), code)
+                    for code, _ in NursingNote.SHIFT_CHOICES
+                },
+            }
+        )
+
+    def post(self, request, admission_id):
+        from . import handover
+
+        admission = handover.admission_for(request.user, admission_id)
+        h = handover.sign(request.user, admission, request.data)
+        return Response(handover.row(h, request.user), status=201)
+
+
+class HandoverAcknowledgeView(APIView):
+    """POST ipd/handovers/<id>/acknowledge/ — the incoming nurse acknowledges."""
+
+    def post(self, request, pk):
+        from . import handover
+
+        h = handover.acknowledge(request.user, pk, request.data.get("note"))
+        return Response(handover.row(h, request.user))
+
+
+class AdmissionTodayView(APIView):
+    """GET ipd/admissions/<id>/today/ — the client's day (read-time)."""
+
+    def get(self, request, admission_id):
+        from . import handover
+
+        admission = handover.admission_for(request.user, admission_id)
+        log_view(admission)
+        return Response(handover.today(admission, request.user))
+
+
+class AdmissionShiftNurseView(APIView):
+    """GET / POST ipd/admissions/<id>/shift-nurse/ — the nurse responsible on a
+    shift (ward_day.assign_nurse). GET lists the current assignments and staff."""
+
+    def get(self, request, admission_id):
+        from . import handover, ward_day
+
+        admission = handover.admission_for(request.user, admission_id)
+        return Response(
+            {
+                "results": [
+                    ward_day.assignment_row(a) for a in ward_day.current_assignments(admission)
+                ],
+                "staff": ward_day.staff(admission),
+            }
+        )
+
+    def post(self, request, admission_id):
+        from . import handover, ward_day
+
+        admission = handover.admission_for(request.user, admission_id)
+        row = ward_day.assign_nurse(request.user, admission, request.data)
+        return Response(ward_day.assignment_row(row), status=201)
+
+
+class AdmissionWardActivitiesView(APIView):
+    """GET / POST ipd/admissions/<id>/activities/?date=YYYY-MM-DD — scheduled
+    ward activities for a day, and scheduling one."""
+
+    def get(self, request, admission_id):
+        from apps.care_pathway.services import concept_labels
+
+        from . import handover, ward_day
+
+        admission = handover.admission_for(request.user, admission_id)
+        labels = concept_labels()
+        day = ward_day.parse_day(request.query_params.get("date"))
+        return Response(
+            {
+                "date": day,
+                "results": [
+                    ward_day.activity_row(a, request.user, labels)
+                    for a in ward_day.day_activities(admission, day)
+                ],
+                "staff": ward_day.staff(admission),
+            }
+        )
+
+    def post(self, request, admission_id):
+        from apps.care_pathway.services import concept_labels
+
+        from . import handover, ward_day
+
+        admission = handover.admission_for(request.user, admission_id)
+        row = ward_day.schedule(request.user, admission, request.data)
+        return Response(ward_day.activity_row(row, request.user, concept_labels()), status=201)
+
+
+class WardActivityStatusView(APIView):
+    """POST ipd/activities/<id>/status/ {status: DONE | NOT_DONE | CANCELLED, reason}."""
+
+    def post(self, request, pk):
+        from apps.care_pathway.services import concept_labels
+
+        from . import ward_day
+
+        row = ward_day.set_status(
+            request.user, pk, request.data.get("status"), request.data.get("reason")
+        )
+        return Response(ward_day.activity_row(row, request.user, concept_labels()))

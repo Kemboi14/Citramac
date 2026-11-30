@@ -381,3 +381,121 @@ class BedNight(TenantScopedModel):
                 fields=["admission", "night"], name="one_bed_night_per_admission_night"
             )
         ]
+
+
+class ShiftHandover(TenantScopedModel):
+    """One client's handover at the end of a shift, in SBAR form (owner decision
+    2026-11-27). Written and signed by the outgoing nurse, who names the
+    incoming nurse; the incoming nurse acknowledges it, noting any questions or
+    the read-back. Never edited once signed: a correction is a new handover for
+    the same shift that supersedes it.
+
+    FHIR R4 (not emitted yet): a `Communication` (subject = patient, encounter =
+    the admission Encounter, sender = outgoing nurse, recipient = incoming nurse,
+    payload = the four SBAR parts) with a `Provenance` for the signature and the
+    acknowledgement. Never sent to the SHR.
+    """
+
+    SHIFT_CHOICES = NursingNote.SHIFT_CHOICES
+
+    admission = models.ForeignKey(Admission, on_delete=models.PROTECT, related_name="handovers")
+    patient = models.ForeignKey(Patient, on_delete=models.PROTECT, related_name="+")
+    shift_date = models.DateField()
+    shift = models.CharField(max_length=10, choices=SHIFT_CHOICES)
+    # {"situation", "background", "assessment", "recommendation"} — kept in the
+    # audit trail only as a fingerprint (sysadmin_audit CLINICAL_CONTENT_FIELDS).
+    sbar = models.JSONField(default=dict)
+    outgoing = models.ForeignKey(
+        "accounts.User", on_delete=models.SET_NULL, null=True, related_name="+"
+    )
+    signed_at = models.DateTimeField(default=timezone.now)
+    incoming = models.ForeignKey(
+        "accounts.User", on_delete=models.SET_NULL, null=True, related_name="+"
+    )
+    acknowledged_at = models.DateTimeField(null=True, blank=True)
+    acknowledgement_note = models.TextField(blank=True)
+    supersedes = models.OneToOneField(
+        "self", on_delete=models.PROTECT, null=True, blank=True, related_name="superseded_by"
+    )
+    correction_reason = models.CharField(max_length=500, blank=True)
+
+    class Meta(TenantScopedModel.Meta):
+        ordering = ["-signed_at"]
+
+
+class ShiftAssignment(TenantScopedModel):
+    """The nurse responsible for an inpatient on one shift (2026-11-27). FHIR R4
+    `CareTeam.participant` with `period` = the shift. A change is a new row; the
+    one it replaces is ended, never edited or deleted."""
+
+    SHIFT_CHOICES = NursingNote.SHIFT_CHOICES
+
+    admission = models.ForeignKey(
+        Admission, on_delete=models.PROTECT, related_name="shift_assignments"
+    )
+    patient = models.ForeignKey(Patient, on_delete=models.PROTECT, related_name="+")
+    shift_date = models.DateField()
+    shift = models.CharField(max_length=10, choices=SHIFT_CHOICES)
+    nurse = models.ForeignKey("accounts.User", on_delete=models.PROTECT, related_name="+")
+    assigned_by = models.ForeignKey(
+        "accounts.User", on_delete=models.SET_NULL, null=True, related_name="+"
+    )
+    assigned_at = models.DateTimeField(default=timezone.now)
+    ended_at = models.DateTimeField(null=True, blank=True)
+    ended_by = models.ForeignKey(
+        "accounts.User", on_delete=models.SET_NULL, null=True, blank=True, related_name="+"
+    )
+
+    class Meta(TenantScopedModel.Meta):
+        ordering = ["-shift_date", "shift"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["admission", "shift_date", "shift"],
+                condition=models.Q(ended_at__isnull=True),
+                name="one_current_nurse_per_admission_shift",
+            )
+        ]
+
+
+class WardActivity(TenantScopedModel):
+    """A timed item on an inpatient's day (07:00 nursing assessment, 14:00 group,
+    …), assigned to a clinician and usually carrying out a care-plan action.
+    FHIR R4 `Task` (basedOn the CarePlan activity, owner, executionPeriod).
+
+    Not a clinical record of its own: what was done is documented in the
+    Interventions module that delivers it. The row says only that it was done or
+    not done (with a reason), by whom and when."""
+
+    STATUS_CHOICES = [
+        ("SCHEDULED", "Scheduled"),
+        ("DONE", "Done"),
+        ("NOT_DONE", "Not done"),
+        ("CANCELLED", "Cancelled"),
+    ]
+
+    admission = models.ForeignKey(Admission, on_delete=models.PROTECT, related_name="activities")
+    patient = models.ForeignKey(Patient, on_delete=models.PROTECT, related_name="+")
+    scheduled_for = models.DateTimeField()
+    # Code from the served `ward-activity` value set.
+    activity = models.CharField(max_length=32)
+    detail = models.CharField(max_length=200, blank=True)
+    assignee = models.ForeignKey("accounts.User", on_delete=models.PROTECT, related_name="+")
+    care_plan_activity = models.ForeignKey(
+        "care_pathway.CarePlanActivity",
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="ward_activities",
+    )
+    status = models.CharField(max_length=10, choices=STATUS_CHOICES, default="SCHEDULED")
+    status_reason = models.CharField(max_length=300, blank=True)
+    status_by = models.ForeignKey(
+        "accounts.User", on_delete=models.SET_NULL, null=True, blank=True, related_name="+"
+    )
+    status_at = models.DateTimeField(null=True, blank=True)
+    created_by = models.ForeignKey(
+        "accounts.User", on_delete=models.SET_NULL, null=True, related_name="+"
+    )
+
+    class Meta(TenantScopedModel.Meta):
+        ordering = ["scheduled_for"]

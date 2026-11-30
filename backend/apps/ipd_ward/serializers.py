@@ -317,8 +317,7 @@ class AdmissionSerializer(serializers.ModelSerializer):
                     )
                 continue
             frozen[field] = (
-                "Recorded before the legal-status module and kept as recorded; "
-                "it can't be changed."
+                "Recorded before the legal-status module and kept as recorded; it can't be changed."
             )
         if frozen:
             raise serializers.ValidationError(frozen)
