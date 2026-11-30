@@ -411,9 +411,7 @@ def ward_board():
             trend = (
                 "rising"
                 if ews_now["score"] > before["score"]
-                else "improving"
-                if ews_now["score"] < before["score"]
-                else "steady"
+                else "improving" if ews_now["score"] < before["score"] else "steady"
             )
         obs = iv.observation_state(patient)
         scales = {s["instrument"]: s["latest"] for s in withdrawal.overview(patient) if s["latest"]}

@@ -2462,9 +2462,7 @@ def _my_work(user, bounds):
     today where they are the clinician, and RED / ORANGE among their clients."""
     from apps.client_registry.views import caseload_patients
 
-    from . import attention
-
-    from . import care_plan_delivery
+    from . import attention, care_plan_delivery
 
     clients = list(caseload_patients(user))
     tasks = attention.my_tasks(user)

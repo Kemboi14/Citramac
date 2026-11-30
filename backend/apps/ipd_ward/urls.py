@@ -5,15 +5,15 @@ from .views import (
     AccommodationTypeViewSet,
     AdmissionHandoversView,
     AdmissionShiftNurseView,
-    AdmissionWardActivitiesView,
     AdmissionTodayView,
     AdmissionViewSet,
-    HandoverAcknowledgeView,
-    WardActivityStatusView,
+    AdmissionWardActivitiesView,
     BedViewSet,
+    HandoverAcknowledgeView,
     MedicationAdministrationViewSet,
     NursingNoteViewSet,
     RoomViewSet,
+    WardActivityStatusView,
     WardViewSet,
 )
 
