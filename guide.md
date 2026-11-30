@@ -1739,3 +1739,13 @@ Inventory, not patient data: no FHIR resource, no `EpisodeOfCare` hook. Migratio
 Not done: a batch found on the shelf that the system doesn't hold is received (or corrected against
 its delivery), not added by the count.
 
+
+### 2026-11-30 — pharmacy screens in the Org Admin console
+
+On the owner's instruction, the Org Admin console has a **Pharmacy** group: Pharmacy Stock
+(`/org-admin/pharmacy/stock`) and Medicine Ingredients (`/org-admin/pharmacy/ingredients`), the same
+pages as the clinical workspace's (receiving, returns, transfers, adjustments, stock-takes; product
+ingredients). An Org Admin could already do all of this on the server; the pages now recognise an
+Org Admin as well as a holder of `pharmacy.dispense` (`pharmacyAccess.useCanManagePharmacy`), so the
+controls show for them. The Auditor's console is unchanged. Not clinical data; no FHIR change.
+Reversibility: cheap — navigation only.
