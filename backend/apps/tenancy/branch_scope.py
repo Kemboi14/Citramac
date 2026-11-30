@@ -94,6 +94,8 @@ BRANCH_SCOPED = {
     "pharmacy.DrugStockItem": ("store__branch",),
     "pharmacy.StockMovement": ("stock_item__store__branch",),
     "pharmacy.StockReceipt": ("store__branch",),
+    "pharmacy.StockAdjustment": ("stock_item__store__branch",),
+    "pharmacy.SupplierReturn": ("store__branch",),
     # Aggregate reports compiled for one branch (facility)
     "mhp_program.NacadaNdoReport": ("branch",),
     "mhp_program.NacadaReportSend": ("report__branch",),

@@ -1,6 +1,14 @@
 from rest_framework import serializers
 
-from .models import DispenseRecord, DrugStockItem, StockMovement, StockReceipt, Store
+from .models import (
+    DispenseRecord,
+    DrugStockItem,
+    StockAdjustment,
+    StockMovement,
+    StockReceipt,
+    Store,
+    SupplierReturn,
+)
 
 
 class StoreSerializer(serializers.ModelSerializer):
@@ -41,6 +49,8 @@ class StockMovementSerializer(serializers.ModelSerializer):
             "moved_by",
             "moved_at",
             "receipt",
+            "adjustment",
+            "supplier_return",
         ]
         read_only_fields = ["moved_by", "moved_at"]
 
@@ -89,7 +99,15 @@ class StockReceiptLineSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = StockMovement
-        fields = ["id", "drug", "drug_name", "batch_number", "expiry_date", "quantity"]
+        fields = [
+            "id",
+            "stock_item",
+            "drug",
+            "drug_name",
+            "batch_number",
+            "expiry_date",
+            "quantity",
+        ]
 
     def get_drug_name(self, obj):
         return str(obj.stock_item.drug)
@@ -120,3 +138,137 @@ class StockReceiptSerializer(serializers.ModelSerializer):
         if user is None:
             return ""
         return user.get_full_name() or user.get_username()
+
+
+def _person(user):
+    if user is None:
+        return ""
+    return user.get_full_name() or user.get_username()
+
+
+class StockAdjustmentInSerializer(serializers.Serializer):
+    stock_item = serializers.PrimaryKeyRelatedField(queryset=DrugStockItem.objects.none())
+    reason = serializers.ChoiceField(choices=StockAdjustment.REASON_CHOICES)
+    quantity = serializers.IntegerField(min_value=-1_000_000, max_value=1_000_000)
+    note = serializers.CharField(max_length=2000, trim_whitespace=True)
+    receipt = serializers.PrimaryKeyRelatedField(
+        queryset=StockReceipt.objects.none(), required=False, allow_null=True, default=None
+    )
+    client_request_id = serializers.UUIDField()
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        # The tenant-scoped managers are filtered per request, so bind them here.
+        self.fields["stock_item"].queryset = DrugStockItem.objects.all()
+        self.fields["receipt"].queryset = StockReceipt.objects.all()
+
+
+class StockAdjustmentSerializer(serializers.ModelSerializer):
+    store = serializers.UUIDField(source="stock_item.store_id", read_only=True)
+    drug_name = serializers.SerializerMethodField()
+    batch_number = serializers.CharField(source="stock_item.batch_number", read_only=True)
+    expiry_date = serializers.DateField(source="stock_item.expiry_date", read_only=True)
+    reason_label = serializers.CharField(source="get_reason_display", read_only=True)
+    receipt_reference = serializers.CharField(
+        source="receipt.reference", read_only=True, default=""
+    )
+    recorded_by_name = serializers.SerializerMethodField()
+
+    class Meta:
+        model = StockAdjustment
+        fields = [
+            "id",
+            "stock_item",
+            "store",
+            "drug_name",
+            "batch_number",
+            "expiry_date",
+            "reason",
+            "reason_label",
+            "quantity",
+            "note",
+            "receipt",
+            "receipt_reference",
+            "recorded_by_name",
+            "recorded_at",
+        ]
+
+    def get_drug_name(self, obj):
+        return str(obj.stock_item.drug)
+
+    def get_recorded_by_name(self, obj):
+        return _person(obj.recorded_by)
+
+
+class ReturnLineInSerializer(serializers.Serializer):
+    stock_item = serializers.PrimaryKeyRelatedField(queryset=DrugStockItem.objects.none())
+    quantity = serializers.IntegerField(min_value=1, max_value=1_000_000)
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.fields["stock_item"].queryset = DrugStockItem.objects.all()
+
+
+class SupplierReturnInSerializer(serializers.Serializer):
+    store = serializers.PrimaryKeyRelatedField(queryset=Store.objects.none())
+    supplier = serializers.CharField(max_length=200, trim_whitespace=True)
+    reference = serializers.CharField(max_length=100, trim_whitespace=True)
+    returned_on = serializers.DateField()
+    reason = serializers.ChoiceField(choices=SupplierReturn.REASON_CHOICES)
+    note = serializers.CharField(required=False, allow_blank=True, default="", max_length=2000)
+    receipt = serializers.PrimaryKeyRelatedField(
+        queryset=StockReceipt.objects.none(), required=False, allow_null=True, default=None
+    )
+    client_request_id = serializers.UUIDField()
+    lines = ReturnLineInSerializer(many=True, allow_empty=False)
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.fields["store"].queryset = Store.objects.all()
+        self.fields["receipt"].queryset = StockReceipt.objects.all()
+
+
+class SupplierReturnSerializer(serializers.ModelSerializer):
+    store_name = serializers.CharField(source="store.name", read_only=True)
+    reason_label = serializers.CharField(source="get_reason_display", read_only=True)
+    receipt_reference = serializers.CharField(
+        source="receipt.reference", read_only=True, default=""
+    )
+    returned_by_name = serializers.SerializerMethodField()
+    lines = serializers.SerializerMethodField()
+
+    class Meta:
+        model = SupplierReturn
+        fields = [
+            "id",
+            "store",
+            "store_name",
+            "supplier",
+            "reference",
+            "returned_on",
+            "reason",
+            "reason_label",
+            "note",
+            "receipt",
+            "receipt_reference",
+            "returned_by_name",
+            "recorded_at",
+            "lines",
+        ]
+
+    def get_returned_by_name(self, obj):
+        return _person(obj.returned_by)
+
+    def get_lines(self, obj):
+        # Stored negative on the ledger; shown as the quantity sent back.
+        return [
+            {
+                "id": str(m.id),
+                "stock_item": str(m.stock_item_id),
+                "drug_name": str(m.stock_item.drug),
+                "batch_number": m.stock_item.batch_number,
+                "expiry_date": m.stock_item.expiry_date,
+                "quantity": -m.quantity,
+            }
+            for m in obj.lines.all()
+        ]

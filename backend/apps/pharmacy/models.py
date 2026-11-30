@@ -81,6 +81,105 @@ class StockReceipt(TenantScopedModel):
         return f"{self.supplier} {self.reference} → {self.store.name} ({self.received_on})"
 
 
+class StockAdjustment(TenantScopedModel):
+    """
+    A correction to one batch's stock on hand, with its reason and who made it.
+    Append-only; its ADJUSTMENT StockMovement carries the quantity. The reason
+    fixes the direction (apps.pharmacy.adjustments). Inventory, not patient
+    data: no FHIR resource.
+    """
+
+    REASON_CHOICES = [
+        ("COUNT_CORRECTION", "Stock count correction"),
+        ("RECEIPT_ERROR", "Delivery entered wrongly"),
+        ("DAMAGED", "Damaged"),
+        ("LOST_OR_STOLEN", "Lost or stolen"),
+        ("EXPIRED_DESTROYED", "Expired and destroyed"),
+    ]
+
+    stock_item = models.ForeignKey(
+        DrugStockItem, on_delete=models.PROTECT, related_name="adjustments"
+    )
+    reason = models.CharField(max_length=20, choices=REASON_CHOICES)
+    quantity = models.IntegerField(help_text="Positive adds to stock, negative takes from it.")
+    note = models.TextField()
+    receipt = models.ForeignKey(
+        StockReceipt,
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="corrections",
+        help_text="The delivery being corrected (reason RECEIPT_ERROR).",
+    )
+    recorded_by = models.ForeignKey(
+        "accounts.User", on_delete=models.SET_NULL, null=True, blank=True, related_name="+"
+    )
+    recorded_at = models.DateTimeField(default=timezone.now)
+    client_request_id = models.UUIDField()
+
+    class Meta(TenantScopedModel.Meta):
+        constraints = [
+            models.UniqueConstraint(
+                fields=["organization", "client_request_id"],
+                name="unique_stock_adjustment_request",
+            )
+        ]
+        ordering = ["-recorded_at"]
+
+    def __str__(self):
+        return f"{self.get_reason_display()} {self.quantity:+d} — {self.stock_item}"
+
+
+class SupplierReturn(TenantScopedModel):
+    """
+    Stock sent back to a supplier from one store: supplier, their return or
+    credit note, date, reason. Append-only. Each line is a RETURN StockMovement
+    pointing here. Inventory, not patient data: no FHIR resource.
+    """
+
+    REASON_CHOICES = [
+        ("EXPIRED", "Expired or short-dated"),
+        ("DAMAGED", "Damaged"),
+        ("RECALLED", "Recalled by the manufacturer or regulator"),
+        ("WRONG_ITEM", "Not ordered or wrong item"),
+        ("OTHER", "Other"),
+    ]
+
+    store = models.ForeignKey(Store, on_delete=models.PROTECT, related_name="supplier_returns")
+    supplier = models.CharField(max_length=200)
+    reference = models.CharField(
+        max_length=100, help_text="The return note or the supplier's credit note number."
+    )
+    returned_on = models.DateField()
+    reason = models.CharField(max_length=20, choices=REASON_CHOICES)
+    note = models.TextField(blank=True)
+    receipt = models.ForeignKey(
+        StockReceipt,
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="returns",
+        help_text="The delivery the stock came with, when known.",
+    )
+    returned_by = models.ForeignKey(
+        "accounts.User", on_delete=models.SET_NULL, null=True, blank=True, related_name="+"
+    )
+    recorded_at = models.DateTimeField(default=timezone.now)
+    client_request_id = models.UUIDField()
+
+    class Meta(TenantScopedModel.Meta):
+        constraints = [
+            models.UniqueConstraint(
+                fields=["organization", "client_request_id"],
+                name="unique_supplier_return_request",
+            )
+        ]
+        ordering = ["-returned_on", "-recorded_at"]
+
+    def __str__(self):
+        return f"Return {self.reference} to {self.supplier} from {self.store.name}"
+
+
 class StockMovement(TenantScopedModel):
     MOVEMENT_TYPE_CHOICES = [
         ("RECEIPT", "Receipt"),
@@ -88,6 +187,7 @@ class StockMovement(TenantScopedModel):
         ("TRANSFER_IN", "Transfer In"),
         ("DISPENSE", "Dispense"),
         ("ADJUSTMENT", "Adjustment"),
+        ("RETURN", "Return to supplier"),
     ]
 
     stock_item = models.ForeignKey(
@@ -101,6 +201,16 @@ class StockMovement(TenantScopedModel):
     moved_at = models.DateTimeField(default=timezone.now)
     receipt = models.ForeignKey(
         StockReceipt, on_delete=models.PROTECT, null=True, blank=True, related_name="lines"
+    )
+    adjustment = models.OneToOneField(
+        StockAdjustment,
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="movement",
+    )
+    supplier_return = models.ForeignKey(
+        SupplierReturn, on_delete=models.PROTECT, null=True, blank=True, related_name="lines"
     )
 
     def __str__(self):

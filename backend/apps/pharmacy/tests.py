@@ -14,7 +14,14 @@ from apps.tenancy.context import clear_tenant_context, platform_admin_context
 from apps.tenancy.models import Organization
 
 from .fefo import InsufficientStock, dispense_fefo
-from .models import DrugStockItem, StockMovement, StockReceipt, Store
+from .models import (
+    DrugStockItem,
+    StockAdjustment,
+    StockMovement,
+    StockReceipt,
+    Store,
+    SupplierReturn,
+)
 
 
 class PharmacyFixture:
@@ -351,3 +358,235 @@ class StockReceivingTests(PharmacyFixture, APITestCase):
             reverse("pharmacy-stock-item-list"), {"store": str(self.store.id)}, **self.auth
         )
         self.assertEqual(stock.data["count"], 3)
+
+
+class StockAdjustmentTests(PharmacyFixture, APITestCase):
+    """A correction to one batch: a reason, a signed quantity, an ADJUSTMENT movement."""
+
+    def _post(self, auth=None, **overrides):
+        body = {
+            "stock_item": str(self.batch_expiring_later.id),
+            "reason": "COUNT_CORRECTION",
+            "quantity": -2,
+            "note": "Counted 8 at month-end stock-take.",
+            "client_request_id": str(uuid.uuid4()),
+        }
+        body.update(overrides)
+        return self.client.post(
+            reverse("pharmacy-adjustment-list"), body, format="json", **(auth or self.auth)
+        )
+
+    def _on_hand(self, batch):
+        with platform_admin_context():
+            batch.refresh_from_db()
+        return batch.quantity_on_hand
+
+    def test_a_count_correction_changes_stock_and_writes_the_movement(self):
+        response = self._post()
+        self.assertEqual(response.status_code, 201, response.data)
+        self.assertEqual(response.data["reason_label"], "Stock count correction")
+        self.assertEqual(self._on_hand(self.batch_expiring_later), 8)
+        with platform_admin_context():
+            movement = StockMovement.objects.get(adjustment_id=response.data["id"])
+        self.assertEqual((movement.movement_type, movement.quantity), ("ADJUSTMENT", -2))
+        self.assertEqual(self._post(quantity=3).status_code, 201)
+        self.assertEqual(self._on_hand(self.batch_expiring_later), 11)
+
+    def test_stock_never_goes_below_zero(self):
+        response = self._post(quantity=-11)
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("Only 10 on hand", str(response.data["quantity"]))
+        self.assertEqual(self._on_hand(self.batch_expiring_later), 10)
+        with platform_admin_context():
+            self.assertFalse(StockAdjustment.objects.exists())
+
+    def test_take_away_reasons_refuse_an_increase_and_zero_is_refused(self):
+        for reason in ("DAMAGED", "LOST_OR_STOLEN"):
+            self.assertEqual(self._post(reason=reason, quantity=1).status_code, 400)
+        self.assertEqual(self._post(reason="DAMAGED", quantity=-1).status_code, 201)
+        self.assertEqual(self._post(quantity=0).status_code, 400)
+        self.assertEqual(self._post(note="  ").status_code, 400)
+
+    def test_expired_and_destroyed_only_for_an_expired_batch(self):
+        self.assertEqual(self._post(reason="EXPIRED_DESTROYED", quantity=-1).status_code, 400)
+        with platform_admin_context():
+            expired = DrugStockItem.objects.create(
+                organization=self.org,
+                store=self.store,
+                drug=self.drug,
+                batch_number="OLD",
+                expiry_date=timezone.localdate() - timedelta(days=1),
+                quantity_on_hand=4,
+            )
+        response = self._post(stock_item=str(expired.id), reason="EXPIRED_DESTROYED", quantity=-4)
+        self.assertEqual(response.status_code, 201, response.data)
+        self.assertEqual(self._on_hand(expired), 0)
+
+    def test_a_delivery_error_names_the_delivery_that_brought_the_batch_in(self):
+        received = self.client.post(
+            reverse("pharmacy-receipt-list"),
+            {
+                "store": str(self.store.id),
+                "supplier": "KEMSA",
+                "reference": "DN-7",
+                "received_on": str(timezone.localdate()),
+                "client_request_id": str(uuid.uuid4()),
+                "lines": [
+                    {
+                        "drug": self.drug.code,
+                        "batch_number": "R1",
+                        "expiry_date": str(timezone.localdate() + timedelta(days=300)),
+                        "quantity": 50,
+                    }
+                ],
+            },
+            format="json",
+            **self.auth,
+        )
+        with platform_admin_context():
+            r1 = DrugStockItem.objects.get(batch_number="R1")
+        self.assertEqual(self._post(stock_item=str(r1.id), reason="RECEIPT_ERROR").status_code, 400)
+        wrong_batch = self._post(reason="RECEIPT_ERROR", receipt=received.data["id"])
+        self.assertEqual(wrong_batch.status_code, 400)
+        self.assertEqual(
+            self._post(receipt=received.data["id"]).status_code, 400
+        )  # a delivery only for a delivery error
+        response = self._post(
+            stock_item=str(r1.id), reason="RECEIPT_ERROR", quantity=-5, receipt=received.data["id"]
+        )
+        self.assertEqual(response.status_code, 201, response.data)
+        self.assertEqual(response.data["receipt_reference"], "DN-7")
+        self.assertEqual(self._on_hand(r1), 45)
+
+    def test_a_retry_is_recorded_once_and_an_adjustment_is_never_edited(self):
+        request_id = str(uuid.uuid4())
+        first = self._post(client_request_id=request_id)
+        second = self._post(client_request_id=request_id)
+        self.assertEqual((first.status_code, second.status_code), (201, 200))
+        self.assertEqual(self._on_hand(self.batch_expiring_later), 8)
+        url = reverse("pharmacy-adjustment-detail", args=[first.data["id"]])
+        self.assertEqual(
+            self.client.patch(url, {"quantity": 1}, format="json", **self.auth).status_code, 405
+        )
+        self.assertEqual(self.client.delete(url, **self.auth).status_code, 405)
+
+    def test_only_pharmacy_staff_adjust_and_the_list_filters_by_batch(self):
+        other = {"HTTP_AUTHORIZATION": f"Bearer {issue_tokens(self.other_staff)[0]}"}
+        self.assertEqual(self._post(auth=other).status_code, 403)
+        self._post()
+        self._post(stock_item=str(self.batch_expiring_soon.id), quantity=-1)
+        listed = self.client.get(
+            reverse("pharmacy-adjustment-list"),
+            {"stock_item": str(self.batch_expiring_soon.id)},
+            **self.auth,
+        )
+        self.assertEqual(listed.data["count"], 1)
+        self.assertEqual(listed.data["results"][0]["batch_number"], "A1")
+
+
+class SupplierReturnTests(PharmacyFixture, APITestCase):
+    """Stock sent back to a supplier: one return, a RETURN movement per line."""
+
+    def _post(self, lines, auth=None, **overrides):
+        body = {
+            "store": str(self.store.id),
+            "supplier": "KEMSA",
+            "reference": "RN-55",
+            "returned_on": str(timezone.localdate()),
+            "reason": "DAMAGED",
+            "client_request_id": str(uuid.uuid4()),
+            "lines": lines,
+        }
+        body.update(overrides)
+        return self.client.post(
+            reverse("pharmacy-return-list"), body, format="json", **(auth or self.auth)
+        )
+
+    def _line(self, batch, quantity):
+        return {"stock_item": str(batch.id), "quantity": quantity}
+
+    def test_a_return_takes_each_line_from_its_batch(self):
+        response = self._post(
+            [self._line(self.batch_expiring_soon, 5), self._line(self.batch_expiring_later, 3)]
+        )
+        self.assertEqual(response.status_code, 201, response.data)
+        self.assertEqual([line["quantity"] for line in response.data["lines"]], [5, 3])
+        with platform_admin_context():
+            self.batch_expiring_soon.refresh_from_db()
+            self.batch_expiring_later.refresh_from_db()
+            movements = StockMovement.objects.filter(supplier_return_id=response.data["id"])
+            self.assertEqual(
+                sorted(movements.values_list("movement_type", "quantity")),
+                [("RETURN", -5), ("RETURN", -3)],
+            )
+        self.assertEqual(
+            (self.batch_expiring_soon.quantity_on_hand, self.batch_expiring_later.quantity_on_hand),
+            (0, 7),
+        )
+
+    def test_returning_more_than_on_hand_returns_nothing(self):
+        response = self._post(
+            [self._line(self.batch_expiring_later, 2), self._line(self.batch_expiring_soon, 6)]
+        )
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(response.data["lines"], ["Line 2: only 5 on hand in batch A1."])
+        with platform_admin_context():
+            self.assertFalse(SupplierReturn.objects.exists())
+            self.batch_expiring_later.refresh_from_db()
+        self.assertEqual(self.batch_expiring_later.quantity_on_hand, 10)
+
+    def test_lines_from_another_store_duplicates_and_bad_headers_are_refused(self):
+        with platform_admin_context():
+            ward = Store.objects.create(organization=self.org, name="Ward", store_type="WARD")
+            ward_batch = DrugStockItem.objects.create(
+                organization=self.org,
+                store=ward,
+                drug=self.drug,
+                batch_number="W1",
+                expiry_date=timezone.localdate() + timedelta(days=100),
+                quantity_on_hand=3,
+            )
+        response = self._post(
+            [
+                self._line(ward_batch, 1),
+                self._line(self.batch_expiring_later, 1),
+                self._line(self.batch_expiring_later, 1),
+            ]
+        )
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual([m.split(":")[0] for m in response.data["lines"]], ["Line 1", "Line 3"])
+        line = [self._line(self.batch_expiring_later, 1)]
+        tomorrow = str(timezone.localdate() + timedelta(days=1))
+        self.assertEqual(self._post(line, returned_on=tomorrow).status_code, 400)
+        self.assertEqual(self._post(line, reason="OTHER").status_code, 400)
+        self.assertEqual(self._post(line, reason="OTHER", note="Overstocked").status_code, 201)
+        self.assertEqual(self._post([]).status_code, 400)
+        zero = self._post([self._line(self.batch_expiring_later, 0)])
+        self.assertTrue(zero.data["lines"][0].startswith("Line 1: quantity:"), zero.data)
+
+    def test_an_expired_batch_can_go_back(self):
+        with platform_admin_context():
+            expired = DrugStockItem.objects.create(
+                organization=self.org,
+                store=self.store,
+                drug=self.drug,
+                batch_number="OLD",
+                expiry_date=timezone.localdate() - timedelta(days=10),
+                quantity_on_hand=6,
+            )
+        response = self._post([self._line(expired, 6)], reason="EXPIRED")
+        self.assertEqual(response.status_code, 201, response.data)
+
+    def test_a_retry_is_returned_once_and_only_pharmacy_staff_return(self):
+        request_id = str(uuid.uuid4())
+        line = [self._line(self.batch_expiring_later, 4)]
+        first = self._post(line, client_request_id=request_id)
+        second = self._post(line, client_request_id=request_id)
+        self.assertEqual((first.status_code, second.status_code), (201, 200))
+        with platform_admin_context():
+            self.batch_expiring_later.refresh_from_db()
+        self.assertEqual(self.batch_expiring_later.quantity_on_hand, 6)
+        other = {"HTTP_AUTHORIZATION": f"Bearer {issue_tokens(self.other_staff)[0]}"}
+        self.assertEqual(self._post(line, auth=other).status_code, 403)
+        url = reverse("pharmacy-return-detail", args=[first.data["id"]])
+        self.assertEqual(self.client.delete(url, **self.auth).status_code, 405)

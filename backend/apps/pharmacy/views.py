@@ -8,16 +8,29 @@ from apps.accounts.access import has_permission
 from apps.billing.gate import BillingNotCleared, check_billing_clearance
 from apps.retention.mixins import NoHardDeleteMixin
 
+from .adjustments import adjust_stock, return_to_supplier
 from .fefo import InsufficientStock, dispense_fefo
-from .models import DispenseRecord, DrugStockItem, StockMovement, StockReceipt, Store
+from .models import (
+    DispenseRecord,
+    DrugStockItem,
+    StockAdjustment,
+    StockMovement,
+    StockReceipt,
+    Store,
+    SupplierReturn,
+)
 from .receiving import receive_stock
 from .serializers import (
     DispenseRecordSerializer,
     DrugStockItemSerializer,
+    StockAdjustmentInSerializer,
+    StockAdjustmentSerializer,
     StockMovementSerializer,
     StockReceiptInSerializer,
     StockReceiptSerializer,
     StoreSerializer,
+    SupplierReturnInSerializer,
+    SupplierReturnSerializer,
 )
 
 
@@ -160,6 +173,82 @@ class StockReceiptViewSet(mixins.CreateModelMixin, viewsets.ReadOnlyModelViewSet
         receipt = self.get_queryset().get(pk=receipt.pk)
         return Response(
             StockReceiptSerializer(receipt).data,
+            status=status.HTTP_201_CREATED if created else status.HTTP_200_OK,
+        )
+
+
+class StockAdjustmentViewSet(mixins.CreateModelMixin, viewsets.ReadOnlyModelViewSet):
+    """
+    Corrections to a batch's stock on hand — GET (list, ?store=, ?stock_item=),
+    POST to record. Append-only: a wrong adjustment is undone by another.
+    """
+
+    serializer_class = StockAdjustmentSerializer
+
+    def get_queryset(self):
+        qs = StockAdjustment.objects.select_related("stock_item__drug", "receipt", "recorded_by")
+        store = self.request.query_params.get("store")
+        if store:
+            qs = qs.filter(stock_item__store_id=store)
+        stock_item = self.request.query_params.get("stock_item")
+        if stock_item:
+            qs = qs.filter(stock_item_id=stock_item)
+        return qs
+
+    def create(self, request, *args, **kwargs):
+        _require_stock_manager(request.user)
+        data = StockAdjustmentInSerializer(data=request.data)
+        data.is_valid(raise_exception=True)
+        values = dict(data.validated_data)
+        stock_item = values.pop("stock_item")
+        adjustment, created = adjust_stock(
+            stock_item=stock_item,
+            user=request.user,
+            organization=request.user.organization,
+            values=values,
+        )
+        adjustment = self.get_queryset().get(pk=adjustment.pk)
+        return Response(
+            StockAdjustmentSerializer(adjustment).data,
+            status=status.HTTP_201_CREATED if created else status.HTTP_200_OK,
+        )
+
+
+class SupplierReturnViewSet(mixins.CreateModelMixin, viewsets.ReadOnlyModelViewSet):
+    """
+    Stock sent back to a supplier — GET (list, ?store=), POST to record.
+    Append-only: a return is never edited or deleted.
+    """
+
+    serializer_class = SupplierReturnSerializer
+
+    def get_queryset(self):
+        qs = SupplierReturn.objects.select_related(
+            "store", "receipt", "returned_by"
+        ).prefetch_related("lines__stock_item__drug")
+        store = self.request.query_params.get("store")
+        if store:
+            qs = qs.filter(store_id=store)
+        return qs
+
+    def create(self, request, *args, **kwargs):
+        _require_stock_manager(request.user)
+        data = SupplierReturnInSerializer(data=request.data)
+        if not data.is_valid():
+            raise ValidationError(_flat_line_errors(data.errors))
+        values = dict(data.validated_data)
+        store = values.pop("store")
+        lines = values.pop("lines")
+        supplier_return, created = return_to_supplier(
+            store=store,
+            user=request.user,
+            organization=request.user.organization,
+            header=values,
+            lines=lines,
+        )
+        supplier_return = self.get_queryset().get(pk=supplier_return.pk)
+        return Response(
+            SupplierReturnSerializer(supplier_return).data,
             status=status.HTTP_201_CREATED if created else status.HTTP_200_OK,
         )
 
