@@ -20,6 +20,8 @@ Pillow==13.0.0
 # Server-made PDFs of every printable document (apps/documents/printing.py).
 # Needs Pango + fonts in the image (backend/Dockerfile).
 weasyprint==70.0
+# Excel (.xlsx) downloads of reports (apps/documents/tabular.py).
+openpyxl==3.1.5
 jsonschema==4.26.0
 defusedxml==0.7.1
 anthropic==1.11.0

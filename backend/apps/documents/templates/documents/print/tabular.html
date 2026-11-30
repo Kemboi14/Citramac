@@ -1,0 +1,31 @@
+{% extends "documents/print/base.html" %}
+{% comment %}A report with no print template of its own (apps.documents.tabular.render_pdf_table).{% endcomment %}
+
+{% block content %}
+  {% if report.about %}
+  <table class="fields">
+    {% for label, value in report.about %}<tr><th>{{ label }}</th><td>{{ value }}</td></tr>{% endfor %}
+  </table>
+  {% endif %}
+
+  {% for sheet in report.sheets %}
+  {% if report.sheets|length > 1 %}<h2>{{ sheet.title }}</h2>{% endif %}
+  <table class="grid">
+    <thead><tr>{% for column in sheet.columns %}<th>{{ column }}</th>{% endfor %}</tr></thead>
+    <tbody>
+      {% for row in sheet.rows %}
+      <tr>{% for value in row %}<td>{{ value|default_if_none:"" }}</td>{% endfor %}</tr>
+      {% empty %}
+      <tr><td colspan="{{ sheet.columns|length }}" class="muted">Nothing to show.</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% endfor %}
+
+  {% if report.notes %}
+  <h2>Notes</h2>
+  <ul>{% for note in report.notes %}<li>{{ note }}</li>{% endfor %}</ul>
+  {% endif %}
+{% endblock %}
+
+{% block end_meta %}{{ end_meta }}{% endblock %}

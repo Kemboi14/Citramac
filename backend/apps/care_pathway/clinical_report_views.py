@@ -1,6 +1,7 @@
 """
 Clinical Report endpoints (clinical_report.py): the report as JSON, as the
-shared printable document (Preview / `?output=pdf`), and as a FHIR R4 Bundle.
+shared printable document (Preview / `?output=pdf`), as a spreadsheet
+(`?output=xlsx` / `?output=csv`, apps.documents.tabular), and as a FHIR R4 Bundle.
 
 Each call compiles the counts for the chosen branch and period afresh — nothing
 is stored. Clinical staff and Org Admin can open it, for their own branches
@@ -105,12 +106,42 @@ class ClinicalReportPrintView(APIView):
     """The report in the shared professional document layout."""
 
     def get(self, request):
-        from apps.documents import printing
+        from apps.documents import printing, tabular
 
-        output = "PDF download" if printing.wants_pdf(request) else "preview"
-        summary, branch, generated_at = _compile(request, output)
+        summary, branch, generated_at = _compile(request, tabular.output_label(request))
         organization = request.user.organization
         period = f"{summary['period_start']} to {summary['period_end']}"
+        filename = printing.safe_filename(
+            "clinical-report", summary["branch_name"], summary["period_end"]
+        )
+        spreadsheet = tabular.wanted(request)
+        if spreadsheet:
+            return tabular.respond(
+                tabular.TabularReport(
+                    title="Clinical report",
+                    filename=filename,
+                    about=[
+                        ("Organisation", summary["organization_name"]),
+                        ("Branch", summary["branch_name"]),
+                        ("Period", period),
+                        ("Reference", _reference(summary, branch)),
+                        ("Definition", summary.get("definition_label", "")),
+                        (
+                            "Compiled",
+                            f"{facility_time.local_format(generated_at, '%d %b %Y %H:%M')} by "
+                            f"{user_display(request.user)}",
+                        ),
+                        (
+                            "Small numbers",
+                            "Counts of 1–4 are shown as <5; the next-smallest figure may be "
+                            "withheld too. Counts only — no names, identifiers or free text.",
+                        ),
+                    ],
+                    sheets=[tabular.sections_sheet(summary)],
+                    notes=tabular.section_notes(summary),
+                ),
+                spreadsheet,
+            )
         context = {
             "title": "Clinical report",
             "letterhead": printing.letterhead(organization, branch),
@@ -122,13 +153,7 @@ class ClinicalReportPrintView(APIView):
             "printed_by": user_display(request.user),
         }
         html = printing.render("documents/print/clinical_report.html", context)
-        return printing.respond(
-            request,
-            html,
-            printing.safe_filename(
-                "clinical-report", summary["branch_name"], summary["period_end"]
-            ),
-        )
+        return printing.respond(request, html, filename)
 
 
 class ClinicalReportFhirView(APIView):

@@ -201,6 +201,32 @@ class AccessTests(ClinicalReportTestCase):
         self.assertEqual([o["output"] for o in outputs], ["screen", "preview"])
         self.assertEqual(outputs[0]["period_start"], "2026-10-01")
 
+    def test_downloads_as_excel_and_csv_audited_with_the_format(self):
+        import io
+
+        from openpyxl import load_workbook
+
+        params = {**PERIOD, "branch": str(self.thika.id)}
+        url = reverse("care-clinical-report-print")
+        auth = self.auth(self.admin, self.thika)
+        book = self.client.get(url, {**params, "output": "xlsx"}, **auth)
+        self.assertEqual(book.status_code, 200)
+        self.assertIn(".xlsx", book["Content-Disposition"])
+        workbook = load_workbook(io.BytesIO(book.content))
+        self.assertEqual(workbook.sheetnames, ["About", "Figures"])
+        self.assertEqual(workbook["Figures"]["A2"].value, "Thika")
+        csv = self.client.get(url, {**params, "output": "csv"}, **auth)
+        self.assertTrue(csv["Content-Type"].startswith("text/csv"))
+        self.assertTrue(csv.content.decode("utf-8").lstrip("\ufeff").startswith("Branch,"))
+        with platform_admin_context():
+            outputs = [
+                d["output"]
+                for d in AuditLogEntry.objects.filter(model="care_pathway.clinicalreport")
+                .order_by("timestamp")
+                .values_list("field_diff", flat=True)
+            ]
+        self.assertEqual(outputs, ["Excel download", "CSV download"])
+
     def test_print_preview_uses_the_shared_document_layout(self):
         response = self.client.get(
             reverse("care-clinical-report-print"),
@@ -307,3 +333,24 @@ class OperationalOverviewTests(ClinicalReportTestCase):
         counts = {row["priority"]: row["count"] for row in data["priority_distribution"]}
         self.assertEqual((counts["RED"], counts["GREEN"]), (1, 0))
         self.assertNotIn("registered_clients", data)
+
+    def test_downloads_in_every_format_and_is_audited(self):
+        url = reverse("care-reports-print")
+        auth = self.auth(self.admin, self.thika)
+        preview = self.client.get(url, **auth)
+        self.assertEqual(preview.status_code, 200)
+        self.assertIn("Operational overview", preview.content.decode())
+        self.assertTrue(
+            self.client.get(url, {"output": "pdf"}, **auth).content.startswith(b"%PDF-")
+        )
+        csv = self.client.get(url, {"output": "csv"}, **auth).content.decode("utf-8")
+        self.assertIn("Clients in care (an open episode)", csv)
+        self.assertEqual(self.client.get(url, {"output": "xlsx"}, **auth).status_code, 200)
+        with platform_admin_context():
+            outputs = [
+                d["output"]
+                for d in AuditLogEntry.objects.filter(model="care_pathway.operationaloverview")
+                .order_by("timestamp")
+                .values_list("field_diff", flat=True)
+            ]
+        self.assertEqual(outputs, ["preview", "PDF download", "CSV download", "Excel download"])

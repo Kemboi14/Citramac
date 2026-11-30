@@ -716,3 +716,11 @@ class StaffListPrintTests(ProfileTestCase):
         self.assertIn("role: Nurse", html)
         pdf = self.client.get(url + "?output=pdf", **self.auth(self.admin))
         self.assertTrue(pdf.content.startswith(b"%PDF-"))
+        csv = self.client.get(
+            url + f"?ids={self.nurse.pk}&output=csv", **self.auth(self.admin)
+        ).content.decode("utf-8")
+        self.assertIn("Ann Mutua", csv)
+        self.assertNotIn("Peter Kamau", csv)
+        self.assertEqual(
+            self.client.get(url + "?output=xlsx", **self.auth(self.nurse)).status_code, 403
+        )

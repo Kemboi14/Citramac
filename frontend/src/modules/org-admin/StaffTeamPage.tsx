@@ -798,6 +798,7 @@ export function StaffTeamPage() {
           }).toString()}`}
           filename="staff-list"
           label="Staff list"
+          formats={["pdf", "xlsx", "csv"]}
           disabled={loading || visibleStaff.length === 0}
         />
         <button

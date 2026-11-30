@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { Download, Eye, Printer, X } from "lucide-react";
+import { Download, Eye, FileSpreadsheet, Printer, X } from "lucide-react";
 import { useAuth } from "../auth/useAuth";
 import { ApiError, apiDownload } from "../lib/apiClient";
 import { useDialogA11y } from "./useDialogA11y";
@@ -10,7 +10,24 @@ const BUTTON =
 const PRIMARY =
   "inline-flex items-center gap-1.5 rounded-md border border-brand-green bg-brand-green px-3 py-1.5 text-[12.5px] font-semibold text-on-primary hover:bg-brand-green-dark disabled:cursor-not-allowed disabled:opacity-60";
 
-function withOutput(path: string, output: "pdf") {
+/** File formats a print endpoint can return besides the preview (apps/documents/tabular.py). */
+export type DocumentFormat = "pdf" | "xlsx" | "csv";
+
+function formatInfo(format: DocumentFormat): { label: string; type: string } {
+  switch (format) {
+    case "xlsx":
+      return {
+        label: "Excel",
+        type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+      };
+    case "csv":
+      return { label: "CSV", type: "text/csv" };
+    default:
+      return { label: "PDF", type: "application/pdf" };
+  }
+}
+
+function withOutput(path: string, output: DocumentFormat) {
   return `${path}${path.includes("?") ? "&" : "?"}output=${output}`;
 }
 
@@ -23,7 +40,8 @@ function message(err: unknown, fallback: string) {
  * professional layout, apps/documents/printing.py). `path` is the API path of
  * the document's print endpoint: it returns the HTML preview, and with
  * `?output=pdf` the PDF. Preview opens the document in a dialog, where it can
- * also be printed or downloaded.
+ * also be printed or downloaded. A report passes `formats` to offer Excel and
+ * CSV as well (the same endpoint with `?output=xlsx` / `?output=csv`).
  */
 export function DocumentActions({
   path,
@@ -32,6 +50,7 @@ export function DocumentActions({
   disabled = false,
   onDownloaded,
   viewOnly = false,
+  formats = ["pdf"],
 }: {
   path: string;
   /** Download name without extension, e.g. "DOC-WRK-01-ABC-v1". */
@@ -43,10 +62,12 @@ export function DocumentActions({
   onDownloaded?: () => void;
   /** Preview only: no Download PDF or Print (e.g. the client record's legal panel). */
   viewOnly?: boolean;
+  /** Download formats offered; PDF is always first when present. Default: PDF only. */
+  formats?: DocumentFormat[];
 }) {
   const { accessToken } = useAuth();
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
-  const [busy, setBusy] = useState<"preview" | "pdf" | null>(null);
+  const [busy, setBusy] = useState<"preview" | DocumentFormat | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(
@@ -70,25 +91,27 @@ export function DocumentActions({
     }
   };
 
-  const download = async () => {
+  const downloadAs = async (format: DocumentFormat) => {
     if (!accessToken) return;
-    setBusy("pdf");
+    setBusy(format);
     setError(null);
     try {
-      const blob = await apiDownload(withOutput(path, "pdf"), accessToken);
-      const url = URL.createObjectURL(new Blob([blob], { type: "application/pdf" }));
+      const blob = await apiDownload(withOutput(path, format), accessToken);
+      const url = URL.createObjectURL(new Blob([blob], { type: formatInfo(format).type }));
       const link = document.createElement("a");
       link.href = url;
-      link.download = `${filename}.pdf`;
+      link.download = `${filename}.${format}`;
       link.click();
       window.setTimeout(() => URL.revokeObjectURL(url), 1000);
       onDownloaded?.();
     } catch (err) {
-      setError(message(err, "Couldn't download the PDF."));
+      setError(message(err, `Couldn't download the ${formatInfo(format).label} file.`));
     } finally {
       setBusy(null);
     }
   };
+  const download = () => downloadAs("pdf");
+  const spreadsheets = formats.filter((f): f is "xlsx" | "csv" => f !== "pdf");
 
   return (
     <span className="inline-flex flex-col gap-1">
@@ -103,7 +126,7 @@ export function DocumentActions({
           <Eye size={14} aria-hidden="true" />
           {busy === "preview" ? "Opening…" : "Preview"}
         </button>
-        {!viewOnly && (
+        {!viewOnly && formats.includes("pdf") && (
           <button
             type="button"
             className={PRIMARY}
@@ -115,6 +138,20 @@ export function DocumentActions({
             {busy === "pdf" ? "Preparing PDF…" : "Download PDF"}
           </button>
         )}
+        {!viewOnly &&
+          spreadsheets.map((format) => (
+            <button
+              key={format}
+              type="button"
+              className={BUTTON}
+              onClick={() => void downloadAs(format)}
+              disabled={disabled || busy !== null}
+              aria-label={`Download ${label} as ${formatInfo(format).label}`}
+            >
+              <FileSpreadsheet size={14} aria-hidden="true" />
+              {busy === format ? "Preparing…" : formatInfo(format).label}
+            </button>
+          ))}
       </span>
       {error && (
         <span role="alert" className="text-[12px] text-status-red">
@@ -126,7 +163,7 @@ export function DocumentActions({
           url={previewUrl}
           label={label}
           downloading={busy === "pdf"}
-          onDownload={viewOnly ? undefined : () => void download()}
+          onDownload={viewOnly || !formats.includes("pdf") ? undefined : () => void download()}
           onClose={() => setPreviewUrl(null)}
         />
       )}

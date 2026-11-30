@@ -147,6 +147,7 @@ export function ClinicalReportPage() {
               filename={`clinical-report-${report.period_start}-${report.period_end}`}
               label={`Clinical report ${period}`}
               disabled={loading}
+              formats={["pdf", "xlsx", "csv"]}
             />
           }
         >

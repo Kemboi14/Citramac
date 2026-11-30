@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useAuth } from "../../auth/useAuth";
+import { DocumentActions } from "../../components/DocumentActions";
 import { useCanManagePharmacy } from "./pharmacyAccess";
 import {
   DRUG_KIND_SHORT,
@@ -266,14 +267,24 @@ export function PharmacyStockPage() {
         <Card
           title={`Stock on hand — ${store.name}${counting ? " (figures hidden during the stock-take)" : ""}`}
           aside={
-            <label className="flex items-center gap-2 text-[12.5px] font-normal text-ink-700">
-              <input
-                type="checkbox"
-                checked={showEmpty}
-                onChange={(e) => setShowEmpty(e.target.checked)}
-              />
-              Show empty batches
-            </label>
+            <div className="flex flex-wrap items-center gap-3">
+              {canManage && !counting && (
+                <DocumentActions
+                  path={`/pharmacy/stock-items/print/?store=${encodeURIComponent(store.id)}`}
+                  filename={`stock-${store.name}`}
+                  label={`Stock on hand — ${store.name}`}
+                  formats={["pdf", "xlsx", "csv"]}
+                />
+              )}
+              <label className="flex items-center gap-2 text-[12.5px] font-normal text-ink-700">
+                <input
+                  type="checkbox"
+                  checked={showEmpty}
+                  onChange={(e) => setShowEmpty(e.target.checked)}
+                />
+                Show empty batches
+              </label>
+            </div>
           }
           bodyClassName="overflow-x-auto"
         >

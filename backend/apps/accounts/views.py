@@ -258,8 +258,8 @@ class StaffViewSet(viewsets.ModelViewSet):
     @action(detail=False, methods=["get"], url_path="print")
     def print_list(self, request):
         """The roster (the rows the Org Admin has filtered to, `?ids=`) in the shared
-        document layout — preview, or `?output=pdf`. Org Admin only: it lists staff
-        emails and account status."""
+        document layout — preview, `?output=pdf`, or as a spreadsheet (`?output=xlsx` /
+        `?output=csv`). Org Admin only: it lists staff emails and account status."""
         from apps.care_pathway import facility_time
         from apps.documents import printing
 
@@ -317,6 +317,62 @@ class StaffViewSet(viewsets.ModelViewSet):
             "staff": rows,
             "printed_by": f"{user.first_name} {user.last_name}".strip() or user.email,
         }
+        from apps.documents import tabular
+        from apps.sysadmin_audit.audit import write_event
+        from apps.sysadmin_audit.models import AuditLogEntry
+
+        # It lists staff emails and account status: every opening and download is audited.
+        write_event(
+            organization.id,
+            AuditLogEntry.ACTION_VIEW,
+            "accounts.stafflist",
+            "list",
+            {"output": tabular.output_label(request), "rows": len(rows)},
+        )
+        spreadsheet = tabular.wanted(request)
+        if spreadsheet:
+            return tabular.respond(
+                tabular.TabularReport(
+                    title="Staff list",
+                    filename=printing.safe_filename(
+                        "staff-list", facility_time.local_date().isoformat()
+                    ),
+                    about=[
+                        ("Organisation", organization.name),
+                        ("Date", context["meta"][1][1]),
+                        ("Rows", context["described"] or "All staff"),
+                        ("Compiled by", context["printed_by"]),
+                        ("Handling", "Personal data of staff — keep it secure."),
+                    ],
+                    sheets=[
+                        tabular.Sheet(
+                            "Staff",
+                            [
+                                "Name",
+                                "Email",
+                                "Staff ID",
+                                "Roles and branches",
+                                "Department",
+                                "Duty",
+                                "Status",
+                            ],
+                            [
+                                [
+                                    r["name"],
+                                    r["email"],
+                                    r["staff_id"] or "",
+                                    "; ".join(r["assignments"]),
+                                    r["department"],
+                                    r["duty"],
+                                    r["status"],
+                                ]
+                                for r in rows
+                            ],
+                        )
+                    ],
+                ),
+                spreadsheet,
+            )
         html = printing.render("documents/print/staff_list.html", context)
         return printing.respond(request, html, "staff-list")
 

@@ -55,4 +55,37 @@ describe("DocumentActions", () => {
     fireEvent.click(screen.getByRole("button", { name: "Close preview" }));
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   });
+
+  it("offers Excel and CSV when the report has them, on the same endpoint", async () => {
+    const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+    render(
+      <DocumentActions
+        path="/care/reports/print/?branch=b1"
+        filename="overview"
+        label="Overview"
+        formats={["pdf", "xlsx", "csv"]}
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Download Overview as Excel" }));
+    await waitFor(() =>
+      expect(apiDownload).toHaveBeenCalledWith(
+        "/care/reports/print/?branch=b1&output=xlsx",
+        "test-token",
+      ),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Download Overview as CSV" }));
+    await waitFor(() =>
+      expect(apiDownload).toHaveBeenCalledWith(
+        "/care/reports/print/?branch=b1&output=csv",
+        "test-token",
+      ),
+    );
+    click.mockRestore();
+  });
+
+  it("offers only the PDF by default", () => {
+    render(<DocumentActions path="/x/print/" filename="x" label="X" />);
+    expect(screen.queryByRole("button", { name: "Download X as Excel" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Download X as PDF" })).toBeInTheDocument();
+  });
 });
