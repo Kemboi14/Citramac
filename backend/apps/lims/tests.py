@@ -63,7 +63,7 @@ class LimsTests(APITestCase):
                 specimen=self.specimen,
                 result_value="98",
                 unit="mg/dL",
-                recorded_by=self.lab_tech,
+                recorded_by=self.clinician,
             )
 
         self.access_clinician, _ = issue_tokens(self.clinician)
@@ -156,3 +156,209 @@ class LimsTests(APITestCase):
             **self._auth(self.access_clinician),
         )
         self.assertEqual(response.status_code, 201, response.data)
+
+
+class LabWorkflowTests(LimsTests):
+    """Owner decisions 2026-11-30: priority and reason, cancel, rejected samples,
+    corrected results, four-eyes validation, abnormal / critical results notified."""
+
+    def setUp(self):
+        super().setUp()
+        with platform_admin_context():
+            self.patient.payer = "WAIVER"  # cleared: collection is never held for payment here
+            self.patient.save(update_fields=["payer"])
+            self.lab_tech2 = User.objects.create_user(
+                email="labtech2@org.test",
+                password="Password123!",
+                organization=self.org,
+                is_active=True,
+            )
+            self.lab_tech2.roles.add(
+                Role.objects.get(name="Lab Technician", organization__isnull=True)
+            )
+        self.access_lab_tech2, _ = issue_tokens(self.lab_tech2)
+
+    def post(self, name, token, body=None, *args):
+        return self.client.post(
+            reverse(name, args=args), body or {}, format="json", **self._auth(token)
+        )
+
+    def new_order(self, **body):
+        response = self.post(
+            "lab-order-list",
+            self.access_clinician,
+            {"encounter": str(self.encounter.id), "loinc_code": self.loinc.code, **body},
+        )
+        self.assertEqual(response.status_code, 201, response.data)
+        return response.data["id"]
+
+    def collect(self, order_id, token=None):
+        return self.post(
+            "lab-specimen-list", token or self.access_lab_tech, {"lab_order": order_id}
+        )
+
+    def enter(self, order_id, specimen_id=None, token=None, **body):
+        return self.post(
+            "lab-result-list",
+            token or self.access_lab_tech,
+            {"lab_order": order_id, "specimen": specimen_id, "result_value": "5", **body},
+        )
+
+    def test_priority_and_reason_are_recorded_and_priority_is_served(self):
+        order_id = self.new_order(priority="stat", reason="Suspected lithium toxicity")
+        with platform_admin_context():
+            order = LabOrder.objects.get(pk=order_id)
+        self.assertEqual((order.priority, order.reason), ("stat", "Suspected lithium toxicity"))
+        bad = self.post(
+            "lab-order-list",
+            self.access_clinician,
+            {"encounter": str(self.encounter.id), "loinc_code": self.loinc.code, "priority": "now"},
+        )
+        self.assertEqual(bad.status_code, 400)
+        default_id = self.new_order()
+        with platform_admin_context():
+            default = LabOrder.objects.get(pk=default_id)
+        self.assertEqual(default.priority, "routine")
+
+    def test_an_order_without_a_result_is_cancelled_with_a_reason(self):
+        order_id = self.new_order()
+        self.assertEqual(
+            self.post("lab-order-cancel", self.access_clinician, {}, order_id).status_code, 400
+        )
+        done = self.post(
+            "lab-order-cancel", self.access_clinician, {"reason": "Ordered in error"}, order_id
+        )
+        self.assertEqual(done.status_code, 200, done.data)
+        self.assertEqual(
+            (done.data["status"], done.data["cancel_reason"]), ("CANCELLED", "Ordered in error")
+        )
+        self.assertEqual(self.collect(order_id).status_code, 400)
+        self.assertEqual(
+            self.post(
+                "lab-order-cancel", self.access_clinician, {"reason": "again"}, order_id
+            ).status_code,
+            400,
+        )
+        # The fixture's order already has a result: it can't be cancelled.
+        with_result = self.post(
+            "lab-order-cancel", self.access_clinician, {"reason": "x"}, self.lab_order.id
+        )
+        self.assertEqual(with_result.status_code, 400)
+
+    def test_cancelling_voids_a_charge_not_yet_invoiced(self):
+        from apps.care_pathway.models import BillingService, ChargeItem
+
+        order_id = self.new_order()
+        with platform_admin_context():
+            service = BillingService.objects.create(organization=self.org, name="Creatinine")
+            charge = ChargeItem.objects.create(
+                organization=self.org, patient=self.patient, service=service, lab_order_id=order_id
+            )
+        done = self.post(
+            "lab-order-cancel", self.access_clinician, {"reason": "Not needed"}, order_id
+        )
+        self.assertEqual(done.status_code, 200, done.data)
+        self.assertFalse(done.data["charge_invoiced"])
+        with platform_admin_context():
+            charge.refresh_from_db()
+        self.assertIsNotNone(charge.voided_at)
+
+    def test_a_rejected_sample_is_recollected_and_charged_once(self):
+        order_id = self.new_order()
+        first = self.collect(order_id)
+        self.assertEqual(first.status_code, 201, first.data)
+        spec = first.data["id"]
+        self.assertEqual(
+            self.post(
+                "lab-specimen-reject", self.access_lab_tech, {"reason": "ZZ"}, spec
+            ).status_code,
+            400,
+        )
+        rejected = self.post(
+            "lab-specimen-reject",
+            self.access_lab_tech,
+            {"reason": "RH", "note": "Grossly haemolysed"},
+            spec,
+        )
+        self.assertEqual(rejected.status_code, 200, rejected.data)
+        self.assertEqual(rejected.data["rejected_reason"], "RH")
+        with platform_admin_context():
+            self.assertEqual(LabOrder.objects.get(pk=order_id).status, "SPECIMEN_REJECTED")
+        self.assertEqual(self.enter(order_id, spec).status_code, 400)  # rejected sample
+        self.assertEqual(self.enter(order_id).status_code, 400)  # order waits for a new sample
+        second = self.collect(order_id)
+        self.assertEqual(second.status_code, 201, second.data)
+        with platform_admin_context():
+            self.assertEqual(LabOrder.objects.get(pk=order_id).status, "SPECIMEN_COLLECTED")
+        self.assertEqual(self.enter(order_id, second.data["id"]).status_code, 201)
+
+    def test_whoever_entered_a_result_cannot_validate_it(self):
+        order_id = self.new_order()
+        spec = self.collect(order_id).data["id"]
+        result = self.enter(order_id, spec)
+        self.assertEqual(result.status_code, 201, result.data)
+        own = self.post("lab-result-validate", self.access_lab_tech, {}, result.data["id"])
+        self.assertEqual(own.status_code, 400)
+        other = self.post("lab-result-validate", self.access_lab_tech2, {}, result.data["id"])
+        self.assertEqual(other.status_code, 200, other.data)
+
+    def test_a_critical_result_tells_the_orderer_once_validated(self):
+        from apps.notifications.models import Notification
+
+        order_id = self.new_order()
+        spec = self.collect(order_id).data["id"]
+        result = self.enter(order_id, spec, interpretation="CRITICAL")
+        self.assertTrue(result.data["is_abnormal"])
+        with platform_admin_context():
+            self.assertFalse(Notification.objects.filter(recipient=self.clinician).exists())
+        self.post("lab-result-validate", self.access_lab_tech2, {}, result.data["id"])
+        with platform_admin_context():
+            notice = Notification.objects.get(recipient=self.clinician)
+        self.assertEqual(notice.category, "LAB_RESULT")
+        self.assertEqual(notice.severity, "CRITICAL")
+        self.assertNotIn(
+            "5", notice.title + notice.body.replace(str(self.patient.get_full_name()), "")
+        )
+        # A normal result tells no one.
+        self.post("lab-result-validate", self.access_lab_tech, {}, self.result.id)
+        with platform_admin_context():
+            self.assertEqual(Notification.objects.filter(recipient=self.clinician).count(), 1)
+
+    def test_a_validated_result_is_corrected_by_a_new_result(self):
+        from apps.care_pathway import labs
+
+        self.post("lab-result-validate", self.access_lab_tech, {}, self.result.id)
+        unvalidated_fix = self.post(
+            "lab-result-correct",
+            self.access_lab_tech,
+            {"result_value": "1", "reason": "x"},
+            self.result.id,
+        )
+        self.assertEqual(unvalidated_fix.status_code, 201, unvalidated_fix.data)
+        self.assertEqual(
+            self.post(
+                "lab-result-correct",
+                self.access_lab_tech,
+                {"result_value": "2", "reason": "y"},
+                self.result.id,
+            ).status_code,
+            400,
+        )  # already corrected: correct the latest one
+        with platform_admin_context():
+            self.assertEqual(LabOrder.objects.get(pk=self.lab_order.pk).status, "RESULT_PENDING")
+            original = LabResult.objects.get(pk=self.result.pk)
+        self.assertEqual(original.result_value, "98")  # never changed
+        corrected_id = unvalidated_fix.data["id"]
+        self.assertEqual(str(unvalidated_fix.data["supersedes"]), str(self.result.id))
+        # Until the correction is validated, the original is shown, marked.
+        with platform_admin_context():
+            row = labs.lab_overview(self.patient)["results"][0]
+        self.assertEqual((row["value"], row["correction_pending"]), ("98", True))
+        self.post("lab-result-validate", self.access_lab_tech2, {}, corrected_id)
+        with platform_admin_context():
+            rows = labs.lab_overview(self.patient)["results"]
+            awaiting = labs.awaiting_acknowledgement_ordered_by(self.clinician)
+        self.assertEqual([r["value"] for r in rows], ["1"])
+        self.assertEqual(rows[0]["corrects"]["value"], "98")
+        self.assertTrue(rows[0]["needs_acknowledging"])  # a correction is always acknowledged
+        self.assertEqual([str(r.pk) for r in awaiting], [corrected_id])

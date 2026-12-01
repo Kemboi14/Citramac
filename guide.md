@@ -2063,3 +2063,53 @@ Plans signed before today need a primary clinician at their next signature.
 Not built, by design: Outpatient / Inpatient tabs on the care-plan screen (one job per screen —
 the inpatient parts stay in their own modules, linked from the plan and the intervention page);
 CP- / INT- reference numbers (the plan's version and the action name identify them).
+
+### 2026-11-30 — laboratory orders, samples and results; named controlled-drug witness
+
+On the owner's decisions of 2026-11-30 (mapping stated before building, §7), after a gap review of
+medication and laboratory work. `apps/lims/workflow.py`.
+
+1. **Priority and reason.** A lab order carries a priority (routine, urgent, ASAP, STAT — R4
+   `request-priority`, served as `lab-order-priority`) and an optional reason as the clinician wrote
+   it (`ServiceRequest.reasonCode.text`; no code is inferred). Both the client record's Labs module
+   and the Laboratory page ask for them.
+2. **Cancel.** An order with no result is cancelled with a reason (`ServiceRequest.status` revoked;
+   who, when, why). A cancelled order can't have a sample collected or a result entered, and leaves
+   the "Orders awaiting payment" list. Its charge is voided unless it is already on an invoice, which
+   finance corrects.
+3. **Rejected samples.** A sample the laboratory can't use is rejected with a reason from HL7 v2
+   table 0490 (served as `specimen-reject-reason`; R4 `Specimen.status` unsatisfactory). The order
+   shows "Sample rejected — recollect" until a new sample is collected. No result can be entered from
+   a rejected sample. The order is charged once however many samples it takes.
+4. **Corrected results.** A validated result is never edited. A correction is a new result that
+   supersedes it, with a required reason (R4 `Observation.status` corrected). It goes through
+   validation again. Until then the original shows "Correction awaiting validation". Afterwards the
+   record shows the correction with the value it replaced. A correction always needs a prescriber's
+   acknowledgement, whatever its flag.
+5. **Four eyes.** Whoever entered a result can't validate it. A laboratory with one scientist on duty
+   can't release results until a second person validates them (owner accepted).
+6. **Results that need attention.** When an abnormal, critical or corrected result is validated, the
+   clinician who ordered it and the client's care coordinator get an in-app notice (category "Lab
+   result"; critical results get critical severity). The notice names the client and the test, never
+   the value, and there is no email or SMS. The result also appears in the orderer's My tasks ("You
+   ordered it") until a prescriber acknowledges it, even for a client outside their caseload. A
+   normal first result notifies no one. The Laboratory page records the report's flag (Normal /
+   Abnormal / Critical) instead of an "abnormal" tick.
+7. **Named controlled-drug witness.** The MAR witness for a controlled drug is a member of the
+   clinical staff who can open the admission's branch, picked from a list. It can never be the
+   person giving the dose (`MedicationAdministration.witness`, migration `ipd_ward 0014`). R4: a
+   `MedicationAdministration.performer` with function `witness` (`med-admin-perform-function`).
+   Doses recorded before today keep the typed name only.
+
+FHIR: lab resources (ServiceRequest, Specimen, Observation) and MedicationAdministration are still
+**not emitted**. Test codes come from the 10-code LOINC stub (`dha_interop 0003`), which stays
+unverified until the LOINC Table File is loaded (§6). The codes above, and their CodeSystem URLs,
+were read from `hl7.fhir.r4.core` 4.0.1, not from recall. Because nothing is emitted, there are no
+published examples (§3 item 8 stays open for lab work until LOINC is in place). Migrations
+`lims 0005`, `care_pathway 0076` (value sets), `notifications 0007`, `ipd_ward 0014`.
+
+Reversibility: cheap. Additive fields and rows. No validated result, signed record or dose already
+given is changed, and a correction leaves the original in place.
+
+Still open (offered, not chosen): **stopping a medication order.** Today an order can't be stopped.
+Every order since admission stays on the MAR, and the pharmacy can still dispense it.

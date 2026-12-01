@@ -3043,12 +3043,15 @@ export interface MarState {
   orders: MarOrder[];
   entries: MarEntry[];
   pending_effects: MarEntry[];
+  /** Clinical staff who may witness a controlled-drug dose. */
+  witnesses?: { id: string; name: string }[];
 }
 export interface DoseDocumentation {
   outcome: "ADMINISTERED" | "REFUSED" | "WITHHELD";
   notes?: string;
   prn_indication?: string;
-  witness_name?: string;
+  /** The witness's user id, from MarState.witnesses (controlled drugs). */
+  witness?: string;
   own_supply?: boolean;
   override_reason?: string;
 }
@@ -3447,8 +3450,23 @@ export interface LabsState {
     code: string;
     name: string;
     status: string;
+    /** R4 request-priority code: routine | urgent | asap | stat. */
+    priority: string;
+    reason: string;
     ordered_at: string;
     ordered_by: string;
+    cancelled_at: string | null;
+    cancelled_by: string;
+    cancel_reason: string;
+    specimens: {
+      id: string;
+      barcode: string;
+      collected_at: string;
+      rejected: boolean;
+      rejected_reason: string;
+      rejected_note: string;
+      rejected_at: string | null;
+    }[];
   }[];
   results: {
     id: string;
@@ -3467,6 +3485,12 @@ export interface LabsState {
     acknowledged: boolean;
     acknowledged_by: string;
     acknowledged_at: string | null;
+    /** Abnormal, critical or a correction, and not yet acknowledged. */
+    needs_acknowledging: boolean;
+    /** The earlier validated result this one corrects. */
+    corrects: { value: string; unit: string; interpretation: string; reason: string } | null;
+    /** A correction is entered and waiting for laboratory validation. */
+    correction_pending: boolean;
   }[];
   order_sets: Record<string, string[]>;
   /** Abnormal-result acknowledgement is for prescribers only. */
@@ -3508,8 +3532,25 @@ export const recordNaloxone = (t: string, id: string, body: Record<string, unkno
   post(t, `/care/clients/${id}/naloxone/`, body);
 export const getLabs = (t: string, id: string) =>
   apiRequest<LabsState>(`/care/clients/${id}/labs/`, { accessToken: t });
-export const orderLabs = (t: string, id: string, codes: string[]) =>
-  post(t, `/care/clients/${id}/labs/`, { codes });
+export const orderLabs = (
+  t: string,
+  id: string,
+  codes: string[],
+  extra: { priority?: string; reason?: string } = {},
+) => post(t, `/care/clients/${id}/labs/`, { codes, ...extra });
+export const cancelLabOrder = (t: string, orderId: string, reason: string) =>
+  post(t, `/care/labs/orders/${orderId}/cancel/`, { reason });
+export const correctLabResult = (
+  t: string,
+  resultId: string,
+  body: {
+    value: string;
+    interpretation: "NORMAL" | "ABNORMAL" | "CRITICAL";
+    reason: string;
+    unit?: string;
+    reference_range?: string;
+  },
+) => post(t, `/care/labs/results/${resultId}/correct/`, body);
 export const acknowledgeLab = (t: string, resultId: string, note = "") =>
   post(t, `/care/labs/results/${resultId}/acknowledge/`, { note });
 export const enterLabResult = (

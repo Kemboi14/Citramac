@@ -9,7 +9,25 @@ vi.mock("../../auth/useAuth", () => ({
   useAuth: () => ({ accessToken: "test-token" }),
 }));
 
+vi.mock("../care/shared/useValueSets", () => ({
+  useValueSets: () => ({
+    ready: true,
+    error: null,
+    options: (id: string) =>
+      id === "lab-order-priority"
+        ? [
+            { code: "routine", display: "Routine" },
+            { code: "stat", display: "STAT" },
+          ]
+        : [],
+    label: (_id: string, code: string) => code,
+  }),
+}));
+
 vi.mock("../../lib/limsApi", () => ({
+  cancelLabOrder: vi.fn(),
+  correctLabResult: vi.fn(),
+  rejectSpecimen: vi.fn(),
   collectSpecimen: vi.fn(),
   createLabOrder: vi.fn(),
   listLabResults: vi.fn().mockResolvedValue({ count: 0, results: [] }),
@@ -47,6 +65,7 @@ describe("LimsPage", () => {
     expect(screen.getByRole("heading", { name: "Laboratory workbench" })).toBeInTheDocument();
     expect(screen.getByText("Jane Client")).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "QC validation queue" })).toBeInTheDocument();
+    expect(screen.getByRole("option", { name: "STAT" })).toBeInTheDocument();
     expect(screen.queryByText(/allergies and alerts will stay on screen/i)).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "Change client" }));

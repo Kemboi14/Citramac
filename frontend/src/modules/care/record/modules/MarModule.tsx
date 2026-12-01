@@ -61,7 +61,7 @@ function orderTitle(o: MarOrder) {
  * order: at one of today's dose times or as an unscheduled dose. A PRN order's
  * written maximum per 24 h is enforced; giving another needs a recorded reason. */
 export function MarModule({ patientId }: { patientId: string }) {
-  const { accessToken } = useAuth();
+  const { accessToken, profile } = useAuth();
   const [mar, setMar] = useState<MarState | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [forms, setForms] = useState<Record<string, DoseForm>>({});
@@ -107,10 +107,12 @@ export function MarModule({ patientId }: { patientId: string }) {
     outcome,
     notes: x.notes,
     prn_indication: x.indication,
-    witness_name: x.witness,
+    witness: x.witness,
     own_supply: x.own,
     override_reason: x.override,
   });
+
+  const witnesses = (mar?.witnesses ?? []).filter((p) => p.id !== profile?.id);
 
   if (!mar)
     return error ? (
@@ -224,12 +226,10 @@ export function MarModule({ patientId }: { patientId: string }) {
                   />
                 )}
                 {o.controlled_drug && (
-                  <input
-                    className={INPUT}
-                    aria-label="Witness"
-                    placeholder="Second signature — witness name"
+                  <WitnessSelect
+                    people={witnesses}
                     value={x.witness}
-                    onChange={(e) => patch(o.id, defaultSlot(o), { witness: e.target.value })}
+                    onChange={(id) => patch(o.id, defaultSlot(o), { witness: id })}
                   />
                 )}
                 <input
@@ -293,6 +293,7 @@ export function MarModule({ patientId }: { patientId: string }) {
           <UnlinkedDose
             key={e.id}
             entry={e}
+            witnesses={witnesses}
             form={formFor(e.id)}
             onChange={(p) => patch(e.id, "", p)}
             onChart={(outcome) =>
@@ -354,14 +355,44 @@ export function MarModule({ patientId }: { patientId: string }) {
   );
 }
 
+/** The second clinician present for a controlled-drug dose, picked by name
+ * from the clinical staff (never the person giving it — the server checks). */
+function WitnessSelect({
+  people,
+  value,
+  onChange,
+}: {
+  people: { id: string; name: string }[];
+  value: string;
+  onChange: (id: string) => void;
+}) {
+  return (
+    <select
+      className={INPUT}
+      aria-label="Witness"
+      value={value}
+      onChange={(e) => onChange(e.target.value)}
+    >
+      <option value="">Witness — second clinician present</option>
+      {people.map((p) => (
+        <option key={p.id} value={p.id}>
+          {p.name}
+        </option>
+      ))}
+    </select>
+  );
+}
+
 /** A scheduled MAR row created outside an order (e.g. from the ward module). */
 function UnlinkedDose({
   entry,
+  witnesses,
   form,
   onChange,
   onChart,
 }: {
   entry: MarEntry;
+  witnesses: { id: string; name: string }[];
   form: DoseForm;
   onChange: (p: Partial<DoseForm>) => void;
   onChart: (outcome: DoseDocumentation["outcome"]) => void;
@@ -388,12 +419,10 @@ function UnlinkedDose({
           />
         )}
         {entry.controlled_drug && (
-          <input
-            className={INPUT}
-            aria-label="Witness"
-            placeholder="Second signature — witness name"
+          <WitnessSelect
+            people={witnesses}
             value={form.witness}
-            onChange={(e) => onChange({ witness: e.target.value })}
+            onChange={(id) => onChange({ witness: id })}
           />
         )}
         <input

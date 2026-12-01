@@ -882,6 +882,8 @@ def mar_today(patient):
         "pending_effects": [
             r for r in rows if r["is_prn"] and r["status"] == "ADMINISTERED" and not r["effect"]
         ],
+        # Who may witness a controlled-drug dose (the server refuses the giver).
+        "witnesses": witness_choices(admission),
     }
 
 
@@ -906,6 +908,38 @@ def _mar_row(e, now):
         "by": _name(e.administered_by),
         "prn_max_override_reason": e.prn_max_override_reason,
     }
+
+
+def witness_choices(admission, user=None):
+    """[{"id", "name"}] — clinical staff who can open the admission's branch and
+    may witness a controlled-drug dose; never the person giving it."""
+    from . import task_assignees
+
+    branch_id = None
+    if admission is not None:
+        episode = getattr(admission, "episode", None)
+        branch_id = (episode.branch_id if episode else None) or getattr(
+            admission.encounter, "branch_id", None
+        )
+    people = task_assignees.people_at_branch(admission.organization_id, branch_id)
+    return [p for p in people if not user or p["id"] != str(user.pk)]
+
+
+def resolve_witness(admission, user, witness_id):
+    """The witness for a controlled-drug dose: a named member of the clinical
+    staff, picked from the list, who is not the person giving the dose."""
+    wanted = str(witness_id or "").strip()
+    if not wanted:
+        raise ValidationError(
+            {"witness": "A controlled drug needs a witness — choose the second clinician present."}
+        )
+    if wanted == str(user.pk):
+        raise ValidationError({"witness": "The witness must be someone other than you."})
+    if not any(p["id"] == wanted for p in witness_choices(admission, user)):
+        raise ValidationError({"witness": "Choose the witness from the clinical staff list."})
+    from apps.accounts.models import User
+
+    return User.objects.get(pk=wanted)
 
 
 @transaction.atomic
@@ -983,11 +1017,10 @@ def record_administration(
         raise ValidationError(
             {"notes": "A reason is required when a dose is declined or withheld."}
         )
+    witness_user = None
     if outcome == "ADMINISTERED":
-        if entry.controlled_drug and not (witness or "").strip():
-            raise ValidationError(
-                {"witness_name": "A second signature (witness) is required for a controlled drug."}
-            )
+        if entry.controlled_drug:
+            witness_user = resolve_witness(entry.admission, user, witness)
         if entry.is_prn and not (indication or "").strip():
             raise ValidationError({"prn_indication": "Say why the PRN dose is being given now."})
         order = entry.prescription_item
@@ -1014,7 +1047,8 @@ def record_administration(
     entry.administered_at = timezone.now()
     entry.notes = notes
     entry.prn_indication = (indication or entry.prn_indication).strip()
-    entry.witness_name = (witness or "").strip()
+    entry.witness = witness_user
+    entry.witness_name = _name(witness_user) if witness_user else ""
     entry.own_supply = bool(own_supply)
     entry.save()
     return entry

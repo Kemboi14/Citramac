@@ -3597,7 +3597,11 @@ class ClientLabsView(APIView):
         from . import labs
 
         orders = labs.place_orders(
-            _patient(patient_id), request.user, request.data.get("codes") or []
+            _patient(patient_id),
+            request.user,
+            request.data.get("codes") or [],
+            priority=request.data.get("priority") or "routine",
+            reason=request.data.get("reason") or "",
         )
         return Response({"orders": [str(o.pk) for o in orders]}, status=status.HTTP_201_CREATED)
 

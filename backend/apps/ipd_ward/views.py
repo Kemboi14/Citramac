@@ -453,7 +453,7 @@ class MedicationAdministrationViewSet(AuditedReadMixin, NoHardDeleteMixin, views
             request.data.get("status", "ADMINISTERED"),
             notes=request.data.get("notes", ""),
             indication=request.data.get("prn_indication", ""),
-            witness=request.data.get("witness_name", ""),
+            witness=request.data.get("witness") or "",
             override_reason=request.data.get("override_reason", ""),
         )
         return Response(MedicationAdministrationSerializer(entry).data)

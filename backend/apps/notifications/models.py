@@ -27,6 +27,9 @@ class Notification(models.Model):
     # A staff member's professional profile: complete it, submitted (to
     # reviewers), verified / returned, and licence expiry reminders.
     CATEGORY_PRACTITIONER_PROFILE = "PRACTITIONER_PROFILE"
+    # A validated laboratory result that is abnormal, critical or corrected
+    # (apps.lims.workflow.notify_result) — to the orderer and care coordinator.
+    CATEGORY_LAB_RESULT = "LAB_RESULT"
     CATEGORY_CHOICES = [
         (CATEGORY_RISK_ALERT, "Risk Alert"),
         (CATEGORY_SYSTEM, "System"),
@@ -35,6 +38,7 @@ class Notification(models.Model):
         (CATEGORY_FACILITY_LICENCE, "Facility Licence"),
         (CATEGORY_CARE_TASK, "Task assigned"),
         (CATEGORY_PRACTITIONER_PROFILE, "Professional profile"),
+        (CATEGORY_LAB_RESULT, "Lab result"),
     ]
     SEVERITY_INFO = "INFO"
     SEVERITY_WARNING = "WARNING"

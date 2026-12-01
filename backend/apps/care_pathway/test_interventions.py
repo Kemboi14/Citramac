@@ -222,10 +222,27 @@ class MarTests(CarePlanTestCase):
     def test_a_controlled_drug_needs_a_witness_and_a_prn_needs_an_indication(self):
         controlled = self.entry(10, controlled_drug=True)
         self.assertEqual(self.give(controlled).status_code, 400)
-        self.assertEqual(self.give(controlled, witness_name="K. Mutua").status_code, 200)
+        self.assertEqual(self.give(controlled, witness_name="K. Mutua").status_code, 400)
+        self.assertEqual(self.give(controlled, witness=str(self.nurse.pk)).status_code, 400)
+        done = self.give(controlled, witness=str(self.psych.pk))
+        self.assertEqual(done.status_code, 200, done.data)
+        with platform_admin_context():
+            controlled.refresh_from_db()
+        self.assertEqual(controlled.witness_id, self.psych.pk)
+        self.assertEqual(controlled.witness_name, "Dr Senior")
         prn = self.entry(10, is_prn=True)
         self.assertEqual(self.give(prn).status_code, 400)
         self.assertEqual(self.give(prn, prn_indication="Acute agitation").status_code, 200)
+
+    def test_the_witness_is_another_clinician_from_the_list(self):
+        controlled = self.entry(10, controlled_drug=True)
+        refused = self.give(controlled, witness=str(self.nurse.pk))
+        self.assertEqual(refused.status_code, 400)
+        self.assertIn("someone other than you", str(refused.data["witness"]))
+        unknown = self.give(controlled, witness="00000000-0000-0000-0000-000000000000")
+        self.assertEqual(unknown.status_code, 400)
+        state = self.client.get(reverse("care-mar", args=[self.pid]), **self.auth).data
+        self.assertIn(str(self.psych.pk), [p["id"] for p in state["witnesses"]])
 
     def test_a_given_prn_dose_awaits_an_effect_check_that_is_then_recorded(self):
         prn = self.entry(10, is_prn=True)
