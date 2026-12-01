@@ -75,7 +75,7 @@ vi.mock("../../lib/caseloadApi", () => ({
 }));
 
 describe("MyWorkCharts", () => {
-  it("charts my own tasks and clients and lists my clients", async () => {
+  it("charts my own tasks and clients, without a client table", async () => {
     render(
       <MemoryRouter>
         <MyWorkCharts interventions={{ assigned: 1, in_progress: 2, completed: 3 }} />
@@ -83,10 +83,6 @@ describe("MyWorkCharts", () => {
     );
     expect(await screen.findByText("(1 overdue)")).toBeInTheDocument();
     expect(screen.getByText("Medicines")).toBeInTheDocument();
-    expect(screen.getByText("Inpatient · Ward A · 3")).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "Open the record of Ben Doe" })).toHaveAttribute(
-      "href",
-      "/clinical/clients/p2/snapshot",
-    );
+    expect(screen.queryByRole("table", { name: "My clients" })).not.toBeInTheDocument();
   });
 });

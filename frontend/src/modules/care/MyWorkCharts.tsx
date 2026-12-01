@@ -2,14 +2,9 @@ import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { useAuth } from "../../auth/useAuth";
 import { DonutChart } from "../../components/charts/DonutChart";
-import { EmptyState } from "../../components/EmptyState";
-import { Pager, usePaged } from "../../components/Pager";
 import { getCaseload, type CaseloadRow } from "../../lib/caseloadApi";
 import { getMyTasks, type MyTask } from "../../lib/carePathwayApi";
-import { formatDateTime } from "./shared/format";
-import { clientRecordPath } from "./shared/recordRoutes";
-import { BTN_GHOST, TABLE, TD, TH } from "./shared/styles";
-import { Card, PriorityPill } from "./shared/ui";
+import { Card } from "./shared/ui";
 import { errorText } from "./triage/helpers";
 
 const PRIORITIES = [
@@ -19,8 +14,6 @@ const PRIORITIES = [
   { key: "GREEN", label: "Green", bar: "bg-priority-green" },
   { key: "", label: "Not triaged", bar: "bg-ink-300" },
 ] as const;
-
-const CLIENTS_PER_PAGE = 5;
 
 /** One labelled horizontal bar; `part` (optional) is drawn darker inside it. */
 function BarRow({
@@ -76,8 +69,7 @@ function BarRow({
 
 /**
  * The signed-in clinician's own work as charts and a table: tasks by type,
- * clients by triage priority, care-plan actions they are responsible for, and
- * their caseload. Read-only, from the same endpoints as My tasks and My Caseload
+ * clients by triage priority, and care-plan actions they are responsible for. Read-only, from the same endpoints as My tasks and My Caseload
  * (no new data, nothing stored).
  */
 export function MyWorkCharts({
@@ -105,8 +97,6 @@ export function MyWorkCharts({
       cancelled = true;
     };
   }, [accessToken]);
-
-  const { rows: shownClients, pager } = usePaged(clients ?? [], CLIENTS_PER_PAGE);
 
   if (error) return <p className="mb-4 text-[13px] text-status-red">{error}</p>;
 
@@ -211,63 +201,6 @@ export function MyWorkCharts({
           )}
         </Card>
       </div>
-
-      <Card
-        title="My clients"
-        aside={clients && clients.length > 0 ? <Pager {...pager} /> : undefined}
-        bodyClassName="p-0 overflow-x-auto"
-        className="mb-4"
-      >
-        {!clients ? (
-          <p className="px-5 py-4 text-[13px] text-ink-500">Loading…</p>
-        ) : clients.length === 0 ? (
-          <EmptyState title="No clients on your caseload" />
-        ) : (
-          <table className={`${TABLE} min-w-[640px]`} aria-label="My clients">
-            <thead>
-              <tr>
-                <th className={TH}>Client</th>
-                <th className={TH}>Priority</th>
-                <th className={TH}>Setting</th>
-                <th className={TH}>Next appointment</th>
-                <th className={TH}>
-                  <span className="sr-only">Open</span>
-                </th>
-              </tr>
-            </thead>
-            <tbody>
-              {shownClients.map((c) => (
-                <tr key={c.id} className="hover:bg-surface-bg">
-                  <td className={TD}>
-                    <div className="font-semibold text-ink-900">{c.name}</div>
-                    <div className="text-[11px] text-ink-500">{c.citramac_number}</div>
-                  </td>
-                  <td className={TD}>
-                    <PriorityPill priority={c.priority} />
-                  </td>
-                  <td className={TD}>
-                    {c.care_setting === "INPATIENT"
-                      ? ["Inpatient", c.ward, c.bed].filter(Boolean).join(" · ")
-                      : "Outpatient"}
-                  </td>
-                  <td className={TD}>
-                    {c.next_appointment ? formatDateTime(c.next_appointment.scheduled_for) : "—"}
-                  </td>
-                  <td className={`${TD} text-right`}>
-                    <Link
-                      to={clientRecordPath(c.id, "snapshot")}
-                      className={`${BTN_GHOST} !px-3 !py-1.5 !text-[12.5px] whitespace-nowrap`}
-                      aria-label={`Open the record of ${c.name}`}
-                    >
-                      Open
-                    </Link>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        )}
-      </Card>
     </>
   );
 }
