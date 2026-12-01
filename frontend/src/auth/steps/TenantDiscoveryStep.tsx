@@ -9,20 +9,12 @@ import { AlertTriangleIcon, ArrowRightIcon, MailIcon } from "./icons";
  * Pre-login tenant discovery (docs/14-TENANT-BRANDED-LOGIN-UX.md) — a staff
  * member types their work email, the backend resolves their organization by
  * email domain, and the next step (TenantLoginStep) renders branded to that
- * tenant. One component covers both the normal and "unknown domain" visual
- * states from the mockups (citramac-tenant-discovery.html /
- * citramac-tenant-discovery-error.html) rather than two separate routes,
- * since they're the same form with a different result.
- *
- * `Organization.register_email_domain()` (backend) now auto-registers every
- * real staff member's email domain the moment they're invited/onboarded, so
- * a genuine org member should essentially never land on the "not found"
- * state below — it's really only a genuine typo in the email address.
- * Platform staff (Super Admin and other organization=None accounts) are a
- * third possible outcome, not a failure state: `onSuccess` fires with
- * `tenant: null` for them (see TenantDiscoveryView's docstring), and
- * TenantLoginStep.tsx renders that as generic platform branding — no
- * separate sign-in link needed, email alone is enough to route correctly.
+ * tenant. An email with no account is refused by the server
+ * (EMAIL_NOT_REGISTERED, owner's decision 2026-12-01) and stays on this form,
+ * shown as the "couldn't continue" state from the mockups
+ * (citramac-tenant-discovery-error.html); it never reaches the password step.
+ * Platform staff (organization=None) are not a failure: `onSuccess` fires with
+ * `tenant: null`, and TenantLoginStep.tsx renders generic platform branding.
  */
 export function TenantDiscoveryStep({
   onSuccess,
@@ -71,7 +63,7 @@ export function TenantDiscoveryStep({
       const { tenant } = await tenantDiscovery(email.trim());
       onSuccess(email.trim(), tenant);
     } catch (err) {
-      if (err instanceof ApiError && err.code === "TENANT_NOT_FOUND") {
+      if (err instanceof ApiError && err.code === "EMAIL_NOT_REGISTERED") {
         setNotFound(true);
       } else {
         setFieldError(err instanceof ApiError ? err.message : "Something went wrong.");
@@ -137,7 +129,7 @@ export function TenantDiscoveryStep({
                 <strong className="mb-0.5 block font-semibold text-status-red-strong">
                   We couldn&rsquo;t continue with the information provided.
                 </strong>
-                Please contact your organisation administrator.
+                Please check the email address and try again.
               </span>
             </div>
           )}
@@ -148,19 +140,7 @@ export function TenantDiscoveryStep({
           </AuthButton>
         </form>
 
-        <div
-          aria-hidden="true"
-          className="my-5 flex items-center gap-3 text-xs text-ink-400 before:h-px before:flex-1 before:bg-surface-border after:h-px after:flex-1 after:bg-surface-border"
-        >
-          <span>or</span>
-        </div>
-        <a
-          href="mailto:support@citramac.com"
-          className="flex items-center justify-center gap-2 text-center text-xs text-ink-500 hover:text-brand-green-dark"
-        >
-          Need help? Contact your organisation administrator.
-        </a>
-
+        <div className="mt-7" />
         <SecureFooter label="Your data is secure and encrypted" edgeClassName="-mx-11 -mb-7" />
       </div>
     </div>

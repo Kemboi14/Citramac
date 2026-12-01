@@ -920,26 +920,25 @@ class ForgotPasswordEnumerationTests(APITestCase):
                 email="known@org-y.test", password="Whatever123!", organization=org, is_active=True
             )
 
-    def test_known_and_unknown_email_get_same_shaped_response(self):
+    def test_unregistered_email_cannot_start_a_reset(self):
+        """Owner's decision 2026-12-01: an unknown email is refused, no code is
+        issued or sent, and it never reaches the code step."""
+        from django.core import mail
+
         known = self.client.post(reverse("auth-forgot-password"), {"email": "known@org-y.test"})
-        unknown = self.client.post(reverse("auth-forgot-password"), {"email": "nobody@org-y.test"})
         self.assertEqual(known.status_code, 200)
-        self.assertEqual(unknown.status_code, 200)
-        self.assertEqual(set(known.data.keys()), set(unknown.data.keys()))
+        self.assertIn("otp_token", known.data)
 
-        # The unknown one never resolves to anything real.
-        bad_verify = self.client.post(
-            reverse("auth-verify-otp"), {"otp_token": unknown.data["otp_token"], "otp": "123456"}
-        )
-        self.assertEqual(bad_verify.status_code, 400)
-
-        # ...and a wrong code for the real account answers exactly the same, so
-        # verify-otp can't be used to tell which email exists.
-        real_verify = self.client.post(
-            reverse("auth-verify-otp"), {"otp_token": known.data["otp_token"], "otp": "000000"}
-        )
-        self.assertEqual(real_verify.status_code, bad_verify.status_code)
-        self.assertEqual(real_verify.data, bad_verify.data)
+        mail.outbox.clear()
+        with platform_admin_context():
+            before = OneTimePassword.objects.count()
+        unknown = self.client.post(reverse("auth-forgot-password"), {"email": "nobody@org-y.test"})
+        self.assertEqual(unknown.status_code, 404)
+        self.assertEqual(unknown.data["error"]["code"], "EMAIL_NOT_REGISTERED")
+        self.assertNotIn("otp_token", unknown.data)
+        with platform_admin_context():
+            self.assertEqual(OneTimePassword.objects.count(), before)
+        self.assertEqual(mail.outbox, [])
 
 
 class TenantDiscoveryTests(APITestCase):
@@ -959,6 +958,12 @@ class TenantDiscoveryTests(APITestCase):
                 primary_color="#006e51",
                 support_email="support@cafric.org",
             )
+            User.objects.create_user(
+                email="someone@cafric.org",
+                password="Password123!",
+                organization=Organization.objects.get(slug="cafric"),
+                is_active=True,
+            )
 
     def test_known_domain_returns_tenant_branding(self):
         response = self.client.post(
@@ -971,12 +976,14 @@ class TenantDiscoveryTests(APITestCase):
         self.assertNotIn("email", response.data["tenant"])
         self.assertNotIn("user", response.data)
 
-    def test_unknown_domain_returns_generic_branding(self):
-        response = self.client.post(
-            reverse("auth-tenant-discovery"), {"email": "someone@unknown-domain.test"}
-        )
-        self.assertEqual(response.status_code, 200)
-        self.assertIsNone(response.data["tenant"])
+    def test_unregistered_email_is_refused(self):
+        """Owner's decision 2026-12-01: no account, no way on to the sign-in
+        step — whether or not an organisation claims the domain."""
+        for email in ("someone@unknown-domain.test", "nobody@cafric.org"):
+            response = self.client.post(reverse("auth-tenant-discovery"), {"email": email})
+            self.assertEqual(response.status_code, 404, email)
+            self.assertEqual(response.data["error"]["code"], "EMAIL_NOT_REGISTERED")
+            self.assertNotIn("tenant", response.data)
 
     def test_an_account_is_not_linked_to_its_org_by_an_unclaimed_domain(self):
         """Discovery must not tell anyone which facility a person works at."""
@@ -991,9 +998,7 @@ class TenantDiscoveryTests(APITestCase):
         known = self.client.post(
             reverse("auth-tenant-discovery"), {"email": "clinician@gmail.test"}
         )
-        unknown = self.client.post(reverse("auth-tenant-discovery"), {"email": "nobody@gmail.test"})
-        self.assertEqual(known.status_code, unknown.status_code)
-        self.assertEqual(known.data, unknown.data)
+        self.assertEqual(known.status_code, 200, known.data)
         self.assertIsNone(known.data["tenant"])
 
     def test_discovery_rate_limit_follows_security_policy(self):
@@ -1031,7 +1036,7 @@ class TenantDiscoveryTests(APITestCase):
         pilot org's staff at some point). Discovery must not show that
         org's branding to the platform-staff account itself — it gets a
         real (200, tenant: null) match instead, which TenantLoginStep.tsx
-        renders as generic platform branding, not TENANT_NOT_FOUND.
+        renders as generic platform branding.
         """
         with platform_admin_context():
             Organization.objects.create(

@@ -5,9 +5,9 @@ import { AuthButton, AuthCard, AuthField } from "./AuthCard";
 
 /**
  * Forgot-password entry point — docs/05-AUTHENTICATION-FLOW.md §5.3.
- * Deliberately always succeeds the same way whether or not the email
- * matches an account (see apps/accounts/auth_views.py ForgotPasswordView) —
- * this step never reveals which.
+ * An email with no active account is refused by the server
+ * (EMAIL_NOT_REGISTERED, apps/accounts/auth_views.py ForgotPasswordView) and
+ * its message is shown here; only a registered email goes on to the code step.
  */
 export function EmailEntryStep({ onSuccess }: { onSuccess: (otpToken: string) => void }) {
   const [email, setEmail] = useState("");
@@ -31,7 +31,7 @@ export function EmailEntryStep({ onSuccess }: { onSuccess: (otpToken: string) =>
   return (
     <AuthCard
       title="Reset your password"
-      description="Enter your account email and we'll send a verification code if it's on file."
+      description="Enter your account email and we'll send it a verification code."
       onSubmit={handleSubmit}
       error={error}
     >

@@ -153,24 +153,33 @@ def _log_auth_event(user, action, request, extra_object_id=None):
     )
 
 
+def _email_not_registered():
+    """Refuse an email with no account (owner's decision, 2026-12-01).
+
+    Used by sign-in discovery and forgot-password: an unregistered email is
+    told so and goes no further. This shows whether an email has an account;
+    the owner chose that, with no limit beyond each endpoint's own."""
+    return _error(
+        "EMAIL_NOT_REGISTERED",
+        "We couldn't continue with the information provided. Please check the email "
+        "address and try again.",
+        status.HTTP_404_NOT_FOUND,
+    )
+
+
 class TenantDiscoveryView(APIView):
     """
     docs/14-TENANT-BRANDED-LOGIN-UX.md — the pre-login step that shows a
     staff member their own organization's branding before they ever type a
-    password. Resolves by **email domain**, not by looking up a specific
-    user, so an org match can never be used to confirm "does this exact
-    person have an account" (the anti-enumeration principle in
-    docs/05-AUTHENTICATION-FLOW.md §5.5 still holds there) — the worst that
-    discloses is "does any CITRAMAC tenant use this email domain", no more
-    sensitive than knowing a company's own public domain name.
+    password. The email must belong to an account; the organisation is then
+    resolved by the email's **domain**, so the answer never says which
+    facility a person works at.
 
-    Two possible outcomes: an organisation that claims the email's domain
-    (its branding returned), or `{"tenant": null}` (200, generic platform
-    branding) for everything else: platform staff, an unknown email, and an
-    account whose organisation doesn't claim the domain. Since 2026-11-08 an
-    unknown email is no longer a 404, so the answer can't be used to check
-    whether a person has an account or where they work; the password and
-    second factor decide the sign-in.
+    Outcomes: EMAIL_NOT_REGISTERED (404) for an email with no account; an
+    organisation that claims the email's domain (its branding returned); or `{"tenant": null}` (200, generic platform
+    branding) for platform staff and an account whose organisation doesn't
+    claim the domain. Refusing unknown emails is the owner's decision of
+    2026-12-01, replacing the 2026-11-08 "same answer for everyone".
     """
 
     permission_classes = [AllowAny]
@@ -205,21 +214,18 @@ class TenantDiscoveryView(APIView):
         email = serializer.validated_data["email"].strip().casefold()
 
         with platform_admin_context():
-            # An exact-email match is used only where it reveals nothing the
-            # domain doesn't: a platform-staff account (the accepted signal in
-            # the docstring), or an account whose organisation itself claims
-            # the email's domain (picking the right one when two claim it).
-            # An account whose organisation doesn't claim the domain (a public
-            # mail address, say) is never linked to it here: that used to tell
-            # anyone which facility a given person works at.
+            # Beyond "has an account", the exact-email match picks the
+            # organisation only when that organisation itself claims the email's
+            # domain (the right one when two claim it). An account on a domain
+            # its organisation doesn't claim (a public mail address, say) is
+            # never linked to it: that would tell anyone where a person works.
             existing_user = User.all_objects.filter(email__iexact=email).first()
-            org = None
-            if existing_user is not None:
-                if existing_user.organization_id is None:
-                    return Response({"tenant": None}, status=status.HTTP_200_OK)
-                own = existing_user.organization
-                if own.is_active and domain in (own.email_domains or []):
-                    org = own
+            if existing_user is None:
+                return _email_not_registered()
+            if existing_user.organization_id is None:
+                return Response({"tenant": None}, status=status.HTTP_200_OK)
+            own = existing_user.organization
+            org = own if own.is_active and domain in (own.email_domains or []) else None
             if org is None:
                 org = (
                     Organization.objects.filter(is_active=True)
@@ -453,9 +459,9 @@ class VerifyOtpView(APIView):
                     purpose__in=[OneTimePassword.PURPOSE_ACTIVATION, OneTimePassword.PURPOSE_RESET],
                 )
             except OneTimePassword.DoesNotExist:
-                # Forgot-password hands an unknown email a token that resolves to
-                # nothing. Answer it exactly as a wrong code for a real account,
-                # so the two can't be told apart (account enumeration).
+                # A token that matches no live reset or activation code (made up,
+                # or already replaced) answers as a wrong code, so a guessed
+                # token reveals nothing about which tokens exist.
                 return _error("OTP_INCORRECT", "Incorrect code.")
 
             result = otp.consume(data["otp"])
@@ -996,9 +1002,9 @@ class LogoutView(APIView):
 class ForgotPasswordView(APIView):
     """
     docs/05-AUTHENTICATION-FLOW.md §5.3 — reuses the OTP + set-password
-    building blocks. Always responds identically whether or not the email
-    matched, to avoid confirming account existence (§5.5 anti-enumeration
-    principle applied to this flow specifically).
+    building blocks. An email with no active account is refused with
+    EMAIL_NOT_REGISTERED (owner's decision, 2026-12-01, accepting that this
+    shows whether an email has an account).
     """
 
     permission_classes = [AllowAny]
@@ -1026,17 +1032,12 @@ class ForgotPasswordView(APIView):
         with platform_admin_context():
             user = User.all_objects.filter(email__iexact=email, is_active=True).first()
 
-        if user:
-            otp, code = OneTimePassword.issue(user, OneTimePassword.PURPOSE_RESET)
-            _dispatch_otp_email(user, code, otp.purpose)
-            otp_token = otp.token
-        else:
-            # Same-shaped, non-functional token — never resolves at verify-otp time.
-            import secrets
+        if user is None:
+            return _email_not_registered()
 
-            otp_token = secrets.token_urlsafe(32)
-
-        return Response({"otp_token": otp_token})
+        otp, code = OneTimePassword.issue(user, OneTimePassword.PURPOSE_RESET)
+        _dispatch_otp_email(user, code, otp.purpose)
+        return Response({"otp_token": otp.token})
 
 
 def _dispatch_otp_email(user, code, purpose):
