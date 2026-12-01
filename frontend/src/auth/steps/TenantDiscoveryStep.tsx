@@ -84,13 +84,11 @@ export function TenantDiscoveryStep({
           />
         )}
         <h1 className="text-center font-display text-[25px] font-semibold leading-tight text-ink-900">
-          {notFound ? "We couldn't continue with the information provided." : "Welcome to CITRAMAC"}
+          Welcome to CITRAMAC
         </h1>
-        {!notFound && (
-          <p className="mx-auto mt-3 max-w-[310px] text-center text-sm leading-relaxed text-ink-500">
-            To continue, please enter your organization email address.
-          </p>
-        )}
+        <p className="mx-auto mt-3 max-w-[310px] text-center text-sm leading-relaxed text-ink-500">
+          To continue, please enter your organization email address.
+        </p>
 
         {toast && !notFound && (
           <p

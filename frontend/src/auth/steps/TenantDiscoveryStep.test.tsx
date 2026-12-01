@@ -37,9 +37,11 @@ describe("TenantDiscoveryStep", () => {
 
     await waitFor(() =>
       expect(
-        screen.getByText("We couldn't continue with the information provided."),
+        screen.getByText(/We couldn.t continue with the information provided\./),
       ).toBeInTheDocument(),
     );
+    // The title stays the welcome; the refusal is shown only in the alert.
+    expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("Welcome to CITRAMAC");
     expect(onSuccess).not.toHaveBeenCalled();
   });
 
