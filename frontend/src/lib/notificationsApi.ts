@@ -8,7 +8,8 @@ export type NotificationCategory =
   | "RETENTION"
   | "FACILITY_LICENCE"
   | "CARE_TASK"
-  | "PRACTITIONER_PROFILE";
+  | "PRACTITIONER_PROFILE"
+  | "LAB_RESULT";
 export type NotificationSeverity = "INFO" | "WARNING" | "CRITICAL";
 
 export interface Notification {

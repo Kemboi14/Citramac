@@ -221,20 +221,18 @@ def notify_result(result):
         return 0
     order = result.lab_order
     patient = order.encounter.patient
-    test = order.loinc_code.description
+    # The test's name stays out of the preview (it can reveal a drug screen or
+    # similar); the record shows it (notifications rule, 2026-12-01).
     if critical:
-        title = f"Critical result: {test}"
+        title = "Critical lab result"
         severity = Notification.SEVERITY_CRITICAL
     elif corrected:
-        title = f"Corrected result: {test}"
+        title = "Corrected lab result"
         severity = Notification.SEVERITY_WARNING
     else:
-        title = f"Abnormal result: {test}"
+        title = "Abnormal lab result"
         severity = Notification.SEVERITY_WARNING
-    body = (
-        f"{patient.get_full_name()} — {test} is validated and waiting for a prescriber "
-        "to acknowledge it."
-    )
+    body = "Validated and waiting for a prescriber to acknowledge it."
     if corrected:
         body += " It corrects an earlier result."
     return notify(
@@ -242,6 +240,8 @@ def notify_result(result):
         category=Notification.CATEGORY_LAB_RESULT,
         title=title,
         body=body,
+        subject_label=patient.get_full_name(),
+        module="Laboratory",
         dedupe_key=f"lab-result:{result.pk}",
         organization_id=result.organization_id,
         link=f"/clinical/clients/{patient.pk}/interventions?module=blood_work",

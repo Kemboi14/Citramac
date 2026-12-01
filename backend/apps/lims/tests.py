@@ -316,6 +316,10 @@ class LabWorkflowTests(LimsTests):
             notice = Notification.objects.get(recipient=self.clinician)
         self.assertEqual(notice.category, "LAB_RESULT")
         self.assertEqual(notice.severity, "CRITICAL")
+        # No test name in the preview: the client and module only.
+        self.assertEqual(notice.title, "Critical lab result")
+        self.assertEqual(notice.module, "Laboratory")
+        self.assertEqual(notice.subject_label, self.patient.get_full_name())
         self.assertNotIn(
             "5", notice.title + notice.body.replace(str(self.patient.get_full_name()), "")
         )
