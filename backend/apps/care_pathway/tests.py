@@ -161,7 +161,7 @@ class RegistrationTests(CarePathwayApiTestCase):
         banner = self.client.get(
             reverse("care-client-banner", args=[response.data["patient_id"]]), **self.auth
         )
-        self.assertTrue(banner.data["name"].startswith("Unknown person ("))
+        self.assertTrue(banner.data["name"].startswith("UNKNOWN CLIENT — CIT-ER-"))
         self.assertEqual(banner.data["allergy"]["state"], "unknown")
 
     def test_returning_client_gets_a_new_encounter_in_the_same_episode(self):
