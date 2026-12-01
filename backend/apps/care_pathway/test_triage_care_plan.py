@@ -148,7 +148,7 @@ class SectionNSeveralCliniciansTests(CarePathwayApiTestCase):
         with platform_admin_context():
             self.colleague = User.objects.create_user(
                 email=f"rn-{uuid.uuid4().hex[:6]}@org.test",
-                password="Password123!",
+                password="Password123!",  # pragma: allowlist secret
                 organization=self.org,
                 is_active=True,
                 first_name="Peter",
@@ -156,7 +156,7 @@ class SectionNSeveralCliniciansTests(CarePathwayApiTestCase):
             )
             self.doctor = User.objects.create_user(
                 email=f"dr-{uuid.uuid4().hex[:6]}@org.test",
-                password="Password123!",
+                password="Password123!",  # pragma: allowlist secret
                 organization=self.org,
                 is_active=True,
                 first_name="Wanjiru",
