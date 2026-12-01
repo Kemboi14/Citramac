@@ -587,7 +587,9 @@ class TriageEncounterView(APIView):
                 "draft": _assessment_payload(draft),
                 "signed": _assessment_payload(signed),
                 "evaluation": _evaluate(answers, labels),
-                "tasks": CareTaskSerializer(te.tasks.all(), many=True).data,
+                "tasks": CareTaskSerializer(
+                    te.tasks.select_related("care_plan_activity"), many=True
+                ).data,
                 "recheck_draft": _recheck_payload(services.current_recheck_draft(te)),
                 "rechecks": [_recheck_payload(r) for r in te.rechecks.filter(status="COMPLETED")],
                 # Every signed version of this triage, newest first (a re-triage is a
@@ -677,13 +679,22 @@ class TaskOwnersView(APIView):
     def get(self, request):
         from . import task_assignees
 
+        from . import triage_care_plan
+
         te = _triage(request.query_params["triage"]) if request.query_params.get("triage") else None
-        return Response({"people": task_assignees.people(request.user.organization_id, te)})
+        payload = {"people": task_assignees.people(request.user.organization_id, te)}
+        if te is not None:
+            # Section N: who may lead each action that needs a scope of practice.
+            payload["lead_scope"] = triage_care_plan.lead_scope(te)
+        return Response(payload)
 
 
 class TriageTasksView(APIView):
-    """Section N "Register as tasks" — one Task per ticked action, each assigned
-    to a named member of the clinical staff picked from the drop-down."""
+    """Section N "Register as tasks". Each ticked action names one or more
+    clinical staff (`assignees`, the first is the lead; a single `assignee` is
+    still accepted). Everyone named gets their own Task (owner decision
+    2026-12-01). An action with a care-plan home records the lead as its
+    responsible clinician and the others as taking part (triage_care_plan)."""
 
     @clinical_only()
     def post(self, request, pk):
@@ -704,6 +715,7 @@ class TriageTasksView(APIView):
                 status=status.HTTP_400_BAD_REQUEST,
             )
         labels = services.concept_labels()
+        scopes = triage_care_plan.lead_scope(te)
         planned = []
         for row in rows:
             code = (row or {}).get("action") if isinstance(row, dict) else None
@@ -730,46 +742,77 @@ class TriageTasksView(APIView):
                     {"tasks": "Describe the other action before registering it."},
                     status=status.HTTP_400_BAD_REQUEST,
                 )
-            person = task_assignees.resolve(te.organization_id, te, row.get("assignee"))
-            if person is None:
+            wanted = row.get("assignees")
+            if wanted is None:
+                wanted = [row.get("assignee")]
+            if not isinstance(wanted, list) or not wanted:
                 return Response(
                     {"tasks": f"Assign “{label}” to a named person from the list."},
                     status=status.HTTP_400_BAD_REQUEST,
                 )
-            planned.append((code, label, person, detail))
+            if len(wanted) > task_assignees.MAX_PER_ACTION:
+                return Response(
+                    {
+                        "tasks": f"Assign “{label}” to at most "
+                        f"{task_assignees.MAX_PER_ACTION} people."
+                    },
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            people = []
+            for raw in dict.fromkeys(str(w or "").strip() for w in wanted):
+                person = task_assignees.resolve(te.organization_id, te, raw)
+                if person is None:
+                    return Response(
+                        {"tasks": f"Assign “{label}” to named people from the list."},
+                        status=status.HTTP_400_BAD_REQUEST,
+                    )
+                people.append(person)
+            problem = triage_care_plan.lead_error(te, code, people[0]["id"], label, scopes)
+            if problem:
+                return Response({"tasks": problem}, status=status.HTTP_400_BAD_REQUEST)
+            planned.append((code, label, people, detail))
+
+        def plain_task(code, label, person, detail):
+            return CareTask.objects.create(
+                organization_id=te.organization_id,
+                patient=te.patient,
+                triage_encounter=te,
+                action_code=code,
+                action_label=label,
+                action_detail=detail,
+                owner=person["name"][:150],
+                assignee_id=person["id"],
+                status=task_status,
+                created_by=request.user,
+            )
 
         created = []
+        groups = []
         with transaction.atomic():
-            for code, label, person, detail in planned:
+            for code, label, people, detail in planned:
+                lead, *others = people
                 if code == triage_psychiatric_review.ACTION_CODE:
-                    task, was_created = triage_psychiatric_review.register(
-                        te, request.user, person, task_status, label
+                    # One coded-outcome review per triage, held by the lead; the
+                    # others get ordinary tasks for the same action.
+                    lead_task, was_created = triage_psychiatric_review.register(
+                        te, request.user, lead, task_status, label
                     )
-                    if was_created:
-                        created.append(task)
                 else:
-                    created.append(
-                        CareTask.objects.create(
-                            organization_id=te.organization_id,
-                            patient=te.patient,
-                            triage_encounter=te,
-                            action_code=code,
-                            action_label=label,
-                            action_detail=detail,
-                            owner=person["name"][:150],
-                            assignee_id=person["id"],
-                            status=task_status,
-                            created_by=request.user,
-                        )
-                    )
-            triage_care_plan.link_registered_tasks(te, created, request.user)
+                    lead_task, was_created = plain_task(code, label, lead, detail), True
+                other_tasks = [plain_task(code, label, p, detail) for p in others]
+                if was_created:
+                    created.append(lead_task)
+                created += other_tasks
+                groups.append((lead_task, other_tasks))
+            triage_care_plan.link_registered_tasks(te, groups, request.user)
         by_person = {}
         for task in created:
             by_person.setdefault(str(task.assignee_id), []).append(task)
         for assignee_id, tasks in by_person.items():
             task_notify.tasks_assigned(te, tasks, request.user, assignee_id=assignee_id)
         return Response(
-            CareTaskSerializer(te.tasks.all(), many=True).data, status=status.HTTP_201_CREATED
+            CareTaskSerializer(te.tasks.select_related("care_plan_activity"), many=True).data,
+            status=status.HTTP_201_CREATED,
         )
 
 

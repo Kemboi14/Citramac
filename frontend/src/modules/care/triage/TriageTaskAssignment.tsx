@@ -16,12 +16,15 @@ import { ErrorNote, Field } from "../shared/ui";
  * Every triage task is assigned to a named member of the clinical staff, picked
  * from a drop-down (owner rule, 2026-11-10). No team and no free text. The list
  * holds only staff who can open the triage's branch (task_assignees.py).
+ * A Section N action can go to several people (owner decision, 2026-12-01): the
+ * first is the lead, and the server enforces who may lead (triage_care_plan).
  */
 
 /** The clinical staff a task on this triage can be assigned to. */
 export function useTaskPeople(triageId: string) {
   const { accessToken } = useAuth();
   const [people, setPeople] = useState<TaskPerson[] | null>(null);
+  const [leadScope, setLeadScope] = useState<Record<string, string[]>>({});
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
     if (!accessToken) return;
@@ -30,6 +33,7 @@ export function useTaskPeople(triageId: string) {
       .then((r) => {
         if (cancelled) return;
         setPeople(r.people);
+        setLeadScope(r.lead_scope ?? {});
         setError(null);
       })
       .catch(() => {
@@ -39,7 +43,7 @@ export function useTaskPeople(triageId: string) {
       cancelled = true;
     };
   }, [accessToken, triageId]);
-  return { people, error };
+  return { people, leadScope, error };
 }
 
 function PersonSelect({
@@ -77,9 +81,117 @@ function PersonSelect({
   );
 }
 
+/** Who may lead `code`: everyone offered, unless the action needs a scope of practice. */
+function canLead(leadScope: Record<string, string[]>, code: string, personId: string) {
+  const allowed = leadScope[code];
+  return !allowed || allowed.includes(personId);
+}
+
 /**
- * Section N: one row per ticked action, each with its own assignee. "Register
- * as tasks" stays disabled until every ticked action has a person.
+ * The clinicians for one ticked action, as chips: the first is the lead.
+ * Others can be made lead or removed; "Add a clinician" lists the rest of the
+ * staff, marking those who can't lead this action.
+ */
+function ClinicianPicker({
+  id,
+  code,
+  label,
+  value,
+  people,
+  leadScope,
+  onChange,
+}: {
+  id: string;
+  code: string;
+  label: string;
+  value: string[];
+  people: TaskPerson[] | null;
+  leadScope: Record<string, string[]>;
+  onChange: (next: string[]) => void;
+}) {
+  const nameOf = (personId: string) =>
+    people?.find((p) => p.id === personId)?.name ?? "Unknown person";
+  const remaining = (people ?? []).filter((p) => !value.includes(p.id));
+  const leadInvalid = value.length > 0 && !canLead(leadScope, code, value[0]);
+  return (
+    <div className="rounded-lg border border-surface-border bg-surface-card p-3">
+      <p id={`${id}-label`} className="text-[13px] font-semibold text-ink-900">
+        {label}
+      </p>
+      {value.length > 0 && (
+        <ul className="mt-2 flex flex-wrap gap-1.5" aria-labelledby={`${id}-label`}>
+          {value.map((personId, index) => (
+            <li
+              key={personId}
+              className={`flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[12.5px] ${
+                index === 0
+                  ? "border-brand-green bg-brand-green-tint text-brand-green-dark"
+                  : "border-surface-border bg-surface-bg text-ink-700"
+              }`}
+            >
+              {index === 0 && <span className="font-semibold">Lead ·</span>}
+              <span>{nameOf(personId)}</span>
+              {index > 0 && canLead(leadScope, code, personId) && (
+                <button
+                  type="button"
+                  className="text-[11.5px] underline hover:text-brand-green-dark"
+                  onClick={() => onChange([personId, ...value.filter((v) => v !== personId)])}
+                >
+                  Make lead
+                </button>
+              )}
+              <button
+                type="button"
+                className="px-0.5 text-ink-500 hover:text-status-red"
+                aria-label={`Remove ${nameOf(personId)}`}
+                onClick={() => onChange(value.filter((v) => v !== personId))}
+              >
+                ×
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+      <label htmlFor={id} className="sr-only">
+        Add a clinician to {label}
+      </label>
+      <select
+        id={id}
+        className={`${INPUT} mt-2`}
+        value=""
+        disabled={!people || remaining.length === 0}
+        aria-invalid={value.length === 0 || leadInvalid || undefined}
+        onChange={(e) => e.target.value && onChange([...value, e.target.value])}
+      >
+        <option value="">
+          {!people
+            ? "Loading staff…"
+            : value.length === 0
+              ? "— choose the lead clinician —"
+              : remaining.length === 0
+                ? "Everyone has been added"
+                : "+ Add another clinician"}
+        </option>
+        {remaining.map((p) => (
+          <option key={p.id} value={p.id}>
+            {p.name}
+            {value.length === 0 && !canLead(leadScope, code, p.id) ? " (can't lead this)" : ""}
+          </option>
+        ))}
+      </select>
+      {leadInvalid && (
+        <p role="alert" className="mt-1 text-[12px] text-status-red">
+          {nameOf(value[0])} can&rsquo;t lead this action. Make someone else lead.
+        </p>
+      )}
+    </div>
+  );
+}
+
+/**
+ * Section N: one row per ticked action, each with one or more clinicians (the
+ * first is the lead). "Register as tasks" stays disabled until every ticked
+ * action has a lead who may lead it.
  */
 export function SectionNTaskRegister({
   triageId,
@@ -107,32 +219,29 @@ export function SectionNTaskRegister({
   onRegistered: (tasks: CareTask[]) => void;
 }) {
   const { accessToken } = useAuth();
-  const { people, error: peopleError } = useTaskPeople(triageId);
-  const [assignees, setAssignees] = useState<Record<string, string>>({});
+  const { people, leadScope, error: peopleError } = useTaskPeople(triageId);
+  const [assignees, setAssignees] = useState<Record<string, string[]>>({});
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const missing = actions.filter((code) => !assignees[code]);
+  const chosen = (code: string) => assignees[code] ?? [];
+  const missing = actions.filter((code) => chosen(code).length === 0);
+  const badLead = actions.filter(
+    (code) => chosen(code).length > 0 && !canLead(leadScope, code, chosen(code)[0]),
+  );
   const missingDetails = actions.filter(
     (code) => requiredDetailCodes.includes(code) && !actionDetails?.[code]?.trim(),
   );
+  const blocked = !actions.length || missing.length + badLead.length + missingDetails.length > 0;
 
   async function register() {
-    if (
-      !accessToken ||
-      readOnly ||
-      busy ||
-      !actions.length ||
-      missing.length ||
-      missingDetails.length
-    )
-      return;
+    if (!accessToken || readOnly || busy || blocked) return;
     setBusy(true);
     setError(null);
     try {
       const tasks = await registerTriageTasks(accessToken, triageId, {
         tasks: actions.map((code) => ({
           action: code,
-          assignee: assignees[code],
+          assignees: chosen(code),
           ...(actionDetails?.[code]?.trim() ? { detail: actionDetails[code].trim() } : {}),
         })),
         status,
@@ -153,39 +262,39 @@ export function SectionNTaskRegister({
   return (
     <div className="mt-3">
       {actions.length > 0 ? (
-        <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-          {actions.map((code) => (
-            <Field
-              key={code}
-              label={<>Assign “{actionLabel(code)}” to</>}
-              htmlFor={`${idPrefix}-assign-${code}`}
-            >
-              <PersonSelect
+        <>
+          <p className="mb-2 text-[12.5px] text-ink-500">
+            Choose who does each action. The first person is the lead; add others who take part.
+            Each person gets their own task, and actions with a care-plan home are added to the care
+            plan with these clinicians.
+          </p>
+          <div className="grid grid-cols-1 gap-2 lg:grid-cols-2">
+            {actions.map((code) => (
+              <ClinicianPicker
+                key={code}
                 id={`${idPrefix}-assign-${code}`}
-                value={assignees[code] ?? ""}
+                code={code}
+                label={actionLabel(code)}
+                value={chosen(code)}
                 people={people}
-                onChange={(value) => setAssignees((current) => ({ ...current, [code]: value }))}
+                leadScope={leadScope}
+                onChange={(next) => setAssignees((current) => ({ ...current, [code]: next }))}
               />
-            </Field>
-          ))}
-        </div>
+            ))}
+          </div>
+        </>
       ) : (
         <p className="text-[12.5px] text-ink-500">
           Tick the actions above, then choose who does each one.
         </p>
       )}
       <div className="mt-2 flex flex-wrap items-center gap-3">
-        <button
-          type="button"
-          className={BTN}
-          disabled={busy || !actions.length || missing.length > 0 || missingDetails.length > 0}
-          onClick={register}
-        >
+        <button type="button" className={BTN} disabled={busy || blocked} onClick={register}>
           {busy ? "Registering…" : "Register as tasks"}
         </button>
         {actions.length > 0 && missing.length > 0 && (
           <span className="text-[12.5px] text-ink-500">
-            Choose a person for every ticked action to register them.
+            Choose a lead clinician for every ticked action to register them.
           </span>
         )}
         {missingDetails.length > 0 && (
@@ -196,6 +305,57 @@ export function SectionNTaskRegister({
       </div>
       {(error || peopleError) && <ErrorNote>{error ?? peopleError}</ErrorNote>}
     </div>
+  );
+}
+
+/**
+ * Registered Section N tasks, one line per action: who leads, who else takes
+ * part, each person's status, and the care-plan action it was added to.
+ */
+export function RegisteredTaskList({
+  tasks,
+  statusText,
+}: {
+  tasks: CareTask[];
+  statusText: (task: CareTask) => string;
+}) {
+  const groups = new Map<string, CareTask[]>();
+  for (const task of tasks) {
+    const key = `${task.action_code}|${task.action_detail ?? ""}|${task.focus_type ?? ""}`;
+    groups.set(key, [...(groups.get(key) ?? []), task]);
+  }
+  return (
+    <ul className="mt-1 space-y-2 text-[13px]">
+      {[...groups.values()].map((group) => {
+        const ordered = [...group].sort(
+          (a, b) =>
+            Number(b.care_plan_role === "lead") - Number(a.care_plan_role === "lead") ||
+            a.created_at.localeCompare(b.created_at),
+        );
+        const [lead, ...others] = ordered;
+        return (
+          <li key={lead.id} className="rounded-md border border-surface-border px-3 py-2">
+            <strong>{lead.action_label}</strong>
+            {lead.action_detail ? ` · ${lead.action_detail}` : ""}
+            {lead.due_at ? ` · due ${formatDateTime(lead.due_at)}` : ""}
+            <div className="mt-0.5 text-ink-700">
+              Lead: {lead.owner} ({statusText(lead)})
+              {others.length > 0 && (
+                <>
+                  {" · Also: "}
+                  {others.map((t) => `${t.owner} (${statusText(t)})`).join(", ")}
+                </>
+              )}
+            </div>
+            {lead.care_plan_action && (
+              <div className="mt-0.5 text-[12px] text-brand-green-dark">
+                ✓ Added to the care plan: {lead.care_plan_action}
+              </div>
+            )}
+          </li>
+        );
+      })}
+    </ul>
   );
 }
 

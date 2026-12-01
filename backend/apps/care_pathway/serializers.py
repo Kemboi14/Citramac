@@ -18,6 +18,10 @@ class CareTaskSerializer(serializers.ModelSerializer):
     # The named person the task is assigned to (task_assignees), as an id string.
     assignee = serializers.SerializerMethodField()
     triage_priority = serializers.SerializerMethodField()
+    # The care-plan action this task belongs to, and this person's part in it:
+    # "lead" (its responsible clinician) or "taking_part".
+    care_plan_action = serializers.SerializerMethodField()
+    care_plan_role = serializers.SerializerMethodField()
 
     class Meta:
         model = CareTask
@@ -38,6 +42,8 @@ class CareTaskSerializer(serializers.ModelSerializer):
             "outcome",
             "outcome_note",
             "completed_at",
+            "care_plan_action",
+            "care_plan_role",
         ]
         read_only_fields = [
             "action_code",
@@ -59,6 +65,16 @@ class CareTaskSerializer(serializers.ModelSerializer):
 
     def get_triage_priority(self, obj):
         return obj.triage_encounter.priority if obj.triage_encounter_id else ""
+
+    def get_care_plan_action(self, obj):
+        activity = obj.care_plan_activity
+        return activity.title if activity is not None else None
+
+    def get_care_plan_role(self, obj):
+        activity = obj.care_plan_activity
+        if activity is None or not obj.assignee_id:
+            return None
+        return "lead" if obj.assignee_id == activity.responsible_id else "taking_part"
 
     def get_created_by_name(self, obj):
         return user_display(obj.created_by)

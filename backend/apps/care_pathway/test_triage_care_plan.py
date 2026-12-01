@@ -131,3 +131,155 @@ class TriageCarePlanTests(CarePathwayApiTestCase):
             linked = activity.triage_tasks.count()
         self.assertEqual(activity.decision, "ADDED")
         self.assertEqual(linked, 1)
+
+
+class SectionNSeveralCliniciansTests(CarePathwayApiTestCase):
+    """Owner decision 2026-12-01: a ticked action can go to several clinicians.
+    The first is the lead; everyone gets their own task; a care-plan action
+    records the lead as responsible and the others as taking part."""
+
+    def setUp(self):
+        import uuid
+
+        from apps.accounts.models import User
+
+        super().setUp()
+        self.make_clinical()
+        with platform_admin_context():
+            self.colleague = User.objects.create_user(
+                email=f"rn-{uuid.uuid4().hex[:6]}@org.test",
+                password="Password123!",
+                organization=self.org,
+                is_active=True,
+                first_name="Peter",
+                last_name="Otieno",
+            )
+            self.doctor = User.objects.create_user(
+                email=f"dr-{uuid.uuid4().hex[:6]}@org.test",
+                password="Password123!",
+                organization=self.org,
+                is_active=True,
+                first_name="Wanjiru",
+                last_name="Mbugua",
+            )
+        self.make_clinical(self.colleague)
+        self.make_clinical(self.doctor, role_name="Doctor")
+        registered = self.register(allergy_status="NONE")
+        self.te_id = registered.data["triage_encounter_id"]
+
+    def post(self, rows):
+        return self.client.post(
+            reverse("care-triage-tasks", args=[self.te_id]),
+            {"schema": "v5", "tasks": rows},
+            format="json",
+            **self.auth,
+        )
+
+    def test_lead_and_others_each_get_a_task_and_are_on_the_care_plan(self):
+        response = self.post(
+            [
+                {
+                    "action": "safeguarding_intervention",
+                    "assignees": [str(self.nurse.pk), str(self.colleague.pk)],
+                }
+            ]
+        )
+        self.assertEqual(response.status_code, 201, response.data)
+        with platform_admin_context():
+            tasks = CareTask.objects.filter(
+                triage_encounter_id=self.te_id, action_code="safeguarding_intervention"
+            )
+            self.assertEqual({t.assignee_id for t in tasks}, {self.nurse.pk, self.colleague.pk})
+            te = TriageEncounter.objects.get(pk=self.te_id)
+            activity = CarePlan.objects.get(episode=te.episode).activities.get(
+                action_key="safeguarding"
+            )
+            self.assertEqual(activity.responsible_id, self.nurse.pk)
+            self.assertEqual(list(activity.participants.all()), [self.colleague])
+            self.assertEqual(activity.triage_tasks.count(), 2)
+        roles = {
+            t["assignee"]: t["care_plan_role"]
+            for t in response.data
+            if t["action_code"] == "safeguarding_intervention"
+        }
+        self.assertEqual(roles, {str(self.nurse.pk): "lead", str(self.colleague.pk): "taking_part"})
+
+    def test_action_without_a_care_plan_home_gives_everyone_a_task(self):
+        response = self.post(
+            [
+                {
+                    "action": "suicide_risk_assessment",
+                    "assignees": [str(self.colleague.pk), str(self.nurse.pk)],
+                }
+            ]
+        )
+        self.assertEqual(response.status_code, 201, response.data)
+        with platform_admin_context():
+            tasks = CareTask.objects.filter(
+                triage_encounter_id=self.te_id, action_code="suicide_risk_assessment"
+            )
+            self.assertEqual(tasks.count(), 2)
+            self.assertTrue(all(t.care_plan_activity_id is None for t in tasks))
+
+    def test_lead_must_have_the_scope_of_practice(self):
+        """A psychiatric review is led by a prescriber; a nurse may take part."""
+        refused = self.post(
+            [
+                {
+                    "action": "psychiatric_review",
+                    "assignees": [str(self.nurse.pk), str(self.doctor.pk)],
+                }
+            ]
+        )
+        self.assertEqual(refused.status_code, 400)
+        self.assertIn("prescriber", str(refused.data["tasks"]))
+
+        accepted = self.post(
+            [
+                {
+                    "action": "psychiatric_review",
+                    "assignees": [str(self.doctor.pk), str(self.nurse.pk)],
+                }
+            ]
+        )
+        self.assertEqual(accepted.status_code, 201, accepted.data)
+        with platform_admin_context():
+            tasks = CareTask.objects.filter(
+                triage_encounter_id=self.te_id, action_code="psychiatric_review"
+            )
+            # One coded-outcome review, held by the lead; an ordinary task for the other.
+            review = tasks.exclude(focus_type="").get()
+            self.assertEqual(review.assignee_id, self.doctor.pk)
+            self.assertEqual(tasks.filter(focus_type="").get().assignee_id, self.nurse.pk)
+
+    def test_duplicates_are_ignored_and_strangers_refused(self):
+        response = self.post(
+            [
+                {
+                    "action": "safeguarding_intervention",
+                    "assignees": [str(self.nurse.pk), str(self.nurse.pk)],
+                }
+            ]
+        )
+        self.assertEqual(response.status_code, 201, response.data)
+        with platform_admin_context():
+            self.assertEqual(
+                CareTask.objects.filter(
+                    triage_encounter_id=self.te_id, action_code="safeguarding_intervention"
+                ).count(),
+                1,
+            )
+        refused = self.post(
+            [
+                {
+                    "action": "safety_plan",
+                    "assignees": [str(self.nurse.pk), "00000000-0000-0000-0000-000000000000"],
+                }
+            ]
+        )
+        self.assertEqual(refused.status_code, 400)
+
+    def test_task_owners_lists_who_may_lead(self):
+        response = self.client.get(reverse("care-task-owners"), {"triage": self.te_id}, **self.auth)
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertEqual(response.data["lead_scope"]["psychiatric_review"], [str(self.doctor.pk)])

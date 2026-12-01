@@ -359,6 +359,10 @@ export interface CareTask {
   outcome?: string;
   outcome_note?: string;
   completed_at?: string | null;
+  /** The care-plan action this task belongs to (its title), if any. */
+  care_plan_action?: string | null;
+  /** This person's part in that action: its responsible clinician, or taking part. */
+  care_plan_role?: "lead" | "taking_part" | null;
 }
 
 export type ObservationStatus = "NOT_REPEATED" | "MEASURED" | "NOT_MEASURED";
@@ -509,7 +513,8 @@ export function registerTriageTasks(
   accessToken: string,
   id: string,
   payload: {
-    tasks: { action: string; assignee: string; detail?: string }[];
+    /** `assignees`: one or more user ids; the first is the lead. */
+    tasks: { action: string; assignees: string[]; detail?: string }[];
     status: CareTask["status"];
     schema?: "v3" | "v4" | "v5";
   },
@@ -530,7 +535,11 @@ export interface TaskPerson {
  * id, only staff who can open that triage's branch. */
 export function getTaskOwners(accessToken: string, triageId?: string) {
   const query = triageId ? `?triage=${encodeURIComponent(triageId)}` : "";
-  return apiRequest<{ people: TaskPerson[] }>(`/care/task-owners/${query}`, { accessToken });
+  return apiRequest<{
+    people: TaskPerson[];
+    /** With a triage: who may lead each action that needs a scope of practice. */
+    lead_scope?: Record<string, string[]>;
+  }>(`/care/task-owners/${query}`, { accessToken });
 }
 
 /** Complete a psychiatric review with its coded outcome (and an optional note). */

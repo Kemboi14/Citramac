@@ -377,6 +377,8 @@ class FindingStoreApiTests(CarePathwayApiTestCase):
         self.assertEqual(fhir_task["description"], detail)
 
     def test_general_section_n_review_is_reused_by_signing_and_keeps_priority(self):
+        # A psychiatric review is led by a prescriber (triage_care_plan.lead_error).
+        self.make_clinical(role_name="Doctor")
         registered = self.client.post(
             reverse("care-triage-tasks", args=[self.te_id]),
             {

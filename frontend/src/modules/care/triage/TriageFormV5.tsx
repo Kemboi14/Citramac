@@ -34,6 +34,7 @@ import {
 import { Breadcrumbs } from "../shared/Breadcrumbs";
 import {
   existingAssignees,
+  RegisteredTaskList,
   SectionNTaskRegister,
   SigningTaskAssignees,
 } from "./TriageTaskAssignment";
@@ -1770,16 +1771,7 @@ export function TriageFormV5({
                         <p className="text-[12px] text-ink-500">
                           Tasks requested — each is done later by the person it was assigned to.
                         </p>
-                        <ul className="mt-1 space-y-1 text-[13px]">
-                          {tasks.map((t) => (
-                            <li key={t.id}>
-                              <strong>{t.action_label}</strong> · assigned to {t.owner} ·{" "}
-                              {taskStatusText(t)}
-                              {t.action_detail ? ` · ${t.action_detail}` : ""}
-                              {t.due_at ? ` · due ${formatDateTime(t.due_at)}` : ""}
-                            </li>
-                          ))}
-                        </ul>
+                        <RegisteredTaskList tasks={tasks} statusText={taskStatusText} />
                       </div>
                     )}
                     <SigningTaskAssignees

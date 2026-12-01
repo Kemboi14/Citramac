@@ -16,6 +16,10 @@ from apps.accounts.access import users_with_permission, visible_branch_ids
 
 CODENAME = "clinical.care.record"
 
+# Section N: how many people one ticked action can be given to. A bound on the
+# request, not a clinical rule — far above any real triage (a lead and a few others).
+MAX_PER_ACTION = 10
+
 
 def _branch_id(triage_encounter):
     if triage_encounter is None or not triage_encounter.episode_id:
