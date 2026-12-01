@@ -29,6 +29,8 @@ export interface Appointment {
   reminder_sent_at: string | null;
   /** What was sent to the client about it (booked / new time / reminder) and whether it went. */
   messages: AppointmentMessage[];
+  /** The screen where this appointment's work is done (its care-plan action, module or Follow-up). */
+  link?: string;
 }
 
 export function listAppointments(

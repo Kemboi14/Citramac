@@ -1386,3 +1386,45 @@ class RegistrationSocialMigrationTests(APITestCase):
         self.assertEqual(
             [code for code, _ in field.choices], ["NO", "YES", "NOT_SAID", "NOT_KNOWN"]
         )
+
+
+class AppointmentLinkTests(APITestCase):
+    """Opening an appointment goes to where its work is done (serializers.appointment_link)."""
+
+    def link(self, **fields):
+        from types import SimpleNamespace
+
+        from .serializers import appointment_link
+
+        base = {
+            "patient_id": "p1",
+            "care_plan_activity": None,
+            "reason": "",
+            "origin": "MANUAL",
+            "appointment_type": "",
+        }
+        return appointment_link(SimpleNamespace(**{**base, **fields}))
+
+    def test_each_kind_of_appointment_opens_its_own_screen(self):
+        from types import SimpleNamespace
+
+        record = "/clinical/clients/p1"
+        action = SimpleNamespace(action_key="psych_review")
+        self.assertEqual(
+            self.link(care_plan_activity=action, origin="CARE_PLAN", reason="CARE_PLAN_SESSION"),
+            f"{record}/actions/psych_review",
+        )
+        self.assertEqual(
+            self.link(origin="CARE_PLAN", reason="CONTACT_72H"),
+            f"{record}/interventions?module=observation_safety",
+        )
+        self.assertEqual(self.link(origin="DISCHARGE"), f"{record}/follow-up")
+        self.assertEqual(
+            self.link(appointment_type="Psychiatry review"),
+            f"{record}/interventions?module=psychiatry",
+        )
+        self.assertEqual(
+            self.link(appointment_type="Family psychotherapy"),
+            f"{record}/interventions?module=family_psychotherapy",
+        )
+        self.assertEqual(self.link(appointment_type="Something else"), f"{record}/snapshot")

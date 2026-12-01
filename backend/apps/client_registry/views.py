@@ -466,9 +466,9 @@ class AppointmentViewSet(AuditedReadMixin, NoHardDeleteMixin, viewsets.ModelView
     serializer_class = AppointmentSerializer
 
     def get_queryset(self):
-        queryset = Appointment.objects.select_related("patient", "provider").order_by(
-            "scheduled_for"
-        )
+        queryset = Appointment.objects.select_related(
+            "patient", "provider", "care_plan_activity"
+        ).order_by("scheduled_for")
         params = self.request.query_params
         if params.get("from"):
             queryset = queryset.filter(scheduled_for__date__gte=params["from"])

@@ -1,5 +1,8 @@
 import { useEffect, useState, type FormEvent } from "react";
-import { useNavigate } from "react-router-dom";
+import { AppointmentCalendar } from "./AppointmentCalendar";
+import { TimePicker } from "../../components/TimePicker";
+import { Link, useNavigate } from "react-router-dom";
+import { clientRecordPath } from "../care/shared/recordRoutes";
 import { useAuth } from "../../auth/useAuth";
 import { MetricTile } from "../../components/MetricTile";
 import { Pager } from "../../components/Pager";
@@ -51,9 +54,6 @@ const FIELD_CLASS =
   "w-full rounded-lg border border-surface-border bg-surface-bg px-2.5 py-2 text-[13px] text-ink-900 outline-none transition-colors duration-150 focus:border-brand-green focus:bg-surface-card";
 const LABEL_CLASS =
   "flex flex-col gap-1 text-[11px] font-semibold uppercase tracking-wide text-ink-500";
-const TH =
-  "border-b border-surface-border bg-surface-bg px-3.5 py-2.5 text-left text-[11px] font-semibold uppercase tracking-wide text-ink-500";
-const TD = "border-b border-surface-border px-3.5 py-2.5 align-top text-[13px] text-ink-900";
 const CARD = "rounded-lg border border-surface-border bg-surface-card shadow-sm";
 const CARD_HEADER =
   "border-b border-surface-border px-[18px] py-3.5 text-[13px] font-bold text-ink-900";
@@ -114,6 +114,8 @@ export function AppointmentsPage() {
   const [provider, setProvider] = useState("");
   const [isSaving, setIsSaving] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
+  // Bumped after every booking or status change, so the calendar re-reads its month.
+  const [calendarVersion, setCalendarVersion] = useState(0);
 
   const refresh = () => {
     if (!accessToken) return;
@@ -179,6 +181,7 @@ export function AppointmentsPage() {
     try {
       await updateAppointment(accessToken, appointment.id, { status });
       refresh();
+      setCalendarVersion((v) => v + 1);
     } catch (err) {
       setLoadError(err instanceof ApiError ? err.message : "Couldn't update the appointment.");
     }
@@ -215,6 +218,7 @@ export function AppointmentsPage() {
       setAppointmentType("");
       setProvider("");
       refresh();
+      setCalendarVersion((v) => v + 1);
     } catch (err) {
       setFormError(err instanceof ApiError ? err.message : "Couldn't add the appointment.");
     } finally {
@@ -245,6 +249,18 @@ export function AppointmentsPage() {
         <MetricTile value={todayCount} label="Today" />
         <MetricTile value={clientsScheduled} label="Clients Scheduled" />
       </div>
+
+      <AppointmentCalendar
+        accessToken={accessToken}
+        version={calendarVersion}
+        statusLabel={(a) => STATUS_LABEL[a.status]}
+        onBook={(day) => {
+          setDate(day);
+          document
+            .getElementById("schedule-appointment")
+            ?.scrollIntoView({ behavior: "smooth", block: "start" });
+        }}
+      />
 
       <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-2">
         <section className={CARD}>
@@ -279,57 +295,59 @@ export function AppointmentsPage() {
               {loadError}
             </p>
           )}
-          <div className="overflow-x-auto">
-            <table className="w-full min-w-[620px] border-collapse">
-              <thead>
-                <tr>
-                  <th className={TH}>Date &amp; Time</th>
-                  <th className={TH}>Client</th>
-                  <th className={TH}>Appointment</th>
-                  <th className={TH}>Provider</th>
-                  <th className={TH}>Status</th>
-                  <th className={TH}>Messages to client</th>
-                </tr>
-              </thead>
-              <tbody>
-                {isLoading && (
-                  <tr>
-                    <td colSpan={6} className={`${TD} text-center text-ink-500`}>
-                      Loading…
-                    </td>
-                  </tr>
-                )}
-                {!isLoading && visible.length === 0 && (
-                  <tr>
-                    <td colSpan={6} className={`${TD} py-6 text-center text-ink-500`}>
-                      {sorted.length === 0
-                        ? "No upcoming appointments."
-                        : "No appointments match this search."}
-                    </td>
-                  </tr>
-                )}
-                {visible.map((a) => {
-                  const when = new Date(a.scheduled_for);
-                  return (
-                    <tr key={a.id} className="hover:bg-surface-bg">
-                      <td className={TD}>
-                        <strong>{when.toLocaleDateString()}</strong>
-                        <br />
-                        <span className="text-[11px] text-ink-500">
-                          {when.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
-                        </span>
-                      </td>
-                      <td className={TD}>{a.patient_name}</td>
-                      <td className={TD}>{a.appointment_type || "Appointment"}</td>
-                      <td className={TD}>{a.provider_name || "Not assigned"}</td>
-                      <td className={TD}>
+          {isLoading ? (
+            <p className="px-[18px] pb-5 text-center text-[13px] text-ink-500">Loading…</p>
+          ) : visible.length === 0 ? (
+            <p className="px-[18px] pb-6 text-center text-[13px] text-ink-500">
+              {sorted.length === 0
+                ? "No upcoming appointments."
+                : "No appointments match this search."}
+            </p>
+          ) : (
+            <ul className="border-t border-surface-border">
+              {visible.map((a) => {
+                const when = new Date(a.scheduled_for);
+                return (
+                  <li
+                    key={a.id}
+                    className="flex gap-3.5 border-b border-surface-border px-[18px] py-3.5 last:border-b-0 hover:bg-surface-bg"
+                  >
+                    <div className="flex w-14 flex-shrink-0 flex-col items-center rounded-lg bg-brand-green-tint py-1.5 text-brand-green-dark">
+                      <span className="text-[10.5px] font-semibold uppercase">
+                        {when.toLocaleDateString(undefined, { month: "short" })}
+                      </span>
+                      <span className="font-display text-lg font-bold leading-tight">
+                        {when.getDate()}
+                      </span>
+                      <span className="text-[10.5px] font-medium">
+                        {when.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
+                      </span>
+                    </div>
+                    <div className="flex min-w-0 flex-1 flex-col gap-1">
+                      <div className="flex flex-wrap items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <Link
+                            to={a.link || clientRecordPath(a.patient, "snapshot")}
+                            aria-label={`Open ${a.appointment_type || "the appointment"} for ${a.patient_name}`}
+                            className="text-[13.5px] font-semibold text-ink-900 hover:text-brand-green hover:underline"
+                          >
+                            {a.patient_name}
+                          </Link>
+                          <div className="text-[12px] text-ink-500">
+                            {a.appointment_type || "Appointment"} ·{" "}
+                            {a.provider_name || "No clinician assigned"}
+                          </div>
+                        </div>
                         <span
-                          className={`inline-block whitespace-nowrap rounded-md px-2 py-0.5 text-[11px] font-medium ${STATUS_TINT[a.status]}`}
+                          className={`whitespace-nowrap rounded-md px-2 py-0.5 text-[11px] font-medium ${STATUS_TINT[a.status]}`}
                         >
                           {STATUS_LABEL[a.status]}
                         </span>
+                      </div>
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <AppointmentMessages messages={a.messages ?? []} />
                         {a.status === "SCHEDULED" && (
-                          <div className="mt-1.5 flex gap-1">
+                          <div className="ml-auto flex gap-1.5">
                             <button
                               type="button"
                               className={`${GHOST_SM} text-ink-900`}
@@ -340,25 +358,29 @@ export function AppointmentsPage() {
                             <button
                               type="button"
                               className={`${GHOST_SM} text-status-red`}
-                              onClick={() => setStatus(a, "CANCELLED")}
+                              onClick={() => {
+                                if (
+                                  window.confirm(
+                                    `Cancel ${a.patient_name}'s appointment on ${when.toLocaleString()}?`,
+                                  )
+                                )
+                                  setStatus(a, "CANCELLED");
+                              }}
                             >
                               Cancel
                             </button>
                           </div>
                         )}
-                      </td>
-                      <td className={TD}>
-                        <AppointmentMessages messages={a.messages ?? []} />
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
+                      </div>
+                    </div>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
         </section>
 
-        <section className={CARD}>
+        <section id="schedule-appointment" className={`${CARD} scroll-mt-24`}>
           <div className={CARD_HEADER}>Schedule an Appointment</div>
           <form onSubmit={submit} className="flex flex-col gap-3 p-[18px]">
             <div className="relative">
@@ -413,16 +435,16 @@ export function AppointmentsPage() {
                   className={FIELD_CLASS}
                 />
               </label>
-              <label className={LABEL_CLASS}>
+              <div className={LABEL_CLASS}>
                 Time
-                <input
-                  type="time"
+                <TimePicker
                   value={time}
-                  onChange={(e) => setTime(e.target.value)}
+                  onChange={setTime}
                   required
+                  aria-label="Time"
                   className={FIELD_CLASS}
                 />
-              </label>
+              </div>
             </div>
             <label className={LABEL_CLASS}>
               Appointment type
@@ -454,15 +476,16 @@ export function AppointmentsPage() {
               </select>
             </label>
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-              <label className={LABEL_CLASS}>
+              <div className={LABEL_CLASS}>
                 End time
-                <input
-                  type="time"
+                <TimePicker
                   value={endTime}
-                  onChange={(e) => setEndTime(e.target.value)}
+                  onChange={setEndTime}
+                  aria-label="End time"
+                  placeholder="Optional"
                   className={FIELD_CLASS}
                 />
-              </label>
+              </div>
               <label className={LABEL_CLASS}>
                 Location
                 <input
