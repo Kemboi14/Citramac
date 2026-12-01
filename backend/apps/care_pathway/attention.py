@@ -288,12 +288,7 @@ def patient_items(patient, now=None):
     from . import labs
 
     for r in labs.unacknowledged_abnormal(patient):
-        add(
-            f"lab:{r.pk}",
-            "Labs",
-            f"Abnormal result to acknowledge: {r.lab_order.loinc_code.description}",
-            r.recorded_at,
-        )
+        add(f"lab:{r.pk}", "Labs", labs.acknowledge_text(r), r.recorded_at)
 
     if patient.allergy_status == "UNKNOWN":
         add("allergy", "Safety", "Allergy status unknown")
@@ -346,6 +341,29 @@ def my_tasks(user):
                     "why": "Your client",
                 }
             )
+
+    # Results of tests I ordered for a client outside my caseload, waiting for a
+    # prescriber (owner decision 2026-11-30: the orderer is told and sees them).
+    from . import labs
+
+    listed_keys = {i["key"] for i in out}
+    for r in labs.awaiting_acknowledgement_ordered_by(user):
+        if f"lab:{r.pk}" in listed_keys:
+            continue
+        patient = r.lab_order.encounter.patient
+        out.append(
+            {
+                "key": f"lab:{r.pk}",
+                "category": "Labs",
+                "text": labs.acknowledge_text(r),
+                "link": f"/clinical/clients/{patient.pk}/interventions?module=blood_work",
+                "due_at": r.validated_at or r.recorded_at,
+                "overdue": False,
+                "patient_id": str(patient.pk),
+                "patient": patient.get_full_name(),
+                "why": "You ordered it",
+            }
+        )
 
     open_tasks = CareTask.objects.filter(
         completed_at__isnull=True, status__in=CareTask.OPEN_STATUSES

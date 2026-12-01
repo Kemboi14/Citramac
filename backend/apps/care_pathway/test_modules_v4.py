@@ -418,17 +418,17 @@ class MarOrderTests(ModulesTestCase):
         self.assertEqual(
             self.give(self.prn, prn_indication="Agitation").status_code, 400
         )  # controlled: witness
-        first = self.give(self.prn, prn_indication="Agitation", witness_name="K. Mutua")
+        first = self.give(self.prn, prn_indication="Agitation", witness=str(self.psych.pk))
         self.assertEqual(first.status_code, 201, first.data)
         row = self.order_row(first.data, self.prn)
         self.assertEqual((row["given_24h"], row["at_max"]), (1, True))
-        blocked = self.give(self.prn, prn_indication="Agitation", witness_name="K. Mutua")
+        blocked = self.give(self.prn, prn_indication="Agitation", witness=str(self.psych.pk))
         self.assertEqual(blocked.status_code, 400)
         self.assertIn("override_reason", blocked.data)
         over = self.give(
             self.prn,
             prn_indication="Agitation",
-            witness_name="K. Mutua",
+            witness=str(self.psych.pk),
             override_reason="Prescriber consulted by phone",
         )
         self.assertEqual(over.status_code, 201, over.data)
@@ -436,7 +436,7 @@ class MarOrderTests(ModulesTestCase):
 
     def test_the_prescriber_sees_prn_doses_given_with_reason_and_effect(self):
         self.give(self.regular)
-        self.give(self.prn, prn_indication="Pacing, distressed", witness_name="K. Mutua")
+        self.give(self.prn, prn_indication="Pacing, distressed", witness=str(self.psych.pk))
         rows = self.get("care-prescribing").data["prn_given"]
         self.assertEqual(len(rows), 1)  # the regular dose is not a PRN dose
         row = rows[0]

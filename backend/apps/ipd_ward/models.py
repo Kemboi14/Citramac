@@ -295,6 +295,14 @@ class MedicationAdministration(TenantScopedModel):
     prn_indication = models.CharField(max_length=255, blank=True)
     controlled_drug = models.BooleanField(default=False)
     witness_name = models.CharField(max_length=150, blank=True)
+    # The second clinician who witnessed a controlled-drug dose, picked from the
+    # clinical staff (never the person giving it) — R4 MedicationAdministration.
+    # performer with function `witness` (terminology.hl7.org/CodeSystem/
+    # med-admin-perform-function, hl7.fhir.r4.core 4.0.1). witness_name keeps
+    # their name as recorded; doses before 2026-11-30 have the typed name only.
+    witness = models.ForeignKey(
+        "accounts.User", on_delete=models.PROTECT, null=True, blank=True, related_name="+"
+    )
     own_supply = models.BooleanField(default=False)
     effect = models.CharField(max_length=400, blank=True)
     effect_recorded_at = models.DateTimeField(null=True, blank=True)

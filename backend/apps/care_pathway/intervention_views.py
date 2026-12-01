@@ -211,7 +211,7 @@ class MarAdministerView(APIView):
             d.get("outcome"),
             notes=d.get("notes", ""),
             indication=d.get("prn_indication", ""),
-            witness=d.get("witness_name", ""),
+            witness=d.get("witness") or "",
             own_supply=d.get("own_supply", False),
             override_reason=d.get("override_reason", ""),
         )
@@ -242,7 +242,7 @@ class MarOrderAdministerView(APIView):
             slot=d.get("slot") or "",
             notes=d.get("notes", ""),
             indication=d.get("prn_indication", ""),
-            witness=d.get("witness_name", ""),
+            witness=d.get("witness") or "",
             own_supply=d.get("own_supply", False),
             override_reason=d.get("override_reason", ""),
         )
@@ -350,4 +350,49 @@ class LabResultEntryView(APIView):
         labs.enter_result(order, request.user, request.data)
         return Response(
             labs.lab_overview(order.encounter.patient, request.user), status=status.HTTP_201_CREATED
+        )
+
+
+class LabOrderCancelView(APIView):
+    """POST care/labs/orders/<id>/cancel/ {reason} — an order with no result yet."""
+
+    @clinical_only((CARE, "laboratory.results.validate"))
+    def post(self, request, pk):
+        from apps.lims import workflow
+        from apps.lims.models import LabOrder
+
+        from . import labs
+
+        order = get_object_or_404(LabOrder.objects.select_related("encounter__patient"), pk=pk)
+        workflow.cancel_order(order, request.user, request.data.get("reason"))
+        return Response(labs.lab_overview(order.encounter.patient, request.user))
+
+
+class LabResultCorrectView(APIView):
+    """POST care/labs/results/<id>/correct/ {result_value, interpretation, reason,
+    unit?, reference_range?} — a correction of a validated result from the
+    laboratory's amended report; it is validated again before it is shown."""
+
+    @clinical_only((CARE, "laboratory.results.validate"))
+    def post(self, request, pk):
+        from apps.lims import workflow
+        from apps.lims.models import LabResult
+
+        from . import labs
+
+        result = get_object_or_404(
+            LabResult.objects.select_related("lab_order__encounter__patient"),
+            pk=pk,
+            is_validated=True,
+        )
+        data = {**request.data}
+        data["result_value"] = request.data.get("result_value") or request.data.get("value")
+        if not data.get("interpretation"):
+            raise ValidationError(
+                {"interpretation": "Flag the result Normal, Abnormal or Critical."}
+            )
+        workflow.correct_result(result, request.user, data)
+        return Response(
+            labs.lab_overview(result.lab_order.encounter.patient, request.user),
+            status=status.HTTP_201_CREATED,
         )

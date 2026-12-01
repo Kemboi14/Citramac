@@ -1,5 +1,4 @@
 from django.db import transaction
-from django.utils import timezone
 from rest_framework import status, viewsets
 from rest_framework.decorators import action
 from rest_framework.exceptions import PermissionDenied, ValidationError
@@ -10,6 +9,7 @@ from apps.billing.gate import BillingNotCleared, payment_required, require_clear
 from apps.retention.mixins import NoHardDeleteMixin
 from apps.sysadmin_audit.mixins import AuditedReadMixin
 
+from . import workflow
 from .models import LabOrder, LabResult, LabSpecimen
 from .permissions import can_see_unvalidated_results
 from .serializers import LabOrderSerializer, LabResultSerializer, LabSpecimenSerializer
@@ -43,7 +43,20 @@ class LabOrderViewSet(AuditedReadMixin, NoHardDeleteMixin, viewsets.ModelViewSet
 
     def perform_update(self, serializer):
         _require_lab_or_clinical(self.request.user)
+        if serializer.instance.status == "CANCELLED":
+            raise ValidationError({"detail": "This order was cancelled."})
         serializer.save()
+
+    @action(detail=True, methods=["post"])
+    def cancel(self, request, pk=None):
+        """POST {reason} — cancel an order that has no result (ServiceRequest revoked)."""
+        _require_lab_or_clinical(request.user)
+        order, invoiced = workflow.cancel_order(
+            self.get_object(), request.user, request.data.get("reason")
+        )
+        data = LabOrderSerializer(order).data
+        data["charge_invoiced"] = invoiced
+        return Response(data)
 
 
 class LabSpecimenViewSet(AuditedReadMixin, NoHardDeleteMixin, viewsets.ModelViewSet):
@@ -58,6 +71,7 @@ class LabSpecimenViewSet(AuditedReadMixin, NoHardDeleteMixin, viewsets.ModelView
         serializer = self.get_serializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         lab_order = serializer.validated_data["lab_order"]
+        workflow.require_open_for_collection(lab_order)
         try:
             clearance = require_clearance(lab_order=lab_order)
         except BillingNotCleared as exc:
@@ -83,7 +97,21 @@ class LabSpecimenViewSet(AuditedReadMixin, NoHardDeleteMixin, viewsets.ModelView
         order = serializer.validated_data.get("lab_order")
         if order is not None and order.pk != serializer.instance.lab_order_id:
             raise ValidationError({"lab_order": "A specimen can't be moved to another order."})
+        if serializer.instance.rejected_at:
+            raise ValidationError({"detail": "A rejected sample can't be changed."})
         serializer.save()
+
+    @action(detail=True, methods=["post"])
+    def reject(self, request, pk=None):
+        """POST {reason, note?} — the sample can't be used (Specimen unsatisfactory)."""
+        _require_lab_or_clinical(request.user)
+        specimen = workflow.reject_specimen(
+            self.get_object(),
+            request.user,
+            request.data.get("reason"),
+            request.data.get("note") or "",
+        )
+        return Response(LabSpecimenSerializer(specimen).data)
 
 
 class LabResultViewSet(AuditedReadMixin, NoHardDeleteMixin, viewsets.ModelViewSet):
@@ -105,6 +133,9 @@ class LabResultViewSet(AuditedReadMixin, NoHardDeleteMixin, viewsets.ModelViewSe
 
     def perform_create(self, serializer):
         _require_lab_or_clinical(self.request.user)
+        workflow.require_open_for_result(
+            serializer.validated_data["lab_order"], serializer.validated_data.get("specimen")
+        )
         result = serializer.save(
             organization=self.request.user.organization, recorded_by=self.request.user
         )
@@ -118,27 +149,24 @@ class LabResultViewSet(AuditedReadMixin, NoHardDeleteMixin, viewsets.ModelViewSe
         order = serializer.validated_data.get("lab_order")
         if order is not None and order.pk != serializer.instance.lab_order_id:
             raise ValidationError({"lab_order": "A result can't be moved to another order."})
+        specimen = serializer.validated_data.get("specimen")
+        if specimen is not None:
+            workflow.require_open_for_result(serializer.instance.lab_order, specimen)
         serializer.save()
 
     @action(detail=True, methods=["post"])
-    @transaction.atomic
     def validate(self, request, pk=None):
-        """Senior lab scientist review & approval gate — docs/07-CLINICAL-MODULES-SPEC.md §7.4."""
-        if not (
-            request.user.is_superuser or has_permission(request.user, "laboratory.results.validate")
-        ):
+        """Senior lab scientist review & approval gate — never the person who
+        entered the result (four eyes, owner decision 2026-11-30)."""
+        if not (request.user.is_superuser or has_permission(request.user, workflow.VALIDATE)):
             raise PermissionDenied("You don't have permission to validate laboratory results.")
-        result = self.get_queryset().select_for_update(of=("self",)).filter(pk=pk).first()
-        if result is None:
-            from django.http import Http404
-
-            raise Http404
-        if result.is_validated:
-            raise ValidationError({"detail": "This result is already validated."})
-        result.is_validated = True
-        result.validated_by = request.user
-        result.validated_at = timezone.now()
-        result.save(update_fields=["is_validated", "validated_by", "validated_at"])
-        result.lab_order.status = "RESULT_VALIDATED"
-        result.lab_order.save(update_fields=["status"])
+        result = workflow.validate_result(self.get_object(), request.user)
         return Response(LabResultSerializer(result).data)
+
+    @action(detail=True, methods=["post"])
+    def correct(self, request, pk=None):
+        """POST {result_value, reason, interpretation?, unit?, reference_range?} —
+        a corrected result superseding a validated one; it is validated again."""
+        _require_lab_or_clinical(request.user)
+        corrected = workflow.correct_result(self.get_object(), request.user, request.data)
+        return Response(LabResultSerializer(corrected).data, status=status.HTTP_201_CREATED)

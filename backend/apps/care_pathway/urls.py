@@ -612,6 +612,16 @@ urlpatterns = [
         name="care-lab-result",
     ),
     path(
+        "care/labs/orders/<uuid:pk>/cancel/",
+        iview.LabOrderCancelView.as_view(),
+        name="care-lab-cancel",
+    ),
+    path(
+        "care/labs/results/<uuid:pk>/correct/",
+        iview.LabResultCorrectView.as_view(),
+        name="care-lab-correct",
+    ),
+    path(
         "care/clients/<uuid:patient_id>/legal-forms/",
         views.ClientLegalFormsView.as_view(),
         name="care-client-legal-forms",

@@ -20,7 +20,17 @@ class LabOrder(TenantScopedModel):
         ("SPECIMEN_COLLECTED", "Specimen Collected"),
         ("RESULT_PENDING", "Result Pending"),
         ("RESULT_VALIDATED", "Result Validated"),
+        ("SPECIMEN_REJECTED", "Specimen rejected — recollect"),
         ("CANCELLED", "Cancelled"),
+    ]
+    # R4 ServiceRequest.priority: codes of hl7.org/fhir/request-priority (read
+    # from hl7.fhir.r4.core 4.0.1), served as the "lab-order-priority" value set.
+    PRIORITY_VALUESET_ID = "lab-order-priority"
+    PRIORITIES = [
+        ("routine", "Routine"),
+        ("urgent", "Urgent"),
+        ("asap", "ASAP"),
+        ("stat", "STAT"),
     ]
 
     encounter = models.ForeignKey(Encounter, on_delete=models.PROTECT, related_name="lab_orders")
@@ -30,6 +40,16 @@ class LabOrder(TenantScopedModel):
     )
     ordered_at = models.DateTimeField(default=timezone.now)
     status = models.CharField(max_length=20, choices=STATUS_CHOICES, default="ORDERED")
+    priority = models.CharField(max_length=10, choices=PRIORITIES, default="routine")
+    # Why the test was asked for, as the clinician wrote it (R4
+    # ServiceRequest.reasonCode.text; no code is inferred from it).
+    reason = models.CharField(max_length=255, blank=True)
+    # Cancelled before any result (R4 ServiceRequest.status revoked).
+    cancelled_by = models.ForeignKey(
+        "accounts.User", on_delete=models.SET_NULL, null=True, blank=True, related_name="+"
+    )
+    cancelled_at = models.DateTimeField(null=True, blank=True)
+    cancel_reason = models.CharField(max_length=255, blank=True)
 
     def __str__(self):
         return f"{self.loinc_code.code} for {self.encounter}"
@@ -45,6 +65,33 @@ class LabSpecimen(TenantScopedModel):
         "accounts.User", on_delete=models.SET_NULL, null=True, blank=True, related_name="+"
     )
     collected_at = models.DateTimeField(default=timezone.now)
+    # A sample the laboratory cannot use (R4 Specimen.status unsatisfactory).
+    # The reason is a code of HL7 v2 table 0490 (terminology.hl7.org/CodeSystem/
+    # v2-0490, read from hl7.fhir.r4.core 4.0.1), served as "specimen-reject-reason".
+    REJECT_REASON_VALUESET_ID = "specimen-reject-reason"
+    # Code → display exactly as in CodeSystem-v2-0490.json (version 2.9).
+    REJECT_REASONS = [
+        ("EX", "Expired"),
+        ("QS", "Quantity not sufficient"),
+        ("RA", "Missing patient ID number"),
+        ("RB", "Broken container"),
+        ("RC", "Clotting"),
+        ("RD", "Missing collection date"),
+        ("RE", "Missing patient name"),
+        ("RH", "Hemolysis"),
+        ("RI", "Identification problem"),
+        ("RM", "Labeling"),
+        ("RN", "Contamination"),
+        ("RP", "Missing phlebotomist ID"),
+        ("RR", "Improper storage"),
+        ("RS", "Name misspelling"),
+    ]
+    rejected_reason = models.CharField(max_length=4, blank=True)
+    rejected_note = models.CharField(max_length=255, blank=True)
+    rejected_by = models.ForeignKey(
+        "accounts.User", on_delete=models.SET_NULL, null=True, blank=True, related_name="+"
+    )
+    rejected_at = models.DateTimeField(null=True, blank=True)
 
     def __str__(self):
         return self.barcode
@@ -86,6 +133,14 @@ class LabResult(TenantScopedModel):
         "accounts.User", on_delete=models.SET_NULL, null=True, blank=True, related_name="+"
     )
     validated_at = models.DateTimeField(null=True, blank=True)
+
+    # A correction of a validated result is a new row (R4 Observation.status
+    # corrected); the result it corrects is never changed. It goes through
+    # validation again and is shown in place of the earlier one once validated.
+    supersedes = models.OneToOneField(
+        "self", on_delete=models.PROTECT, null=True, blank=True, related_name="superseded_by"
+    )
+    correction_reason = models.CharField(max_length=255, blank=True)
 
     def __str__(self):
         return f"{self.result_value} {self.unit} for {self.lab_order}"
