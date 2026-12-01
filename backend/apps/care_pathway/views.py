@@ -677,9 +677,7 @@ class TaskOwnersView(APIView):
     `?triage=<id>` narrows it to staff who can open that triage's branch."""
 
     def get(self, request):
-        from . import task_assignees
-
-        from . import triage_care_plan
+        from . import task_assignees, triage_care_plan
 
         te = _triage(request.query_params["triage"]) if request.query_params.get("triage") else None
         payload = {"people": task_assignees.people(request.user.organization_id, te)}
