@@ -24,6 +24,9 @@ the accepted action is a `CarePlan.activity`. No new code system.
 from django.db import transaction
 from django.utils import timezone
 
+from apps.sysadmin_audit.audit import write_event
+from apps.sysadmin_audit.models import AuditLogEntry
+
 from .models import CarePlan, CareTask
 
 # Section N `triage-action` code → care-plan catalogue key (care_plan.CATALOGUE).
@@ -89,17 +92,54 @@ def _accept(plan, te, key, user):
     return activity
 
 
+def lead_scope(te):
+    """{triage action code: [user ids]} for actions whose care-plan action needs
+    a particular scope of practice (care_plan_delivery.SCOPE): only these people
+    may lead it. Actions not listed can be led by any clinical staff offered."""
+    from apps.accounts.access import users_with_permission
+
+    from . import care_plan_delivery, task_assignees
+
+    offered = {p["id"] for p in task_assignees.people(te.organization_id, te)}
+    out = {}
+    for code, key in TRIAGE_TO_PLAN.items():
+        scope = care_plan_delivery.SCOPE.get(key)
+        if scope is None:
+            continue
+        holders = users_with_permission([scope[0]], te.organization_id).values_list("pk", flat=True)
+        out[code] = sorted(offered & {str(pk) for pk in holders})
+    return out
+
+
+def lead_error(te, code, person_id, label, scopes=None):
+    """Why `person_id` can't lead `code`, or None."""
+    from . import care_plan_delivery
+
+    scopes = lead_scope(te) if scopes is None else scopes
+    if code in scopes and str(person_id) not in scopes[code]:
+        _, words = care_plan_delivery.SCOPE[TRIAGE_TO_PLAN[code]]
+        return f"The lead for “{label}” must be {words} who works at this branch."
+    return None
+
+
 @transaction.atomic
-def link_registered_tasks(te, tasks, user):
-    """Put newly registered Section N tasks on the episode's care plan. Returns
-    the activities they now belong to."""
+def link_registered_tasks(te, groups, user):
+    """Put newly registered Section N tasks on the episode's care plan.
+
+    `groups` is [(lead_task, [other tasks])] — one entry per ticked action. The
+    lead becomes the action's responsible clinician unless the plan already
+    names one (then the lead takes part); everyone else is recorded as taking
+    part (CarePlan.activity.detail.performer). Returns the activities."""
     if not te.episode_id:
         return []
     by_key = {}
-    for task in tasks:
-        key = TRIAGE_TO_PLAN.get(task.action_code)
-        if key and task.care_plan_activity_id is None:
-            by_key.setdefault(key, []).append(task)
+    for lead, others in groups:
+        key = TRIAGE_TO_PLAN.get(lead.action_code)
+        if key and lead.care_plan_activity_id is None:
+            entry = by_key.setdefault(key, {"tasks": [], "leads": [], "others": []})
+            entry["tasks"] += [lead, *others]
+            entry["leads"].append(lead.assignee_id)
+            entry["others"] += [t.assignee_id for t in others]
     if not by_key:
         return []
     plan, _ = CarePlan.objects.get_or_create(
@@ -107,16 +147,37 @@ def link_registered_tasks(te, tasks, user):
         defaults={"organization_id": te.organization_id, "patient": te.patient},
     )
     activities = []
-    for key, group in by_key.items():
+    for key, entry in by_key.items():
         activity = _accept(plan, te, key, user)
-        CareTask.objects.filter(pk__in=[t.pk for t in group]).update(care_plan_activity=activity)
-        # The person the triage task was given to is responsible for the action
-        # until the care plan says otherwise (care_plan_delivery).
-        owner = next((t.assignee_id for t in group if t.assignee_id), None)
-        if owner and activity.responsible_id is None:
-            activity.responsible_id = owner
+        tasks = entry["tasks"]
+        CareTask.objects.filter(pk__in=[t.pk for t in tasks]).update(care_plan_activity=activity)
+        changes = {}
+        lead = next((pk for pk in entry["leads"] if pk), None)
+        if lead and activity.responsible_id is None:
+            activity.responsible_id = lead
             activity.save(update_fields=["responsible", "updated_at"])
-        for task in group:
+            changes["responsible"] = {"from": None, "to": str(lead)}
+        taking_part = {pk for pk in entry["leads"] + entry["others"] if pk}
+        taking_part.discard(activity.responsible_id)
+        taking_part -= set(activity.participants.values_list("pk", flat=True))
+        if taking_part:
+            activity.participants.add(*taking_part)
+            changes["participants_added"] = sorted(str(pk) for pk in taking_part)
+        if changes:
+            write_event(
+                plan.patient.organization_id,
+                AuditLogEntry.ACTION_UPDATE,
+                "client_registry.patient",
+                plan.patient.id,
+                {
+                    "event": "CARE_PLAN_ACTION_ASSIGNED",
+                    "activity": str(activity.pk),
+                    "action": key,
+                    "source": "triage",
+                    **changes,
+                },
+            )
+        for task in tasks:
             task.care_plan_activity = activity
         activities.append(activity)
     return activities

@@ -391,7 +391,8 @@ class RegistrationTests(CarePathwayApiTestCase):
                 "tasks": [
                     {"action": "safety_plan", "assignee": str(colleague.pk)},
                     {"action": "comprehensive_intake", "assignee": str(colleague.pk)},
-                    {"action": "urgent_medical_review", "assignee": str(self.nurse.pk)},
+                    # Not a prescriber-led action: a nurse may lead it.
+                    {"action": "withdrawal_monitoring", "assignee": str(self.nurse.pk)},
                 ]
             },
             format="json",
