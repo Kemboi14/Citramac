@@ -90,6 +90,33 @@ class AttachmentAccessTests(CarePathwayApiTestCase):
                 ).exists()
             )
 
+    def test_html_and_svg_are_never_previewed_inline(self):
+        """A file that a browser would run as script is refused, not served inline."""
+        for name, body, kind in (
+            ("note.html", b"<script>alert(1)</script>", "text/html"),
+            (
+                "logo.svg",
+                b"<svg xmlns='http://www.w3.org/2000/svg'><script/></svg>",
+                "image/svg+xml",
+            ),
+        ):
+            uploaded = self.client.post(
+                reverse("patient-attachments", args=[self.pid]),
+                {
+                    "file": SimpleUploadedFile(name, body, content_type=kind),
+                    "classification": "CURRENT",
+                    "category": "CLINICAL",
+                    "description": name,
+                },
+                format="multipart",
+                **self.auth,
+            )
+            self.assertEqual(uploaded.status_code, 201, uploaded.data)
+            response = self.client.get(
+                reverse("attachment-preview", args=[uploaded.data["id"]]), **self.auth
+            )
+            self.assertEqual(response.status_code, 400, name)
+
     def test_download_needs_approval_and_works_once(self):
         self.assertEqual(
             self.client.get(self.url("attachment-download"), **self.auth).status_code, 403

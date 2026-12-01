@@ -652,6 +652,30 @@ class AccommodationTests(APITestCase):
             self.assertTrue(all(n.accommodation_type_id == private.id for n in nights))
             self.assertTrue(all(str(n.charge.unit_price) == "5000.00" for n in nights))
 
+    def test_beat_task_charges_nights_with_no_tenant_context(self):
+        """The beat worker has no tenant set. RLS must not hide every stay from it."""
+        from datetime import timedelta
+
+        from apps.care_pathway import facility_time
+        from apps.tenancy.context import clear_tenant_context
+
+        from . import accommodation, tasks
+        from .models import BedNight
+
+        with platform_admin_context():
+            admission = Admission.objects.create(
+                organization=self.org, patient=self.patient, bed=self.bed_a, admitted_by=self.nurse
+            )
+            start = facility_time.combine_local(facility_time.local_date() - timedelta(days=2))
+            accommodation.open_stay(admission, self.bed_a, start)
+
+        clear_tenant_context()
+        raised = tasks.charge_bed_nights()
+
+        self.assertGreaterEqual(raised, 2)
+        with platform_admin_context():
+            self.assertGreaterEqual(BedNight.objects.filter(admission=admission).count(), 2)
+
     def test_unpriced_or_typeless_bed_records_night_without_charge(self):
         from datetime import timedelta
 

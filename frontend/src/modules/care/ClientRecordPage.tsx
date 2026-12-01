@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { Fragment, useCallback, useEffect, useState } from "react";
 import { Link, Navigate, useLocation, useParams } from "react-router-dom";
 import { usePatientContext } from "../../clinical/usePatientContext";
 import { ClientRecordNav } from "./shared/ClientRecordNav";
@@ -164,8 +164,12 @@ export function ClientRecordPage() {
         }
       />
       <ClientRecordNav patientId={patientId} view={active} banner={loadedBanner} />
-      {loadedBanner && <MergeHistory patientId={patientId} onChanged={onRecordChanged} />}
-      {body}
+      {/* Keyed by client: switching client unmounts every view, so a slow reply
+          for the previous client can't land in this one's record. */}
+      {loadedBanner && (
+        <MergeHistory key={patientId} patientId={patientId} onChanged={onRecordChanged} />
+      )}
+      <Fragment key={patientId}>{body}</Fragment>
     </div>
   );
 }

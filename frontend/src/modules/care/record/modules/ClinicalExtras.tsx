@@ -219,7 +219,7 @@ export function OatModule({ patientId }: { patientId: string }) {
 }
 
 export function LegalFormsModule({ patientId }: { patientId: string }) {
-  const { data, error, act } = useModule<LegalFormsState>(patientId, getLegalForms);
+  const { data, error, act, busy } = useModule<LegalFormsState>(patientId, getLegalForms);
   return (
     <div className="flex flex-col gap-3">
       <ErrorNote>{error}</ErrorNote>
@@ -255,6 +255,7 @@ export function LegalFormsModule({ patientId }: { patientId: string }) {
             <button
               type="button"
               className={`${BTN} ${BTN_SM}`}
+              disabled={busy}
               onClick={() => void act((t) => signLegalForm(t, f.id))}
             >
               Sign

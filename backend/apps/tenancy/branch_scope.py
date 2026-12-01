@@ -77,8 +77,12 @@ BRANCH_SCOPED = {
     ),
     "ipd_ward.NursingNote": ("admission__episode__branch", "admission__encounter__branch"),
     "ipd_ward.Room": ("ward__branch",),
+    "ipd_ward.Bed": ("ward__branch",),
     "ipd_ward.BedStay": ("admission__episode__branch", "admission__encounter__branch"),
     "ipd_ward.BedNight": ("admission__episode__branch", "admission__encounter__branch"),
+    "ipd_ward.ShiftHandover": ("admission__episode__branch", "admission__encounter__branch"),
+    "ipd_ward.ShiftAssignment": ("admission__episode__branch", "admission__encounter__branch"),
+    "ipd_ward.WardActivity": ("admission__episode__branch", "admission__encounter__branch"),
     # Finance — billing, claims, SHA
     "billing.CostCenter": ("branch",),
     "billing.Invoice": ("encounter__branch",),
@@ -93,6 +97,8 @@ BRANCH_SCOPED = {
     "insurance_claims.InsuranceClaim": ("sha_visit__branch", "encounter__branch"),
     "insurance_claims.ClaimLine": ("claim__sha_visit__branch", "claim__encounter__branch"),
     "insurance_claims.PreAuthorization": ("encounter__branch",),
+    "insurance_claims.Remittance": ("claim__sha_visit__branch", "claim__encounter__branch"),
+    "insurance_claims.ClaimAttachment": ("claim__sha_visit__branch", "claim__encounter__branch"),
     # Pharmacy stores
     "pharmacy.Store": ("branch",),
     "pharmacy.DrugStockItem": ("store__branch",),
@@ -102,6 +108,10 @@ BRANCH_SCOPED = {
     "pharmacy.SupplierReturn": ("store__branch",),
     "pharmacy.StockTake": ("store__branch",),
     "pharmacy.StockTakeLine": ("stock_take__store__branch",),
+    "pharmacy.DispenseRecord": (
+        "stock_item__store__branch",
+        "prescription_item__prescription__encounter__branch",
+    ),
     # Visible from either end: the sending and the receiving branch both see it.
     "pharmacy.StockTransfer": ("from_store__branch", "to_store__branch"),
     # Aggregate reports compiled for one branch (facility)

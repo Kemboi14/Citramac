@@ -918,6 +918,10 @@ def administer_order(admission, item, user, outcome, *, slot="", **documentation
     from apps.ipd_ward.models import MedicationAdministration
 
     now = timezone.now()
+    # One recording per order at a time: without the lock, two recordings of the
+    # same dose time both find no MAR row and each create one (a dose recorded
+    # twice). The second now finds the first's row and is told it is recorded.
+    item = type(item).objects.select_for_update().get(pk=item.pk)
     if getattr(item, "order_type", "PRESCRIPTION") != "PRESCRIPTION" and not getattr(
         item, "cosigned_at", None
     ):
@@ -963,7 +967,13 @@ def record_administration(
     own_supply=False,
     override_reason="",
 ):
-    """Given / Declined / Withheld — each with the documentation it needs."""
+    """Given / Declined / Withheld — each with the documentation it needs.
+
+    The dose row is locked and its status re-read, so two nurses (or a
+    double-tap, or a retry) recording the same dose at once record it once; the
+    second gets "already recorded". A PRN dose also locks its order, so two
+    doses given together can't both pass the 24 h maximum on the same count."""
+    entry = type(entry).objects.select_for_update().get(pk=entry.pk)
     if entry.status not in ("SCHEDULED", "MISSED"):
         raise ValidationError({"detail": "This dose has already been recorded."})
     notes = (notes or "").strip()
@@ -981,6 +991,8 @@ def record_administration(
         if entry.is_prn and not (indication or "").strip():
             raise ValidationError({"prn_indication": "Say why the PRN dose is being given now."})
         order = entry.prescription_item
+        if entry.is_prn and order:
+            order = type(order).objects.select_for_update().get(pk=order.pk)
         if (
             entry.is_prn
             and order

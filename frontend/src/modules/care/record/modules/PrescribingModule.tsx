@@ -78,6 +78,8 @@ export function PrescribingModule({
     [onOrdersChange],
   );
   const [error, setError] = useState<string | null>(null);
+  // The order being confirmed, so a double click sends one co-sign, not two.
+  const [confirmingId, setConfirmingId] = useState<string | null>(null);
   const [query, setQuery] = useState("");
   const [matches, setMatches] = useState<DrugIndexEntry[]>([]);
   const [drug, setDrug] = useState<DrugIndexEntry | null>(null);
@@ -176,11 +178,14 @@ export function PrescribingModule({
   }
 
   async function cosign(id: string) {
-    if (!accessToken) return;
+    if (!accessToken || confirmingId) return;
+    setConfirmingId(id);
     try {
       setState(await cosignPrescription(accessToken, id));
     } catch (e) {
       setError(errorText(e, "Couldn't confirm the order."));
+    } finally {
+      setConfirmingId(null);
     }
   }
 
@@ -523,6 +528,7 @@ export function PrescribingModule({
                           <button
                             type="button"
                             className={`${BTN_GHOST} ${BTN_SM} ml-2`}
+                            disabled={confirmingId !== null}
                             onClick={() => void cosign(o.id)}
                           >
                             Confirm
