@@ -68,6 +68,13 @@ class Notification(models.Model):
     # about, since that target (an Encounter, a StaffInvite, ...) varies by
     # category and may itself be deleted later.
     link = models.CharField(max_length=255, blank=True)
+    # Who or what the notice is about, shown on its own line ("Peter Doe ·
+    # Care plan"). Only the client's name and the module: never a diagnosis,
+    # an intervention name or any clinical detail (owner's decision
+    # 2026-12-01); those are seen only by opening the record, where its own
+    # access rules apply. Blank when the notice is not about a client.
+    subject_label = models.CharField(max_length=120, blank=True)
+    module = models.CharField(max_length=40, blank=True)
     severity = models.CharField(max_length=10, choices=SEVERITY_CHOICES, default=SEVERITY_INFO)
     # Identifies the event this notification is about (e.g.
     # "sub:<id>:2026-10-31:T-7"), so a scheduled job that runs twice, or is

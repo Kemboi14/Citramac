@@ -521,6 +521,57 @@ class NotificationApiTests(TestCase):
         unread = self.client.get(url, {"unread": "true"}, **self.auth).json()
         self.assertEqual([n["title"] for n in unread["results"]], ["Mine"])
 
+    def test_search_matches_title_body_and_client(self):
+        from django.urls import reverse
+
+        from .models import Notification
+
+        with platform_admin_context():
+            Notification.objects.create(
+                recipient=self.me,
+                category="CARE_TASK",
+                title="Intervention assigned",
+                subject_label="Peter Doe",
+                module="Care plan",
+            )
+            Notification.objects.create(
+                recipient=self.other, category="CARE_TASK", title="x", subject_label="Peter Doe"
+            )
+        url = reverse("notification-list")
+        found = self.client.get(url, {"q": "peter"}, **self.auth).json()["results"]
+        # Only my own, even when another user's notice matches.
+        self.assertEqual(
+            [(n["subject_label"], n["module"]) for n in found], [("Peter Doe", "Care plan")]
+        )
+
+    def test_reading_a_notice_is_audited_once_and_never_another_users(self):
+        from django.urls import reverse
+
+        from apps.sysadmin_audit.models import AuditLogEntry
+
+        from .models import Notification
+
+        with platform_admin_context():
+            mine = Notification.objects.get(recipient=self.me)
+            theirs = Notification.objects.get(recipient=self.other)
+        url = lambda n: reverse("notification-mark-read", args=[n.pk])  # noqa: E731
+        self.assertEqual(self.client.post(url(theirs), **self.auth).status_code, 404)
+        self.client.post(url(mine), **self.auth)
+        self.client.post(url(mine), **self.auth)
+        with platform_admin_context():
+            entries = AuditLogEntry.objects.filter(
+                model="notifications.notification", object_id=str(mine.pk)
+            )
+            reads = entries.filter(field_diff__event="NOTIFICATION_READ")
+            self.assertEqual(reads.count(), 1)
+            # The trail names the notice, never its text.
+            self.assertNotIn("Mine", " ".join(str(e.field_diff) for e in entries))
+            self.assertFalse(
+                AuditLogEntry.objects.filter(
+                    object_id=str(theirs.pk), field_diff__event="NOTIFICATION_READ"
+                ).exists()
+            )
+
 
 class NoSmtpEmailBackendTests(TestCase):
     """production.py's no-SMTP fallback: nothing sent, nothing of the message logged."""

@@ -183,6 +183,26 @@ class ReassignmentTests(DeliveryTestCase):
             ).exists()
         self.assertEqual({str(o) for o in open_owners}, {other})
         self.assertTrue(audited)
+        # The newly responsible clinician is told without the intervention named
+        # in the preview, and the notice opens the action itself.
+        with platform_admin_context():
+            from apps.notifications.models import Notification
+
+            from .care_plan_delivery import _notify
+            from .models import CarePlanActivity
+
+            activity = CarePlanActivity.objects.get(
+                care_plan__patient_id=self.pid, action_key="outpatient"
+            )
+            _notify(activity, self.psych, self.nurse)
+            told = Notification.objects.filter(recipient=self.psych, category="CARE_TASK").latest(
+                "created_at"
+            )
+        self.assertEqual(told.title, "Intervention assigned")
+        self.assertEqual(told.module, "Care plan")
+        self.assertTrue(told.subject_label)
+        self.assertNotIn("Outpatient", told.body)
+        self.assertTrue(told.link.endswith("/actions/outpatient"), told.link)
 
 
 class MyWorkTests(DeliveryTestCase):

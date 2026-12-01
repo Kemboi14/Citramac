@@ -5,8 +5,8 @@ who holds that clinical role and can see the client's branch, so a branch they
 cannot open never shows them the client's name. Whoever registered the tasks is
 not told about their own action.
 
-In-app only: no email or SMS, because the notice names the client and the
-actions (apps.notifications.dispatch content rule).
+In-app only: no email or SMS, because the notice names the client
+(apps.notifications.dispatch content rule).
 """
 
 from apps.accounts.access import users_with_permission, visible_branch_ids
@@ -42,18 +42,17 @@ def tasks_assigned(te, tasks, by, *, assignee_id=None, team=""):
         return 0
     from .services import user_display
 
-    actions = ", ".join(t.action_label for t in tasks)
+    # The actions stay out of the preview (they can reveal substance-use or
+    # risk care); the task's own screen shows them.
     to = "you" if assignee_id else f"the {team} team"
-    title = (
-        f"Triage task assigned to {to}"
-        if len(tasks) == 1
-        else f"{len(tasks)} triage tasks assigned to {to}"
-    )
+    title = "Triage task assigned" if len(tasks) == 1 else f"{len(tasks)} triage tasks assigned"
     return notify(
         people,
         category=Notification.CATEGORY_CARE_TASK,
         title=title,
-        body=f"{te.patient.get_full_name()}: {actions}. Assigned by {user_display(by)}.",
+        body=f"Assigned to {to} by {user_display(by)}.",
+        subject_label=te.patient.get_full_name(),
+        module="Triage",
         dedupe_key=f"care-task:{tasks[0].pk}",
         organization_id=te.organization_id,
         link=task_link(tasks[0]),

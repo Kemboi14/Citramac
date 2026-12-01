@@ -1,8 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { Bell } from "lucide-react";
-import { NotificationIcon } from "../components/NotificationIcon";
-import { timeAgo } from "../lib/notificationFormat";
+import { NotificationCard } from "../components/NotificationCard";
 import { useAuth } from "../auth/useAuth";
 import { TOPBAR_ICON_BUTTON } from "./brandTopbar";
 import {
@@ -32,7 +31,8 @@ export function TopbarActions({
   const navigate = useNavigate();
   const [open, setOpen] = useState(false);
   const [unreadCount, setUnreadCount] = useState(0);
-  const [notifications, setNotifications] = useState<Notification[]>([]);
+  const [notifications, setNotifications] = useState<Notification[] | null>(null);
+  const [loadError, setLoadError] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -51,9 +51,13 @@ export function TopbarActions({
 
   useEffect(() => {
     if (!open || !accessToken) return;
-    listNotifications(accessToken)
-      .then((res) => setNotifications(res.results))
-      .catch(() => setNotifications([]));
+    // The dropdown lists unread notices only; read ones stay on the full page.
+    listNotifications(accessToken, { unread: true })
+      .then((res) => {
+        setNotifications(res.results);
+        setLoadError(false);
+      })
+      .catch(() => setLoadError(true));
   }, [open, accessToken]);
 
   useEffect(() => {
@@ -72,7 +76,7 @@ export function TopbarActions({
         await markNotificationRead(accessToken, notification.id);
         setUnreadCount((c) => Math.max(0, c - 1));
         setNotifications((prev) =>
-          prev.map((n) => (n.id === notification.id ? { ...n, is_read: true } : n)),
+          (prev ?? []).map((n) => (n.id === notification.id ? { ...n, is_read: true } : n)),
         );
       } catch {
         // Best-effort — still navigate even if marking-read failed.
@@ -87,11 +91,13 @@ export function TopbarActions({
     try {
       await markAllNotificationsRead(accessToken);
       setUnreadCount(0);
-      setNotifications((prev) => prev.map((n) => ({ ...n, is_read: true })));
+      setNotifications((prev) => (prev ?? []).map((n) => ({ ...n, is_read: true })));
     } catch {
       // Best-effort only.
     }
   };
+
+  const shown = (notifications ?? []).filter((n) => !n.is_read);
 
   return (
     <>
@@ -112,46 +118,44 @@ export function TopbarActions({
           )}
         </button>
         {open && (
-          <div className="absolute right-0 top-11 z-30 w-80 max-w-[calc(100vw-2rem)] animate-scale-in overflow-hidden rounded-[10px] border border-surface-border bg-surface-card shadow-md">
-            <div className="flex items-center justify-between border-b border-surface-border px-3.5 py-2.5">
-              <span className="text-[12.5px] font-semibold text-ink-900">Notifications</span>
+          <div className="absolute right-0 top-11 z-30 w-[360px] max-w-[calc(100vw-2rem)] animate-scale-in overflow-hidden rounded-[10px] border border-surface-border bg-surface-card shadow-md">
+            <div className="flex items-center justify-between border-b border-surface-border px-4 py-3">
+              <span className="text-[14px] font-semibold text-ink-900">
+                Notifications
+                {unreadCount > 0 && (
+                  <span className="ml-2 text-[12px] font-normal text-ink-500">
+                    {unreadCount} unread
+                  </span>
+                )}
+              </span>
               {unreadCount > 0 && (
                 <button
                   type="button"
                   onClick={markAllRead}
-                  className="text-[11px] font-semibold text-brand-green hover:underline"
+                  className="text-[12px] font-semibold text-brand-green hover:underline"
                 >
                   Mark all as read
                 </button>
               )}
             </div>
-            <div className="max-h-80 overflow-y-auto">
-              {notifications.length === 0 && (
-                <p className="px-3.5 py-6 text-center text-[12.5px] text-ink-500">
-                  You&apos;re all caught up.
+            <div className="max-h-[420px] overflow-y-auto">
+              {loadError ? (
+                <p role="alert" className="px-4 py-6 text-center text-[12.5px] text-status-red">
+                  Couldn&apos;t load notifications.
                 </p>
+              ) : notifications === null ? (
+                <p className="px-4 py-6 text-center text-[12.5px] text-ink-500">Loading…</p>
+              ) : (
+                shown.length === 0 && (
+                  <p className="px-4 py-6 text-center text-[12.5px] text-ink-500">
+                    You&rsquo;re all caught up.
+                  </p>
+                )
               )}
-              {notifications.map((n) => (
-                <button
-                  key={n.id}
-                  type="button"
-                  onClick={() => openNotification(n)}
-                  className={`flex w-full gap-2.5 border-b border-surface-border px-3.5 py-2.5 text-left last:border-b-0 hover:bg-surface-bg ${n.is_read ? "" : "bg-brand-green-tint-2"}`}
-                >
-                  <NotificationIcon notification={n} className="mt-0.5 h-4 w-4 flex-shrink-0" />
-                  <span className="flex min-w-0 flex-col gap-0.5">
-                    <span className="flex items-center gap-1.5 text-[12.5px] font-semibold text-ink-900">
-                      {!n.is_read && (
-                        <span className="h-1.5 w-1.5 flex-shrink-0 rounded-full bg-brand-green" />
-                      )}
-                      {n.title}
-                    </span>
-                    {n.body && (
-                      <span className="line-clamp-3 text-[11.5px] text-ink-500">{n.body}</span>
-                    )}
-                    <span className="text-[10px] text-ink-400">{timeAgo(n.created_at)}</span>
-                  </span>
-                </button>
+              {shown.map((n) => (
+                <div key={n.id} className="border-b border-surface-border last:border-b-0">
+                  <NotificationCard notification={n} onOpen={openNotification} />
+                </div>
               ))}
             </div>
             <button

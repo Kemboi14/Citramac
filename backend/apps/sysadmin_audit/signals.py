@@ -41,6 +41,20 @@ CLINICAL_CONTENT_FIELDS = {
 }
 
 
+# Per model, where the field name is too common to hide everywhere: a
+# notification's text can name the client it is about, so the trail keeps
+# only a hash of it (owner's decision 2026-12-01).
+MODEL_CONTENT_FIELDS = {
+    "notifications.notification": {"title", "body", "subject_label"},
+}
+
+
+def _is_content(instance, name):
+    return name in CLINICAL_CONTENT_FIELDS or name in MODEL_CONTENT_FIELDS.get(
+        instance._meta.label_lower, ()
+    )
+
+
 def _is_fingerprinted(name):
     return name.endswith("_encrypted") or name in FINGERPRINTED_FIELDS
 
@@ -79,7 +93,7 @@ def _serialize(instance, field_names=None):
             continue
         value = getattr(instance, name, None)
         value = str(value) if value is not None else None
-        if name in CLINICAL_CONTENT_FIELDS:
+        if _is_content(instance, name):
             value = (
                 "[clinical content " + hashlib.sha256(value.encode()).hexdigest()[:8] + "]"
                 if value
@@ -135,7 +149,7 @@ def _log_delete(sender, instance, **kwargs):
             continue
         value = getattr(instance, field.attname, None)
         value = str(value) if value is not None else None
-        if field.name in CLINICAL_CONTENT_FIELDS:
+        if _is_content(instance, field.name):
             value = (
                 "[clinical content " + hashlib.sha256(value.encode()).hexdigest()[:8] + "]"
                 if value

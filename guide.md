@@ -2113,3 +2113,27 @@ given is changed, and a correction leaves the original in place.
 
 Still open (offered, not chosen): **stopping a medication order.** Today an order can't be stopped.
 Every order since admission stays on the MAR, and the pharmacy can still dispense it.
+### 2026-12-01 — notifications: simple cards, nothing clinical in a preview
+
+On the owner's decisions of 2026-12-01 (review stated before building; "go with your recommendation"):
+
+1. **What a preview shows.** A short title ("Intervention assigned", "Triage task assigned"), one line of
+   what happened, then the client's name and the module ("Peter Doe · Care plan"), and the time. The
+   intervention, task action, diagnosis or any clinical detail is never in a preview: it is seen only by
+   opening the record, where that record's own access rules apply. The client's name and the module are
+   stored as `Notification.subject_label` / `.module` (migration `notifications 0008`), shown in-app only,
+   never by email or SMS.
+2. **Links open the work.** A care-plan assignment opens the action's own page
+   (`/clinical/clients/<id>/actions/<key>`), not the whole plan.
+3. **Dropdown:** unread notices only (owner, same day); read ones are on the full page. **Notifications page:** search (`?q=`, title, text and client, the
+   user's own notices only), Today / Yesterday / Earlier, the existing category filter and paging.
+4. **Audit.** Opening a notice writes one VIEW entry (`NOTIFICATION_READ`, id and category). The general
+   audit hook keeps a notification's title, text and client only as a hash
+   (`sysadmin_audit.signals.MODEL_CONTENT_FIELDS`); before this it copied them in full.
+5. **Not built:** an Archived state (owner: keep read / unread). A notification stays separate from its
+   task: opening one never changes the task.
+
+Not clinical data; no FHIR resource (a notice points at the existing `Task` / `CarePlan.activity`).
+Reversibility: cheap. Two additive fields; existing notices keep their text. Still open: the legacy
+`notify_supervisors_of_risk` task (no caller since the v3 MSE screen was retired) names the risk in its
+text and links to a retired route.
