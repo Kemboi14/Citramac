@@ -1,26 +1,43 @@
 import { useEffect, useState } from "react";
 import { Pager, usePaged } from "../../components/Pager";
 import { Link } from "react-router-dom";
-import { ChevronDown, ChevronUp } from "lucide-react";
 import { useAuth } from "../../auth/useAuth";
 import { getMyTasks, type MyTask } from "../../lib/carePathwayApi";
 import { formatDateTime } from "./shared/format";
 import { clientRecordPath } from "./shared/recordRoutes";
+import { ArrowRight } from "lucide-react";
+import { EmptyState } from "../../components/EmptyState";
 import { Card, ErrorNote, StatusPill, Tag } from "./shared/ui";
+import { TabBar } from "./shared/TabBar";
+import { BTN, BTN_SM, TABLE, TD, TH } from "./shared/styles";
 import { errorText } from "./triage/helpers";
 
 const PAGE_SIZE = 10;
-const BUTTON =
-  "rounded-md border border-surface-border px-3 py-1.5 text-[12.5px] font-semibold text-ink-700 hover:bg-surface-bg disabled:cursor-not-allowed disabled:opacity-50";
+
+type TaskTab = "all" | "overdue" | "decisions" | "interventions";
+const TABS: { key: TaskTab; label: string; match: (t: MyTask) => boolean }[] = [
+  { key: "all", label: "All", match: () => true },
+  { key: "overdue", label: "Overdue", match: (t) => t.overdue },
+  { key: "decisions", label: "Decisions", match: (t) => t.category === "Decisions" },
+  { key: "interventions", label: "Interventions", match: (t) => t.category === "Intervention" },
+];
+
+/** The screen the task is done on (the server sends it); an admission decision
+ * opens Inpatient Admissions, anything else the client's record. */
+function taskLink(t: MyTask) {
+  if (t.link) return t.link;
+  if (t.kind === "admission_decision")
+    return `/clinical/inpatient?patient=${encodeURIComponent(t.patient_id)}`;
+  return clientRecordPath(t.patient_id, "snapshot");
+}
 
 /** The signed-in clinician's own work, overdue first — items for their clients,
  * tasks given to them or their team, and decisions waiting on them, each saying
- * why it is theirs. Collapsed to a count until opened, then shown a page at a time. */
+ * why it is theirs. Shown a page at a time on its own page (/clinical/tasks). */
 export function MyTasks() {
   const { accessToken } = useAuth();
   const [tasks, setTasks] = useState<MyTask[] | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [open, setOpen] = useState(false);
 
   useEffect(() => {
     if (!accessToken) return;
@@ -37,86 +54,127 @@ export function MyTasks() {
     };
   }, [accessToken]);
 
-  const total = tasks?.length ?? 0;
-  const overdue = tasks?.filter((t) => t.overdue).length ?? 0;
-  const { rows: shown, pager } = usePaged(tasks ?? [], PAGE_SIZE);
-
-  const toggle = (
-    <button
-      type="button"
-      className={`${BUTTON} inline-flex items-center gap-1`}
-      aria-expanded={open}
-      aria-controls="my-tasks-list"
-      onClick={() => setOpen((v) => !v)}
-      disabled={!tasks || total === 0}
-    >
-      {open ? (
-        <>
-          Hide <ChevronUp size={14} aria-hidden="true" />
-        </>
-      ) : (
-        <>
-          Show my tasks <ChevronDown size={14} aria-hidden="true" />
-        </>
-      )}
-    </button>
-  );
+  const [tab, setTab] = useState<TaskTab>("all");
+  const all = tasks ?? [];
+  const counts = Object.fromEntries(TABS.map((t) => [t.key, all.filter(t.match).length])) as Record<
+    TaskTab,
+    number
+  >;
+  const current = TABS.find((t) => t.key === tab) ?? TABS[0];
+  const filtered = all.filter(current.match);
+  const { rows: shown, pager } = usePaged(filtered, PAGE_SIZE);
 
   return (
     <Card
       title={
         <span className="inline-flex flex-wrap items-center gap-2">
-          My tasks {tasks && <Tag>{total}</Tag>}
-          {overdue > 0 && <StatusPill tone="danger">{overdue} overdue</StatusPill>}
+          My tasks {tasks && <Tag>{all.length}</Tag>}
+          {counts.overdue > 0 && <StatusPill tone="danger">{counts.overdue} overdue</StatusPill>}
         </span>
       }
-      aside={
-        <span className="flex flex-wrap items-center gap-2">
-          {open && total > 0 && <Pager {...pager} />}
-          {toggle}
-        </span>
-      }
+      aside={filtered.length > 0 ? <Pager {...pager} /> : undefined}
+      bodyClassName="p-0"
     >
       <ErrorNote>{error}</ErrorNote>
       {!tasks ? (
-        !error && <p className="text-[13px] text-ink-500">Loading…</p>
-      ) : total === 0 ? (
-        <p className="text-[13px] text-ink-500">Nothing outstanding.</p>
-      ) : !open ? (
-        <p className="text-[13px] text-ink-500">
-          {total} task{total === 1 ? "" : "s"} outstanding
-          {overdue > 0 ? `, ${overdue} overdue` : ""}. Select &ldquo;Show my tasks&rdquo; to see
-          them.
-        </p>
+        !error && <p className="px-5 py-4 text-[13px] text-ink-500">Loading…</p>
       ) : (
-        <div id="my-tasks-list">
-          <ul className="flex flex-col gap-1.5 text-[13px]">
-            {shown.map((t) => (
-              <li key={`${t.patient_id}:${t.key}`} className="flex flex-wrap items-center gap-2">
-                <Tag tone={t.overdue ? "risk" : "neutral"}>{t.category}</Tag>
-                {t.why && <span className="text-[11.5px] font-semibold text-ink-500">{t.why}</span>}
-                <Link
-                  to={
-                    t.link ??
-                    (t.kind === "admission_decision"
-                      ? `/clinical/inpatient?patient=${encodeURIComponent(t.patient_id)}`
-                      : clientRecordPath(t.patient_id, "snapshot"))
-                  }
-                  className="font-semibold text-brand-green hover:underline"
-                >
-                  {t.patient}
-                </Link>
-                {t.text}
-                {t.due_at && (
-                  <span className="text-ink-500">
-                    {t.overdue ? "overdue since" : "due"} {formatDateTime(t.due_at)}
-                  </span>
-                )}
-              </li>
-            ))}
-          </ul>
-        </div>
+        <>
+          <div className="px-5 pt-3">
+            <TabBar
+              label="Show tasks"
+              tabs={TABS.map((t) => ({ key: t.key, label: t.label, badge: counts[t.key] }))}
+              value={tab}
+              onChange={setTab}
+            />
+          </div>
+          {filtered.length === 0 ? (
+            <EmptyState
+              title={
+                all.length === 0 ? "Nothing outstanding" : `No ${current.label.toLowerCase()} tasks`
+              }
+            />
+          ) : (
+            <div className="overflow-x-auto">
+              <table className={`${TABLE} min-w-[720px]`} aria-label={`My tasks: ${current.label}`}>
+                <thead>
+                  <tr>
+                    <th className={TH}>Task</th>
+                    <th className={TH}>Client</th>
+                    <th className={TH}>Due</th>
+                    <th className={TH}>
+                      <span className="sr-only">Open</span>
+                    </th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {shown.map((t) => {
+                    const to = taskLink(t);
+                    return (
+                      <tr key={`${t.patient_id}:${t.key}`} className="hover:bg-surface-bg">
+                        <td className={TD}>
+                          <div className="font-semibold text-ink-900">{t.text}</div>
+                          <div className="mt-1 flex flex-wrap items-center gap-1.5">
+                            <Tag tone={t.overdue ? "risk" : "neutral"}>{t.category}</Tag>
+                            {t.why && <span className="text-[11.5px] text-ink-500">{t.why}</span>}
+                          </div>
+                        </td>
+                        <td className={TD}>
+                          <Link
+                            to={clientRecordPath(t.patient_id, "snapshot")}
+                            className="font-semibold text-ink-900 hover:text-brand-green hover:underline"
+                          >
+                            {t.patient}
+                          </Link>
+                        </td>
+                        <td className={`${TD} whitespace-nowrap`}>
+                          {t.due_at ? (
+                            <span
+                              className={
+                                t.overdue ? "font-semibold text-priority-red" : "text-ink-700"
+                              }
+                            >
+                              {t.overdue ? "Overdue · " : ""}
+                              {formatDateTime(t.due_at)}
+                            </span>
+                          ) : (
+                            <span className="text-ink-500">—</span>
+                          )}
+                        </td>
+                        <td className={`${TD} text-right`}>
+                          <Link
+                            to={to}
+                            className={`${BTN} ${BTN_SM} inline-flex items-center gap-1 whitespace-nowrap`}
+                            aria-label={`Open: ${t.text} for ${t.patient}`}
+                          >
+                            Open <ArrowRight size={14} aria-hidden="true" />
+                          </Link>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </>
       )}
     </Card>
+  );
+}
+
+/** My tasks as a page of its own, opened from the dashboard's task cards. */
+export function MyTasksPage() {
+  return (
+    <div className="flex animate-fade-in flex-col gap-5">
+      <div>
+        <h1 className="font-display text-xl font-semibold text-ink-900">My tasks</h1>
+        <p className="mt-0.5 text-[12.5px] text-ink-500">
+          Your work, overdue first: items for your clients, tasks given to you or your team, and
+          decisions waiting on you.
+        </p>
+      </div>
+      <MyTasks />
+    </div>
   );
 }

@@ -124,12 +124,38 @@ def active_alerts(patient):
     return out
 
 
+# Where each kind of patient item (by its key prefix) is done. Values are
+# formatted with `record` (/clinical/clients/<id>), `interventions`
+# (<record>/interventions?module=) and `patient` (the client id). Anything not
+# listed opens the client's snapshot.
+_ITEM_LINK = {
+    "wd": "/clinical/withdrawal/{patient}",
+    "obs": "{interventions}observation_safety",
+    "mar": "{interventions}psychiatric_nursing",
+    "prn": "{interventions}psychiatric_nursing",
+    "seclusion": "{interventions}restrictive_practice",
+    "debrief": "{interventions}restrictive_practice",
+    "check": "{interventions}restrictive_practice",
+    "tool": "{record}/intake",
+    "intake": "{record}/intake",
+    "legal": "{record}/legal",
+    "mdt": "{record}/care-plan",
+    "dna": "{record}/follow-up",
+    "measure": "{record}/outcomes",
+    "lab": "{interventions}blood_work",
+    "allergy": "{record}/intake",
+    "triage": "{record}/triage",
+}
+
+
 def patient_items(patient, now=None):
     """Everything outstanding for one client: [{key, category, text, due_at, overdue}]."""
     now = now or timezone.now()
     items = []
+    record = f"/clinical/clients/{patient.pk}"
+    interventions = f"{record}/interventions?module="
 
-    def add(key, category, text, due_at=None):
+    def add(key, category, text, due_at=None, link=None):
         items.append(
             {
                 "key": key,
@@ -137,6 +163,11 @@ def patient_items(patient, now=None):
                 "text": text,
                 "due_at": due_at,
                 "overdue": bool(due_at and due_at < now),
+                # The screen the work is done on, so My tasks opens it directly.
+                "link": link
+                or _ITEM_LINK.get(key.split(":", 1)[0], "{record}/snapshot").format(
+                    record=record, interventions=interventions, patient=patient.pk
+                ),
             }
         )
 
@@ -203,8 +234,15 @@ def patient_items(patient, now=None):
 
     for task in CarePlanTask.objects.filter(
         activity__care_plan__patient=patient, done_at__isnull=True
-    ):
-        add(f"task:{task.id}", "Care plan", task.label, task.due_at)
+    ).select_related("activity"):
+        action = task.activity.action_key
+        add(
+            f"task:{task.id}",
+            "Care plan",
+            task.label,
+            task.due_at,
+            link=f"{record}/actions/{action}" if action else f"{record}/care-plan",
+        )
 
     from .models import CareTask
 
@@ -411,7 +449,9 @@ def ward_board():
             trend = (
                 "rising"
                 if ews_now["score"] > before["score"]
-                else "improving" if ews_now["score"] < before["score"] else "steady"
+                else "improving"
+                if ews_now["score"] < before["score"]
+                else "steady"
             )
         obs = iv.observation_state(patient)
         scales = {s["instrument"]: s["latest"] for s in withdrawal.overview(patient) if s["latest"]}
