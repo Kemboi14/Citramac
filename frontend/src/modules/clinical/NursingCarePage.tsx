@@ -58,6 +58,9 @@ export function NursingCarePage() {
 
   const [admission, setAdmission] = useState<Admission | null>(null);
   const [marEntries, setMarEntries] = useState<MedicationAdministration[]>([]);
+  // The MAR entry whose dose is being recorded: one request per entry, so a
+  // double-tap can't send Administered twice, or Administered then Refused.
+  const [recordingEntryId, setRecordingEntryId] = useState<string | null>(null);
   const [notes, setNotes] = useState<NursingNote[]>([]);
   const [marCount, setMarCount] = useState(0);
   const [notesCount, setNotesCount] = useState(0);
@@ -176,8 +179,9 @@ export function NursingCarePage() {
   };
 
   const administer = async (entryId: string, status: MarStatus) => {
-    if (!accessToken) return;
+    if (!accessToken || recordingEntryId) return;
     setError(null);
+    setRecordingEntryId(entryId);
     try {
       await administerMarEntry(accessToken, entryId, status);
       refresh();
@@ -188,6 +192,8 @@ export function NursingCarePage() {
         formErrorSummary(err, "Couldn't record the dose.") +
           " Doses that need a witness, indication or reason are recorded on the client record's MAR.",
       );
+    } finally {
+      setRecordingEntryId(null);
     }
   };
 
@@ -338,6 +344,7 @@ export function NursingCarePage() {
                     <button
                       type="button"
                       className="rounded-sm border border-surface-border px-2 py-1 text-[11px] font-semibold text-ink-700 hover:bg-brand-green-tint-2"
+                      disabled={recordingEntryId !== null}
                       onClick={() => administer(entry.id, "ADMINISTERED")}
                     >
                       Administered
@@ -345,6 +352,7 @@ export function NursingCarePage() {
                     <button
                       type="button"
                       className="rounded-sm border border-surface-border px-2 py-1 text-[11px] font-semibold text-status-red hover:bg-status-red-tint"
+                      disabled={recordingEntryId !== null}
                       onClick={() => administer(entry.id, "REFUSED")}
                     >
                       Refused

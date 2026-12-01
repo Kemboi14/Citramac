@@ -23,10 +23,11 @@ from django.contrib.auth.password_validation import validate_password
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.utils import timezone
 from rest_framework import status
-from rest_framework.permissions import AllowAny, IsAuthenticated
+from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
 from rest_framework.views import APIView
 from rest_framework_simplejwt.exceptions import TokenError
+from rest_framework_simplejwt.settings import api_settings
 from rest_framework_simplejwt.tokens import RefreshToken
 
 from apps.security.models import MANDATORY_CONTROLS, SecurityPolicy
@@ -117,6 +118,25 @@ def _set_refresh_cookie(response, refresh_str, request, remember=False):
         secure=request.is_secure() or settings.SESSION_COOKIE_SECURE,
         samesite="Lax",
     )
+
+
+def _count_failure(key, timeout):
+    """Add one failed attempt to a lockout counter, atomically.
+
+    A get-then-set loses increments when guesses arrive together, so parallel
+    guessing got more tries than the lockout allows. `add` creates the counter
+    and `incr` is atomic in the cache; `touch` keeps the window sliding from the
+    latest failure, as before."""
+    from django.core.cache import cache
+
+    if cache.add(key, 1, timeout=timeout):
+        return
+    try:
+        cache.incr(key)
+    except ValueError:  # expired between add and incr
+        cache.set(key, 1, timeout=timeout)
+        return
+    cache.touch(key, timeout)
 
 
 def _log_auth_event(user, action, request, extra_object_id=None):
@@ -433,21 +453,19 @@ class VerifyOtpView(APIView):
                     purpose__in=[OneTimePassword.PURPOSE_ACTIVATION, OneTimePassword.PURPOSE_RESET],
                 )
             except OneTimePassword.DoesNotExist:
-                return _generic_error()
+                # Forgot-password hands an unknown email a token that resolves to
+                # nothing. Answer it exactly as a wrong code for a real account,
+                # so the two can't be told apart (account enumeration).
+                return _error("OTP_INCORRECT", "Incorrect code.")
 
-            if not otp.is_valid():
+            result = otp.consume(data["otp"])
+            if result == OneTimePassword.RESULT_EXPIRED:
                 return _error(
                     "OTP_EXPIRED",
                     "This code has expired or is no longer valid. Request a new one.",
                 )
-
-            if not otp.check_code(data["otp"]):
-                otp.failed_attempts += 1
-                otp.save(update_fields=["failed_attempts"])
+            if result == OneTimePassword.RESULT_INCORRECT:
                 return _error("OTP_INCORRECT", "Incorrect code.")
-
-            otp.is_used = True
-            otp.save(update_fields=["is_used"])
 
             if otp.purpose == OneTimePassword.PURPOSE_ACTIVATION:
                 otp.user.email_verified_at = timezone.now()
@@ -603,8 +621,8 @@ class LoginView(APIView):
             password_ok = False
 
         if not password_ok:
-            cache.set(lockout_key, cache.get(lockout_key, 0) + 1, timeout=lockout_seconds)
-            cache.set(ip_lockout_key, cache.get(ip_lockout_key, 0) + 1, timeout=lockout_seconds)
+            _count_failure(lockout_key, lockout_seconds)
+            _count_failure(ip_lockout_key, lockout_seconds)
             _log_auth_event(user, AuditLogEntry.ACTION_LOGIN_FAILED, request, extra_object_id=email)
             return _error(
                 "INVALID_CREDENTIALS", "Incorrect email or password.", status.HTTP_401_UNAUTHORIZED
@@ -791,18 +809,13 @@ class LoginVerifyOtpView(APIView):
             except OneTimePassword.DoesNotExist:
                 return _generic_error()
 
-            if not otp.is_valid():
+            result = otp.consume(data["otp"])
+            if result == OneTimePassword.RESULT_EXPIRED:
                 return _error(
                     "OTP_EXPIRED", "This code has expired. Log in again to get a new one."
                 )
-
-            if not otp.check_code(data["otp"]):
-                otp.failed_attempts += 1
-                otp.save(update_fields=["failed_attempts"])
+            if result == OneTimePassword.RESULT_INCORRECT:
                 return _error("OTP_INCORRECT", "Incorrect code.")
-
-            otp.is_used = True
-            otp.save(update_fields=["is_used"])
 
             # Re-validate account/org state and the lockout counter, closing
             # the window between a correct password and OTP entry (the
@@ -933,7 +946,16 @@ class RefreshView(APIView):
 
 
 class LogoutView(APIView):
-    permission_classes = [IsAuthenticated]
+    """Revoke the refresh token and clear its cookie.
+
+    The refresh token is what is being revoked, and holding it is the proof, so
+    logout does not need a live access token: a user idle past the access
+    token's 15 minutes must still be able to log out, or their refresh token
+    would stay valid server-side until it expires. Authentication is skipped
+    so an expired Bearer header can't turn logout into a 401."""
+
+    authentication_classes = []
+    permission_classes = [AllowAny]
 
     def post(self, request):
         serializer = LogoutSerializer(data=request.data)
@@ -952,13 +974,20 @@ class LogoutView(APIView):
         refresh_str = serializer.validated_data.get("refresh") or request.COOKIES.get(
             REFRESH_COOKIE_NAME
         )
+        user = None
         if refresh_str:
             try:
-                RefreshToken(refresh_str).blacklist()
+                token = RefreshToken(refresh_str)
+                user_id = token.payload.get(api_settings.USER_ID_CLAIM)
+                token.blacklist()
             except TokenError:
-                pass
+                user_id = None
+            if user_id:
+                with platform_admin_context():
+                    user = User.all_objects.filter(pk=user_id).first()
 
-        _log_auth_event(request.user, AuditLogEntry.ACTION_LOGOUT, request)
+        if user is not None:
+            _log_auth_event(user, AuditLogEntry.ACTION_LOGOUT, request)
         response = Response(status=status.HTTP_205_RESET_CONTENT)
         response.delete_cookie(REFRESH_COOKIE_NAME)
         return response

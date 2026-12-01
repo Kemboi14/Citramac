@@ -58,7 +58,10 @@ function formatSize(bytes: number | null) {
 }
 
 const isPdf = (a: Attachment) => a.content_type === "application/pdf";
-const isImage = (a: Attachment) => a.content_type.startsWith("image/");
+// The types the server will preview (attachment_access.PREVIEWABLE_TYPES); an
+// SVG is an image that can carry script, so it is never shown inline.
+const PREVIEW_IMAGES = new Set(["image/png", "image/jpeg", "image/gif", "image/webp"]);
+const isImage = (a: Attachment) => PREVIEW_IMAGES.has(a.content_type);
 
 /** A file-type tile: a red PDF badge, an image icon, or a generic document. */
 function FileIcon({ attachment, size = "sm" }: { attachment: Attachment; size?: "sm" | "lg" }) {

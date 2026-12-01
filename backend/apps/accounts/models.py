@@ -4,7 +4,7 @@ from datetime import date
 
 from django.contrib.auth.base_user import AbstractBaseUser, BaseUserManager
 from django.contrib.auth.hashers import check_password, make_password
-from django.db import models
+from django.db import models, transaction
 from django.utils import timezone
 
 from apps.tenancy.managers import TenantScopedManager
@@ -423,6 +423,32 @@ class OneTimePassword(TimestampedModel):
 
     def check_code(self, code):
         return check_password(code, self.code_hash)
+
+    RESULT_OK = "ok"
+    RESULT_EXPIRED = "expired"
+    RESULT_INCORRECT = "incorrect"
+
+    def consume(self, code):
+        """Check `code` and use this OTP up, one request at a time.
+
+        The row is locked for the check, so two requests sent together with the
+        right code can't both succeed, and parallel wrong guesses each count
+        against MAX_ATTEMPTS instead of all reading the same count. Returns
+        RESULT_OK, RESULT_EXPIRED or RESULT_INCORRECT; on OK this instance is
+        refreshed and marked used.
+        """
+        with transaction.atomic():
+            locked = type(self).objects.select_for_update().get(pk=self.pk)
+            if not locked.is_valid():
+                return self.RESULT_EXPIRED
+            if not locked.check_code(code):
+                locked.failed_attempts += 1
+                locked.save(update_fields=["failed_attempts"])
+                return self.RESULT_INCORRECT
+            locked.is_used = True
+            locked.save(update_fields=["is_used"])
+        self.is_used, self.failed_attempts = True, locked.failed_attempts
+        return self.RESULT_OK
 
     def __str__(self):
         return f"otp:{self.token[:8]}… ({self.purpose}) for {self.user.email}"

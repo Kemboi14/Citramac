@@ -214,10 +214,15 @@ class FullActivationAndLoginFlowTests(APITestCase):
         refresh_response = self.client.post(reverse("auth-refresh"))
         self.assertEqual(refresh_response.status_code, 200, refresh_response.data)
 
+        # Logout works with an expired or invalid access token (a user idle past
+        # its 15 minutes): the refresh cookie is what is revoked.
+        live_refresh = self.client.cookies["refresh_token"].value
         logout_response = self.client.post(
-            reverse("auth-logout"), HTTP_AUTHORIZATION=f"Bearer {org_admin_access}"
+            reverse("auth-logout"), HTTP_AUTHORIZATION="Bearer expired.or.invalid"
         )
         self.assertEqual(logout_response.status_code, 205)
+        self.client.cookies["refresh_token"] = live_refresh
+        self.assertEqual(self.client.post(reverse("auth-refresh")).status_code, 401)
 
         # 9. Every step of this shows up in the immutable audit log. Organization's
         # own entry has organization_id=None (it's the tenant, not tenant-scoped —
@@ -411,7 +416,13 @@ class LoginSecurityTests(APITestCase):
             policy.lockout_duration_minutes = 1
             policy.save()
 
-        with patch.object(cache, "set", wraps=cache.set) as mock_set:
+        # The counter is created with cache.add and its window renewed with
+        # cache.touch (atomic, so parallel guesses all count).
+        key = "login-lockout:jane@org-x.test"
+        with (
+            patch.object(cache, "add", wraps=cache.add) as mock_add,
+            patch.object(cache, "touch", wraps=cache.touch) as mock_touch,
+        ):
             for _ in range(2):
                 self.client.post(
                     reverse("auth-login"),
@@ -422,13 +433,12 @@ class LoginSecurityTests(APITestCase):
         )
         self.assertEqual(locked_response.status_code, 423)
 
-        lockout_calls = [
-            call
-            for call in mock_set.call_args_list
-            if call.args[:1] == ("login-lockout:jane@org-x.test",)
+        timeouts = [
+            c.kwargs.get("timeout") for c in mock_add.call_args_list if c.args[:1] == (key,)
         ]
-        self.assertTrue(lockout_calls, "LoginView never cached the lockout counter")
-        self.assertLessEqual(lockout_calls[-1].kwargs.get("timeout"), 60)
+        timeouts += [c.args[1] for c in mock_touch.call_args_list if c.args[:1] == (key,)]
+        self.assertTrue(timeouts, "LoginView never cached the lockout counter")
+        self.assertTrue(all(t <= 60 for t in timeouts), timeouts)
 
 
 class TimeBoundAccessTests(APITestCase):
@@ -922,6 +932,14 @@ class ForgotPasswordEnumerationTests(APITestCase):
             reverse("auth-verify-otp"), {"otp_token": unknown.data["otp_token"], "otp": "123456"}
         )
         self.assertEqual(bad_verify.status_code, 400)
+
+        # ...and a wrong code for the real account answers exactly the same, so
+        # verify-otp can't be used to tell which email exists.
+        real_verify = self.client.post(
+            reverse("auth-verify-otp"), {"otp_token": known.data["otp_token"], "otp": "000000"}
+        )
+        self.assertEqual(real_verify.status_code, bad_verify.status_code)
+        self.assertEqual(real_verify.data, bad_verify.data)
 
 
 class TenantDiscoveryTests(APITestCase):

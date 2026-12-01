@@ -90,15 +90,32 @@ def state(attachment, user):
     return {"download": "request"}
 
 
+# Shown inline only as types a browser renders without running script. HTML,
+# SVG, XML and anything unknown would run on the API's origin (and could reach
+# the refresh cookie), so they are never previewed; a copy goes through the
+# approved download, which is always served as an attachment.
+PREVIEWABLE_TYPES = frozenset(
+    {"application/pdf", "image/png", "image/jpeg", "image/gif", "image/webp"}
+)
+
+
 def preview(attachment):
+    kind = content_type(attachment)
+    if kind not in PREVIEWABLE_TYPES:
+        raise ValidationError(
+            {"detail_message": "This file type can't be previewed. Request a download instead."}
+        )
     _audit(attachment, AuditLogEntry.ACTION_VIEW, "attachment_previewed")
     response = FileResponse(
         attachment.file.open("rb"),
         as_attachment=False,
         filename=_filename(attachment),
-        content_type=content_type(attachment),
+        content_type=kind,
     )
     response["Cache-Control"] = "no-store"
+    response["Content-Security-Policy"] = (
+        "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'"
+    )
     response["X-Content-Type-Options"] = "nosniff"
     return response
 
