@@ -270,11 +270,19 @@ def _notify(activity, user, by):
     notify(
         [user],
         category=Notification.CATEGORY_CARE_TASK,
-        title="Care plan action assigned to you",
-        body=f"{patient.get_full_name()}: {activity.title}. Assigned by {user_display(by)}.",
+        # The intervention's name stays out of the preview (it can reveal
+        # substance-use or psychiatric care); the action page shows it.
+        title="Intervention assigned",
+        body=f"An intervention on the care plan was assigned to you by {user_display(by)}.",
+        subject_label=patient.get_full_name(),
+        module="Care plan",
         dedupe_key=f"care-plan-action:{activity.pk}:{user.pk}",
         organization_id=patient.organization_id,
-        link=f"/clinical/clients/{patient.pk}/care-plan",
+        link=(
+            f"/clinical/clients/{patient.pk}/actions/{activity.action_key}"
+            if activity.action_key
+            else f"/clinical/clients/{patient.pk}/care-plan"
+        ),
     )
 
 

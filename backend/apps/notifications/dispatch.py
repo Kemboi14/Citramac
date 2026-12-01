@@ -60,7 +60,18 @@ def platform_admins():
         return list(User.all_objects.filter(is_superuser=True, is_active=True))
 
 
-def _create_in_app(recipient, organization_id, category, severity, title, body, link, dedupe_key):
+def _create_in_app(
+    recipient,
+    organization_id,
+    category,
+    severity,
+    title,
+    body,
+    link,
+    dedupe_key,
+    subject_label="",
+    module="",
+):
     try:
         with transaction.atomic():
             return Notification.objects.create(
@@ -72,6 +83,8 @@ def _create_in_app(recipient, organization_id, category, severity, title, body, 
                 body=body,
                 link=link,
                 dedupe_key=dedupe_key,
+                subject_label=subject_label[:120],
+                module=module[:40],
             )
     except IntegrityError:
         return None  # this recipient already has this event
@@ -166,12 +179,16 @@ def notify(
     email=None,
     sms_text=None,
     extra_email_addresses=(),
+    subject_label="",
+    module="",
 ):
     """
     Notify each user in `recipients` in-app, plus by email (if `email` is
     given and they have an address) and SMS (if `sms_text` is given and they
     have a phone). `extra_email_addresses` reach a mailbox with no user
     account, such as an organization's support address, by email only.
+    `subject_label` (the client's name) and `module` are shown in-app only,
+    never sent by email or SMS.
 
     Returns the number of in-app notifications newly created.
     """
@@ -179,7 +196,16 @@ def notify(
     seen_emails = set()
     for user in recipients:
         notification = _create_in_app(
-            user, organization_id, category, severity, title, body, link, dedupe_key
+            user,
+            organization_id,
+            category,
+            severity,
+            title,
+            body,
+            link,
+            dedupe_key,
+            subject_label,
+            module,
         )
         if notification is not None:
             created += 1

@@ -2,10 +2,9 @@ import { useEffect, useState } from "react";
 import { Loader2 } from "lucide-react";
 import { useNavigate } from "react-router-dom";
 import { useAuth } from "../auth/useAuth";
-import { NotificationIcon } from "../components/NotificationIcon";
+import { NotificationCard } from "../components/NotificationCard";
 import { Pager } from "../components/Pager";
 import { ApiError } from "../lib/apiClient";
-import { timeAgo } from "../lib/notificationFormat";
 import {
   listNotifications,
   markAllNotificationsRead,
@@ -27,12 +26,32 @@ const CATEGORY_FILTERS: { value: NotificationCategory | ""; label: string }[] = 
 ];
 
 const PAGE_SIZE = 25;
+const SEARCH_DELAY_MS = 300;
+
+/** Today / Yesterday / Earlier, in the viewer's own timezone. */
+function dayGroup(iso: string, now = new Date()): "Today" | "Yesterday" | "Earlier" {
+  const day = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+  const diff = Math.round((day(now) - day(new Date(iso))) / 86_400_000);
+  return diff <= 0 ? "Today" : diff === 1 ? "Yesterday" : "Earlier";
+}
+
+function groupByDay(items: Notification[]) {
+  const groups: { label: string; items: Notification[] }[] = [];
+  for (const n of items) {
+    const label = dayGroup(n.created_at);
+    const last = groups[groups.length - 1];
+    if (last?.label === label) last.items.push(n);
+    else groups.push({ label, items: [n] });
+  }
+  return groups;
+}
 
 /**
  * Every notification the signed-in user has received — the "View all" page
  * behind the topbar bell (shells/TopbarActions.tsx), mounted in each shell.
- * Filters are server-side (`?category=`, `?unread=`), so they apply to the
- * whole history rather than just the page on screen.
+ * Filters and search are server-side (`?category=`, `?unread=`, `?q=`), so
+ * they apply to the whole history rather than just the page on screen.
+ * Entries are grouped Today / Yesterday / Earlier.
  */
 export function NotificationsPage({ showDecisionInbox = false }: { showDecisionInbox?: boolean }) {
   const { accessToken } = useAuth();
@@ -40,6 +59,8 @@ export function NotificationsPage({ showDecisionInbox = false }: { showDecisionI
   const [category, setCategory] = useState<NotificationCategory | "">("");
   const [unreadOnly, setUnreadOnly] = useState(false);
   const [page, setPage] = useState(1);
+  const [searchText, setSearchText] = useState("");
+  const [query, setQuery] = useState("");
   const [items, setItems] = useState<Notification[]>([]);
   const [count, setCount] = useState(0);
   const [loading, setLoading] = useState(true);
@@ -55,6 +76,7 @@ export function NotificationsPage({ showDecisionInbox = false }: { showDecisionI
       page,
       category: category || undefined,
       unread: unreadOnly,
+      q: query,
     })
       .then((result) => {
         if (ignore) return;
@@ -73,7 +95,18 @@ export function NotificationsPage({ showDecisionInbox = false }: { showDecisionI
     return () => {
       ignore = true;
     };
-  }, [accessToken, page, category, unreadOnly, version]);
+  }, [accessToken, page, category, unreadOnly, query, version]);
+
+  // Search runs on the server across the whole history, a moment after typing stops.
+  useEffect(() => {
+    if (searchText.trim() === query) return;
+    const timer = setTimeout(() => {
+      setLoading(true);
+      setQuery(searchText.trim());
+      setPage(1);
+    }, SEARCH_DELAY_MS);
+    return () => clearTimeout(timer);
+  }, [searchText, query]);
 
   // Every filter/page change goes through here, so the loading state is set
   // by the event that caused the re-fetch rather than inside the effect.
@@ -126,6 +159,16 @@ export function NotificationsPage({ showDecisionInbox = false }: { showDecisionI
       </div>
 
       {showDecisionInbox && <DecisionInbox />}
+
+      <input
+        type="search"
+        value={searchText}
+        onChange={(e) => setSearchText(e.target.value)}
+        placeholder="Search notifications"
+        aria-label="Search notifications"
+        maxLength={100}
+        className="w-full max-w-md rounded-md border border-surface-border bg-surface-card px-3 py-2 text-sm text-ink-900 focus:border-brand-green focus:outline-none"
+      />
 
       <div className="flex flex-wrap items-center gap-2">
         {CATEGORY_FILTERS.map((filter) => (
@@ -183,40 +226,25 @@ export function NotificationsPage({ showDecisionInbox = false }: { showDecisionI
           </div>
         ) : items.length === 0 ? (
           <p className="px-4 py-12 text-center text-sm text-ink-500">
-            {unreadOnly || category ? "Nothing matches these filters." : "No notifications yet."}
+            {unreadOnly || category || query
+              ? "Nothing matches these filters."
+              : "No notifications yet."}
           </p>
         ) : (
-          <ul>
-            {items.map((n) => (
-              <li key={n.id}>
-                <button
-                  type="button"
-                  onClick={() => open(n)}
-                  className={`flex w-full gap-3 border-b border-surface-border px-4 py-3.5 text-left last:border-b-0 hover:bg-surface-bg ${n.is_read ? "" : "bg-brand-green-tint-2"}`}
-                >
-                  <NotificationIcon
-                    notification={n}
-                    className="mt-0.5 h-[18px] w-[18px] flex-shrink-0"
-                  />
-                  <span className="flex min-w-0 flex-1 flex-col gap-1">
-                    <span className="flex items-center gap-2 text-[13.5px] font-semibold text-ink-900">
-                      {!n.is_read && (
-                        <span className="h-1.5 w-1.5 flex-shrink-0 rounded-full bg-brand-green" />
-                      )}
-                      {n.title}
-                    </span>
-                    {n.body && <span className="text-[12.5px] text-ink-700">{n.body}</span>}
-                    <span
-                      className="text-[11px] text-ink-400"
-                      title={new Date(n.created_at).toLocaleString()}
-                    >
-                      {timeAgo(n.created_at)}
-                    </span>
-                  </span>
-                </button>
-              </li>
-            ))}
-          </ul>
+          groupByDay(items).map((group) => (
+            <section key={group.label} aria-label={group.label}>
+              <h2 className="border-b border-surface-border bg-surface-bg px-4 py-1.5 text-[11px] font-semibold uppercase tracking-wide text-ink-500">
+                {group.label}
+              </h2>
+              <ul>
+                {group.items.map((n) => (
+                  <li key={n.id} className="border-b border-surface-border last:border-b-0">
+                    <NotificationCard notification={n} onOpen={open} />
+                  </li>
+                ))}
+              </ul>
+            </section>
+          ))
         )}
       </div>
     </div>

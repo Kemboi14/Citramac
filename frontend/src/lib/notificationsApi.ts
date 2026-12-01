@@ -17,6 +17,10 @@ export interface Notification {
   severity: NotificationSeverity;
   title: string;
   body: string;
+  /** The client the notice is about (name only), shown in-app; blank otherwise. */
+  subject_label: string;
+  /** The module it concerns, e.g. "Care plan"; blank when not about a workflow. */
+  module: string;
   link: string;
   is_read: boolean;
   created_at: string;
@@ -28,9 +32,11 @@ export function listNotifications(
     page = 1,
     category,
     unread,
-  }: { page?: number; category?: NotificationCategory; unread?: boolean } = {},
+    q,
+  }: { page?: number; category?: NotificationCategory; unread?: boolean; q?: string } = {},
 ) {
   const params = new URLSearchParams({ page: String(page) });
+  if (q?.trim()) params.set("q", q.trim());
   if (category) params.set("category", category);
   if (unread) params.set("unread", "true");
   return apiRequest<Paginated<Notification>>(`/notifications/?${params}`, { accessToken });

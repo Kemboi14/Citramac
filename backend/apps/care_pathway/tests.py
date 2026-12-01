@@ -382,7 +382,7 @@ class RegistrationTests(CarePathwayApiTestCase):
                 return list(
                     Notification.objects.filter(recipient=user, category="CARE_TASK")
                     .order_by("created_at")
-                    .values_list("title", "body", "link")
+                    .values_list("title", "body", "link", "subject_label", "module")
                 )
 
         self.client.post(
@@ -404,10 +404,15 @@ class RegistrationTests(CarePathwayApiTestCase):
             format="json",
             **self.auth,
         )
-        titles = [t for t, _, _ in told(colleague)]
-        self.assertEqual(titles, ["2 triage tasks assigned to you", "Triage task assigned to you"])
-        self.assertIn("Safety Plan", told(colleague)[1][1])
-        self.assertIn("Assigned by Jane Njoroge", told(colleague)[1][1])
+        titles = [row[0] for row in told(colleague)]
+        self.assertEqual(titles, ["2 triage tasks assigned", "Triage task assigned"])
+        # The preview names the client and the module, never the actions: they
+        # can reveal substance-use or risk care (owner's decision 2026-12-01).
+        _, body, _, subject, module = told(colleague)[1]
+        self.assertNotIn("Safety Plan", body)
+        self.assertIn("by Jane Njoroge", body)
+        self.assertTrue(subject)
+        self.assertEqual(module, "Triage")
         # A Safety Plan task opens the work itself, not the triage (triage_care_plan.py).
         self.assertTrue(
             told(colleague)[1][2].endswith("/interventions?module=observation_safety"),
