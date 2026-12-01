@@ -6,6 +6,7 @@ import { ApiError } from "../../lib/apiClient";
 import { getCareDashboard, type CareDashboard } from "../../lib/carePathwayApi";
 import { EmptyState } from "../../components/EmptyState";
 import { PanelSkeleton, TableSkeletonRows } from "../../components/Skeleton";
+import { MyWorkCharts } from "./MyWorkCharts";
 import { DashboardWelcome } from "../../components/DashboardWelcome";
 import { formatTime } from "./shared/format";
 import { TriageWorklistHeadCells, TriageWorklistRow } from "./shared/TriageWorklistRow";
@@ -315,24 +316,7 @@ export function DashboardPage() {
           />
         </div>
 
-        {data?.mine?.interventions && (
-          <p className="mb-4 flex flex-wrap items-center gap-x-4 gap-y-1 rounded-lg border border-surface-border bg-surface-card px-4 py-2.5 text-[13px] text-ink-700">
-            <span className="font-semibold text-ink-900">
-              Interventions I&apos;m responsible for
-            </span>
-            <span>
-              <strong className="text-ink-900">{data.mine.interventions.assigned}</strong> to start
-            </span>
-            <span>
-              <strong className="text-ink-900">{data.mine.interventions.in_progress}</strong> in
-              progress
-            </span>
-            <span>
-              <strong className="text-ink-900">{data.mine.interventions.completed}</strong>{" "}
-              completed
-            </span>
-          </p>
-        )}
+        {data?.mine && <MyWorkCharts interventions={data.mine.interventions} />}
       </section>
 
       <section aria-labelledby="dashboard-branch-title">
