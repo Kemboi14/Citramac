@@ -1,3 +1,4 @@
+from django.db.models import Q
 from django.shortcuts import get_object_or_404
 from rest_framework import status
 from rest_framework.exceptions import PermissionDenied
@@ -52,17 +53,25 @@ class LoincSearchView(ListAPIView):
 
 
 class DrugIndexSearchView(ListAPIView):
-    """GET /api/v1/terminology/drug-index/search/?q= — docs/10-API-SPECIFICATION.md §10.8."""
+    """GET /api/v1/terminology/drug-index/search/?q=[&kind=PRODUCT|INGREDIENT]
+
+    Searches the loaded Kenya Core generic products and active ingredients (and
+    any local entries made before them) by name or code; inactive codes are not
+    offered. `kind=INGREDIENT` is what an allergy is coded to (Kenya Core
+    AllergyIntolerance.code binding)."""
 
     serializer_class = NationalDrugIndexSerializer
     pagination_class = None
 
     def get_queryset(self):
         q = self.request.query_params.get("q", "").strip()
-        queryset = NationalDrugIndex.objects.all()
+        queryset = NationalDrugIndex.objects.filter(active=True)
+        kind = self.request.query_params.get("kind", "").strip().upper()
+        if kind in dict(NationalDrugIndex.KIND_CHOICES):
+            queryset = queryset.filter(kind=kind)
         if q:
-            queryset = queryset.filter(generic_name__icontains=q)
-        return queryset[:25]
+            queryset = queryset.filter(Q(generic_name__icontains=q) | Q(code__iexact=q))
+        return queryset.order_by("generic_name", "code")[:25]
 
 
 # ── National Shared Health Record (apps.dha_interop.shr) ──

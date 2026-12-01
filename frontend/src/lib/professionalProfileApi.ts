@@ -86,7 +86,12 @@ export interface ProfessionalProfileFields {
 export interface ProfessionalProfile extends ProfessionalProfileSummary {
   name: string;
   phone: string;
-  regulator_choices: { value: string; label: string }[];
+  /** Labels are Kenya Core kenya-regulatory-body displays; `kenya_core` is null for Other. */
+  regulator_choices: {
+    value: string;
+    label: string;
+    kenya_core: { system: string; code: string; display: string } | null;
+  }[];
   fields: ProfessionalProfileFields;
   verified: {
     registration_at: string | null;

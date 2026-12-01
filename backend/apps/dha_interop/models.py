@@ -41,17 +41,49 @@ class LoincCodeIndex(models.Model):
 
 
 class NationalDrugIndex(models.Model):
+    """The medicines the system prescribes, dispenses and records allergies to.
+
+    Loaded from Kenya Core (ke.fhir.core, vendored in fhir_validation/kenya_core/)
+    by `apps.dha_interop.terminology.kenya_core_drugs` — migration 0009 and the
+    `load_kenya_core_terminology` command: every generic product
+    (`generic-products-cs`) and every active ingredient (`active-components-cs`),
+    keyed by the Kenya Core code, `code_system` = the CodeSystem's canonical URL
+    from the package. Rows with no `code_system` are local entries made before the
+    load (kept, never rewritten). A code that leaves a later package version is
+    made inactive, never deleted — prescriptions reference it. See
+    terminology/KENYA_CORE.md.
+    """
+
+    KIND_PRODUCT = "PRODUCT"
+    KIND_INGREDIENT = "INGREDIENT"
+    KIND_LOCAL = "LOCAL"
+    KIND_CHOICES = [
+        (KIND_PRODUCT, "Generic product"),
+        (KIND_INGREDIENT, "Active ingredient"),
+        (KIND_LOCAL, "Local entry"),
+    ]
+
     code = models.CharField(max_length=32, primary_key=True)
+    # Kenya Core: the concept's display, as published (a product's display carries
+    # its strength and form; the package has no separate fields for them).
     generic_name = models.CharField(max_length=255)
     form = models.CharField(max_length=100, blank=True)
     strength = models.CharField(max_length=100, blank=True)
+    # Canonical URL of the CodeSystem the code belongs to; blank for a local entry.
+    code_system = models.CharField(max_length=200, blank=True, default="")
+    kind = models.CharField(max_length=12, choices=KIND_CHOICES, default=KIND_LOCAL)
+    # False once a code is no longer in the loaded package version.
+    active = models.BooleanField(default=True)
+    # The package version the row was last loaded from (e.g. "1.0.0").
+    source_version = models.CharField(max_length=32, blank=True, default="")
 
     class Meta:
         ordering = ["generic_name"]
         verbose_name = "national drug index entry"
 
     def __str__(self):
-        return f"{self.generic_name} {self.strength} ({self.form})".strip()
+        text = " ".join(filter(None, [self.generic_name, self.strength]))
+        return f"{text} ({self.form})" if self.form else text
 
 
 class ShaTransactionLog(models.Model):

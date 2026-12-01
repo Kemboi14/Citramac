@@ -6,6 +6,11 @@ AllergyIntolerance). Nothing is deleted — "remove" resolves or refutes a recor
 the history stays. Type, severity and the record's source of information are
 codes of served value sets (`allergy-type`, `allergy-severity`,
 `allergy-info-source`).
+
+The substance is always kept as written. It may also be coded to a Kenya Core
+active ingredient (`substance_code`, an INGREDIENT row of the drug index — Kenya
+Core binds AllergyIntolerance.code to active-components-vs); picking one with no
+text fills the text with the ingredient's name. Clearing the code keeps the text.
 """
 
 from django.db import transaction
@@ -37,6 +42,10 @@ def payload(patient):
             {
                 "id": str(a.id),
                 "substance": a.substance,
+                "substance_code": a.substance_code_id or "",
+                "substance_code_display": (
+                    a.substance_code.generic_name if a.substance_code_id else ""
+                ),
                 "reaction": a.reaction,
                 "allergy_type": a.allergy_type,
                 "severity": a.severity,
@@ -47,7 +56,7 @@ def payload(patient):
                 "recorded_by": _name(a.recorded_by) if a.recorded_by_id else "",
             }
             for a in patient.allergy_records.exclude(verification_status="REFUTED").select_related(
-                "recorded_by"
+                "recorded_by", "substance_code"
             )
         ],
     }
@@ -58,6 +67,23 @@ def _check_code(valueset, code, field, message):
         raise ValidationError({field: message})
 
 
+def _ingredient(code):
+    """The Kenya Core active ingredient a substance is coded to, or None to clear it."""
+    from apps.dha_interop.models import NationalDrugIndex
+
+    code = str(code or "").strip()
+    if not code:
+        return None
+    ingredient = NationalDrugIndex.objects.filter(
+        pk=code, kind=NationalDrugIndex.KIND_INGREDIENT, active=True
+    ).first()
+    if ingredient is None:
+        raise ValidationError(
+            {"substance_code": "Choose the substance from the Kenya Core active ingredients."}
+        )
+    return ingredient
+
+
 def _clean(data, partial):
     cleaned = {}
     for field in EDITABLE:
@@ -65,6 +91,10 @@ def _clean(data, partial):
             continue
         value = str(data.get(field) or "").strip()
         cleaned[field] = value
+    if "substance_code" in data:
+        cleaned["substance_code"] = _ingredient(data.get("substance_code"))
+        if cleaned["substance_code"] and not cleaned.get("substance") and not partial:
+            cleaned["substance"] = cleaned["substance_code"].generic_name
     if not partial or "substance" in cleaned:
         if not cleaned.get("substance"):
             raise ValidationError({"substance": "Name the substance, medicine or class."})

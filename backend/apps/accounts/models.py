@@ -574,18 +574,31 @@ class PractitionerCredential(TenantScopedModel):
     # ── Self-service professional profile (2026-11-05) ─────────────────────
     # The practitioner fills these in themself; an Org Admin or a holder of
     # staff.credentials.verify verifies them (apps.accounts.practitioner_profile).
+    # The regulators are Kenya Core's kenya-regulatory-body code system: each
+    # label is the concept's display as the package publishes it, and its code
+    # comes from the package via dha_interop.terminology.kenya_core_maps
+    # (REGULATOR_TO_KENYA_CORE; a test keeps these labels equal to the package).
+    # The stored values are our own short keys and are never rewritten.
     # VERIFY (CLAUDE.md §6): the regulator for each cadre, whether it issues a
-    # separate practising licence, and its identifier `system` URIs. The labels
-    # below are display names awaiting the owner's confirmation; no code, URI
-    # or registry value is derived from them (the HIE registry keeps using
-    # `hwr_regulator`, the four codes DHA publishes).
+    # separate practising licence, and its registration-number identifier
+    # `system` URIs (the HIE registry keeps using `hwr_regulator`, the four codes
+    # DHA publishes).
     REGULATOR_CHOICES = [
         ("KMPDC", "Kenya Medical Practitioners and Dentists Council (KMPDC)"),
         ("COC", "Clinical Officers Council (COC)"),
         ("NCK", "Nursing Council of Kenya (NCK)"),
-        ("CPB", "Counsellors and Psychologists Board"),
+        ("CPB", "Kenya Counsellors and Psychologists Board (KCPB)"),
         ("PPB", "Pharmacy and Poisons Board (PPB)"),
         ("KMLTTB", "Kenya Medical Laboratory Technicians and Technologists Board (KMLTTB)"),
+        ("OTCK", "Occupational Therapy Council of Kenya"),
+        ("PCK", "Physiotherapy Council of Kenya"),
+        ("KNDI", "Kenya Nutritionists and Dietitians Institute (KNDI)"),
+        ("RBK", "Radiographers Board of Kenya (RBK)"),
+        (
+            "KEHSPC",
+            "Kenya Environmental Health and Sanitation Practitioners Council (KEHSPC)",
+        ),
+        ("KMTC", "Kenya Medical Training College (KMTC)"),
         ("OTHER", "Other (name it)"),
     ]
     STATUS_DRAFT = "DRAFT"
@@ -706,8 +719,8 @@ class PractitionerCredentialItem(TenantScopedModel):
         PractitionerCredential, on_delete=models.CASCADE, related_name="items"
     )
     kind = models.CharField(max_length=12, choices=KIND_CHOICES)
-    # A registration or licence: the regulator picked from the list (display
-    # labels only — VERIFY, see PractitionerCredential.REGULATOR_CHOICES).
+    # A registration or licence: the regulator picked from the list (Kenya Core
+    # kenya-regulatory-body — see PractitionerCredential.REGULATOR_CHOICES).
     # `issuer` then holds its name, or the name typed for "Other".
     regulator = models.CharField(
         max_length=8, choices=PractitionerCredential.REGULATOR_CHOICES, blank=True

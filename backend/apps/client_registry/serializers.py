@@ -81,6 +81,9 @@ class AllergyRecordSerializer(serializers.ModelSerializer):
             "id",
             "patient",
             "substance",
+            # Coded in the intake allergy section (care_pathway.allergies), which
+            # checks it is a Kenya Core active ingredient; read-only here.
+            "substance_code",
             "reaction",
             "severity",
             "noted_at",
@@ -89,7 +92,7 @@ class AllergyRecordSerializer(serializers.ModelSerializer):
             "allergy_type",
             "clinical_status",
         ]
-        read_only_fields = ["patient"]
+        read_only_fields = ["patient", "substance_code"]
 
 
 class InsuranceCoverageSerializer(serializers.ModelSerializer):

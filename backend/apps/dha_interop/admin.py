@@ -24,7 +24,8 @@ class LoincCodeIndexAdmin(admin.ModelAdmin):
 
 @admin.register(NationalDrugIndex)
 class NationalDrugIndexAdmin(admin.ModelAdmin):
-    list_display = ["code", "generic_name", "form", "strength"]
+    list_display = ["code", "generic_name", "kind", "active", "source_version"]
+    list_filter = ["kind", "active", "code_system"]
     search_fields = ["code", "generic_name"]
 
 

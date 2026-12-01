@@ -15,13 +15,11 @@ Two parts in one JSON document:
 import json
 
 from django.utils import timezone
-from fhir.resources.R4B.allergyintolerance import AllergyIntolerance
 from fhir.resources.R4B.bundle import Bundle, BundleEntry
-from fhir.resources.R4B.codeableconcept import CodeableConcept
-from fhir.resources.R4B.reference import Reference
 
 from apps.dha_interop.fhir_mapper import (
     _urn,
+    build_allergy_intolerance_resource,
     build_condition_resource,
     build_medication_request_resource,
     build_patient_resource,
@@ -45,13 +43,11 @@ def _fhir_bundle(patient):
     patient_ref = _urn("Patient", patient.id)
     entries = {patient_ref: build_patient_resource(patient)}
 
-    for allergy in patient.allergy_records.exclude(verification_status="REFUTED"):
-        url = _urn("AllergyIntolerance", allergy.id)
-        entries[url] = AllergyIntolerance(
-            id=str(allergy.id),
-            patient=Reference(reference=patient_ref),
-            code=CodeableConcept(text=allergy.substance),
-            recordedDate=allergy.noted_at.isoformat(),
+    for allergy in patient.allergy_records.exclude(verification_status="REFUTED").select_related(
+        "substance_code"
+    ):
+        entries[_urn("AllergyIntolerance", allergy.id)] = build_allergy_intolerance_resource(
+            allergy, patient_ref
         )
     for diagnosis in DiagnosisCode.objects.filter(encounter__patient=patient).select_related(
         "icd11_code"
@@ -126,6 +122,7 @@ def _record(patient):
         "allergies": [
             {
                 "substance": a.substance,
+                "substance_code": a.substance_code_id or "",
                 "reaction": a.reaction,
                 "verification": a.get_verification_status_display(),
                 "noted_at": _iso(a.noted_at),

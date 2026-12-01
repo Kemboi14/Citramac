@@ -295,8 +295,12 @@ def detail(user):
     out = summary(user)
     out["name"] = _name(user)
     out["phone"] = user.phone or ""
+    from apps.dha_interop.terminology.kenya_core_maps import regulator_coding
+
+    # Each choice with its Kenya Core kenya-regulatory-body coding (null for Other).
     out["regulator_choices"] = [
-        {"value": v, "label": label} for v, label in PractitionerCredential.REGULATOR_CHOICES
+        {"value": v, "label": label, "kenya_core": regulator_coding(v)}
+        for v, label in PractitionerCredential.REGULATOR_CHOICES
     ]
     fields = {
         "regulator": "",

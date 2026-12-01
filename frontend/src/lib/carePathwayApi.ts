@@ -1707,7 +1707,11 @@ export type AllergyType = "ALLERGY" | "INTOLERANCE" | "ADR";
 
 export interface IntakeAllergyRecord {
   id: string;
+  /** As written — always kept. */
   substance: string;
+  /** Kenya Core active ingredient (active-components-cs) it is coded to, or "". */
+  substance_code: string;
+  substance_code_display: string;
   reaction: string;
   /** `allergy-type` code — only ALLERGY hard-stops prescribing (INT-06). */
   allergy_type: AllergyType;
@@ -1749,7 +1753,14 @@ export function updateIntakeAllergy(
 export function addIntakeAllergy(
   accessToken: string,
   patientId: string,
-  body: { substance: string; reaction?: string; allergy_type: AllergyType; severity?: string },
+  body: {
+    substance: string;
+    /** Kenya Core active ingredient code from the drug index (kind INGREDIENT). */
+    substance_code?: string;
+    reaction?: string;
+    allergy_type: AllergyType;
+    severity?: string;
+  },
 ) {
   return apiRequest<IntakeAllergy>(`/care/clients/${patientId}/allergy/`, {
     method: "POST",
@@ -1763,7 +1774,10 @@ export function updateAllergyRecord(
   accessToken: string,
   recordId: string,
   body: Partial<
-    Pick<IntakeAllergyRecord, "substance" | "reaction" | "allergy_type" | "severity">
+    Pick<
+      IntakeAllergyRecord,
+      "substance" | "substance_code" | "reaction" | "allergy_type" | "severity"
+    >
   > & {
     status?: "ACTIVE" | "RESOLVED" | "REFUTED";
   },

@@ -87,26 +87,71 @@ def build_condition_resource(diagnosis, patient_ref):
 
 
 def build_medication_request_resource(item, patient_ref):
+    """The medicine is the Kenya Core generic product or active ingredient it was
+    chosen as (system = the package's CodeSystem URL), or the local index code for
+    a row entered before Kenya Core was loaded. A route that is a `medication-route`
+    code also carries its Kenya Core route-of-administration coding (KENYA_CORE.md).
+    Not sent to the SHR (shr.py omits MedicationRequest)."""
+    from .terminology.kenya_core_drugs import coding as drug_coding
+    from .terminology.kenya_core_maps import dosage_route
+
+    route = dosage_route(item.route)
     return MedicationRequest(
         id=str(item.id),
         status="active",
         intent="order",
         subject=Reference(reference=patient_ref),
-        medicationCodeableConcept=CodeableConcept(
-            coding=[
-                Coding(
-                    system="urn:citramac:national-drug-index",
-                    code=item.drug_id,
-                    display=item.drug.generic_name,
-                )
-            ]
-        ),
+        medicationCodeableConcept=CodeableConcept(coding=[Coding(**drug_coding(item.drug))]),
         dosageInstruction=[
             Dosage(
                 text=" ".join(filter(None, [item.dose, item.route, item.frequency, item.duration]))
-                or None
+                or None,
+                route=(
+                    CodeableConcept(
+                        coding=[Coding(**c) for c in route["coding"]], text=route["text"]
+                    )
+                    if route
+                    else None
+                ),
             )
         ],
+    )
+
+
+def build_allergy_intolerance_resource(allergy, patient_ref):
+    """client_registry.AllergyRecord → AllergyIntolerance. `code` is the Kenya Core
+    active ingredient the substance was coded to (active-components-cs, the Kenya
+    Core binding) with the substance as written in `text`; uncoded, the text only.
+    A recorded anaphylaxis is reaction.manifestation = Kenya Core manifestation-cs
+    ANAPHYLAXIS (code from the package). Allergies are not sent to the SHR."""
+    from fhir.resources.R4B.allergyintolerance import (
+        AllergyIntolerance,
+        AllergyIntoleranceReaction,
+    )
+
+    from .terminology.kenya_core_drugs import coding as drug_coding
+    from .terminology.kenya_core_maps import manifestation_coding
+
+    coded = allergy.substance_code if allergy.substance_code_id else None
+    manifestation = manifestation_coding(allergy.severity)
+    return AllergyIntolerance(
+        id=str(allergy.id),
+        patient=Reference(reference=patient_ref),
+        code=CodeableConcept(
+            coding=[Coding(**drug_coding(coded))] if coded else None,
+            text=allergy.substance,
+        ),
+        recordedDate=allergy.noted_at.isoformat(),
+        reaction=(
+            [
+                AllergyIntoleranceReaction(
+                    manifestation=[CodeableConcept(coding=[Coding(**manifestation)])],
+                    description=allergy.reaction or None,
+                )
+            ]
+            if manifestation
+            else None
+        ),
     )
 
 

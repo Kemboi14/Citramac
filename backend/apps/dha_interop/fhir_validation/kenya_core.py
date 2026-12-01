@@ -39,6 +39,63 @@ def artifact(url):
     return _artifacts().get(url)
 
 
+@lru_cache(maxsize=1)
+def package_manifest():
+    """package/package.json — the IG's name and version, as published."""
+    with tarfile.open(PACKAGE, "r:gz") as archive:
+        return json.load(archive.extractfile("package/package.json"))
+
+
+def package_version():
+    return package_manifest()["version"]
+
+
+@lru_cache(maxsize=None)
+def codesystem(cs_id):
+    """The package's CodeSystem whose `id` is `cs_id` (e.g. "active-components-cs").
+    Its canonical `url` comes from the package, never from here."""
+    for data in _artifacts().values():
+        if data.get("resourceType") == "CodeSystem" and data.get("id") == cs_id:
+            return data
+    raise KeyError(f"No CodeSystem {cs_id} in ke.fhir.core {package_version()}")
+
+
+def codesystem_concepts(cs_id):
+    """[(code, display)] of a CodeSystem, hierarchy flattened, in package order."""
+    return [
+        (concept["code"], concept.get("display", concept["code"]))
+        for concept in _flatten(codesystem(cs_id).get("concept"))
+    ]
+
+
+def _flatten(concepts):
+    out = []
+    for concept in concepts or []:
+        out.append(concept)
+        out.extend(_flatten(concept.get("concept")))
+    return out
+
+
+def codesystem_coding(cs_id, code):
+    """{system, code, display} for `code` in a package CodeSystem."""
+    cs = codesystem(cs_id)
+    for concept in _flatten(cs.get("concept")):
+        if concept["code"] == code:
+            return {"system": cs["url"], "code": code, "display": concept.get("display", code)}
+    raise KeyError(f"{code} is not in {cs['url']}")
+
+
+def codesystem_coding_by_display(cs_id, display):
+    """The one concept of a package CodeSystem whose display is exactly `display`.
+    Used for local → Kenya Core maps, so the code is taken from the package and an
+    ambiguous or missing display fails loudly instead of picking a neighbour."""
+    cs = codesystem(cs_id)
+    matches = [c for c in _flatten(cs.get("concept")) if c.get("display") == display]
+    if len(matches) != 1:
+        raise KeyError(f"{len(matches)} concepts in {cs['url']} are displayed {display!r}")
+    return {"system": cs["url"], "code": matches[0]["code"], "display": display}
+
+
 def profile_url(name):
     url = f"{CANONICAL}/StructureDefinition/{name}"
     if url not in _artifacts():

@@ -243,6 +243,9 @@ class BranchRegulatoryRecordSerializer(serializers.ModelSerializer):
     days_remaining = serializers.IntegerField(read_only=True, allow_null=True)
     created_by_email = serializers.CharField(source="created_by.email", read_only=True, default="")
     files = serializers.SerializerMethodField()
+    # Kenya Core kenya-regulatory-body {system, code, display}, or null (NACADA,
+    # Other) — read from the vendored package (dha_interop KENYA_CORE.md).
+    regulator_kenya_core = serializers.SerializerMethodField()
 
     class Meta:
         model = BranchRegulatoryRecord
@@ -251,6 +254,7 @@ class BranchRegulatoryRecordSerializer(serializers.ModelSerializer):
             "branch",
             "regulator",
             "regulator_label",
+            "regulator_kenya_core",
             "regulator_name",
             "regulator_display",
             "document_type",
@@ -264,6 +268,11 @@ class BranchRegulatoryRecordSerializer(serializers.ModelSerializer):
             "files",
         ]
         read_only_fields = ["id", "branch", "created_at"]
+
+    def get_regulator_kenya_core(self, record):
+        from apps.dha_interop.terminology.kenya_core_maps import regulator_coding
+
+        return regulator_coding(record.regulator)
 
     def get_files(self, record):
         visible = [f for f in record.files.all() if f.removed_at is None]

@@ -257,11 +257,16 @@ def prescribing_checks(patient, drug_name):
         raise ValidationError({"drug": "Name the medicine."})
     hard, warn = [], []
     # INT-06: a true allergy hard-stops; an intolerance or ADR warns but does not block.
-    for allergy in patient.allergy_records.exclude(verification_status="REFUTED").exclude(
-        clinical_status="RESOLVED"
+    for allergy in (
+        patient.allergy_records.exclude(verification_status="REFUTED")
+        .exclude(clinical_status="RESOLVED")
+        .select_related("substance_code")
     ):
-        substance = allergy.substance.strip().lower()
-        if substance and (substance in name or name in substance):
+        # The text as written, and the Kenya Core ingredient it was coded to, if any.
+        substances = [allergy.substance.strip().lower()]
+        if allergy.substance_code_id:
+            substances.append(allergy.substance_code.generic_name.strip().lower())
+        if any(s and (s in name or name in s) for s in substances):
             tag = (
                 "client-reported, unconfirmed"
                 if allergy.verification_status == "UNCONFIRMED"
@@ -305,8 +310,10 @@ def prescribing_checks(patient, drug_name):
 # ── structured medication orders (R4 MedicationRequest) ──
 ROUTE_VALUESET_ID = "medication-route"
 ROUTE_VALUESET_TITLE = "Medication route"
-# Local codes, seeded by migration 0037 and served from then on. VERIFY: mapping
-# to the SNOMED CT route codes the R4 Dosage.route binding expects.
+# Local codes, seeded by migration 0037 and served from then on. In FHIR each is
+# also coded to Kenya Core route-of-administration-cs where the display matches
+# unambiguously (dha_interop.terminology.kenya_core_maps.ROUTE_TO_KENYA_CORE).
+# VERIFY: SNOMED CT route codes (R4 Dosage.route's example binding) — not used.
 ROUTES = [
     ("ORAL", "Oral"),
     ("IM", "Intramuscular (IM)"),

@@ -4,13 +4,45 @@ import { apiDownload, apiRequest } from "./apiClient";
 // regulatory documents (Org Admin → Branch Settings), each with many files.
 // Organisation administration, not patient data: no FHIR.
 
-/** Display labels only (VERIFY, CLAUDE.md §6) — the server's choice list. */
-export type BranchRegulator = "KMPDC" | "NACADA" | "PPB" | "OTHER";
+/** The server's choice list (tenancy BranchRegulatoryRecord.REGULATOR_CHOICES):
+ * Kenya Core kenya-regulatory-body bodies, labelled with the package's displays,
+ * plus NACADA (not in Kenya Core) and Other. */
+export type BranchRegulator =
+  | "KMPDC"
+  | "NACADA"
+  | "PPB"
+  | "NCK"
+  | "COC"
+  | "KMLTTB"
+  | "OTCK"
+  | "PCK"
+  | "KNDI"
+  | "CPB"
+  | "RBK"
+  | "KEHSPC"
+  | "KMTC"
+  | "OTHER";
 
 export const BRANCH_REGULATOR_OPTIONS: { value: BranchRegulator; label: string }[] = [
   { value: "KMPDC", label: "Kenya Medical Practitioners and Dentists Council (KMPDC)" },
   { value: "NACADA", label: "NACADA" },
   { value: "PPB", label: "Pharmacy and Poisons Board (PPB)" },
+  { value: "NCK", label: "Nursing Council of Kenya (NCK)" },
+  { value: "COC", label: "Clinical Officers Council (COC)" },
+  {
+    value: "KMLTTB",
+    label: "Kenya Medical Laboratory Technicians and Technologists Board (KMLTTB)",
+  },
+  { value: "OTCK", label: "Occupational Therapy Council of Kenya" },
+  { value: "PCK", label: "Physiotherapy Council of Kenya" },
+  { value: "KNDI", label: "Kenya Nutritionists and Dietitians Institute (KNDI)" },
+  { value: "CPB", label: "Kenya Counsellors and Psychologists Board (KCPB)" },
+  { value: "RBK", label: "Radiographers Board of Kenya (RBK)" },
+  {
+    value: "KEHSPC",
+    label: "Kenya Environmental Health and Sanitation Practitioners Council (KEHSPC)",
+  },
+  { value: "KMTC", label: "Kenya Medical Training College (KMTC)" },
   { value: "OTHER", label: "Other (name it)" },
 ];
 
@@ -29,6 +61,8 @@ export interface BranchRegulatoryRecord {
   branch: string;
   regulator: BranchRegulator;
   regulator_label: string;
+  /** Kenya Core kenya-regulatory-body coding; null for NACADA and Other. */
+  regulator_kenya_core: { system: string; code: string; display: string } | null;
   regulator_name: string;
   /** The regulator's label, or the name written in for "Other". */
   regulator_display: string;

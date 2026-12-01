@@ -474,8 +474,14 @@ class AllergyRecord(TenantScopedModel):
       how a record is removed — records are never deleted.
     - `severity` → a code of the served `allergy-severity` value set. MILD /
       MODERATE / SEVERE map to reaction.severity; ANAPHYLAXIS is a manifestation,
-      not a severity — VERIFY its SNOMED CT code with the terminology server
-      before export; UNKNOWN maps to no severity.
+      not a severity — it is reaction.manifestation = Kenya Core manifestation-cs
+      ANAPHYLAXIS, read from the vendored package
+      (dha_interop.terminology.kenya_core_maps); UNKNOWN maps to no severity.
+    - `substance` is what was said or written, always kept. `substance_code` is
+      the optional Kenya Core active ingredient it was coded to (the drug index's
+      INGREDIENT rows, active-components-cs — Kenya Core binds
+      AllergyIntolerance.code to active-components-vs). With it, code carries the
+      Kenya Core coding and the text; without it, the text only.
     """
 
     TYPE_CHOICES = [
@@ -499,6 +505,13 @@ class AllergyRecord(TenantScopedModel):
 
     patient = models.ForeignKey(Patient, on_delete=models.PROTECT, related_name="allergy_records")
     substance = models.CharField(max_length=255)
+    substance_code = models.ForeignKey(
+        "dha_interop.NationalDrugIndex",
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="+",
+    )
     reaction = models.CharField(max_length=255, blank=True)
     severity = models.CharField(max_length=32, blank=True)
     noted_at = models.DateTimeField(default=timezone.now)

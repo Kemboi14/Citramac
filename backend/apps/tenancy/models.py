@@ -745,11 +745,13 @@ class BranchRegulatoryRecord(TenantScopedModel):
     Removing a record hides it (`removed_at`); the row and its files are kept.
     """
 
-    # VERIFY (CLAUDE.md §6): display labels only, for the person filling the
-    # form in. No code system, identifier `system` URI or regulator registry
-    # is derived from them; which regulators license which kind of facility
-    # is for the owner to confirm. Anything else is "Other", named as written
-    # on the document.
+    # Kenya Core's kenya-regulatory-body bodies, labelled with the package's
+    # displays (codes via dha_interop.terminology.kenya_core_maps; a test keeps
+    # the labels equal to the package), plus NACADA, which Kenya Core 1.0.0 does
+    # not list and so stays local. The keys are ours and are never rewritten.
+    # VERIFY (CLAUDE.md §6): which regulators license which kind of facility is
+    # for the owner to confirm; no identifier `system` URI is derived from these.
+    # Anything else is "Other", named as written on the document.
     REGULATOR_KMPDC = "KMPDC"
     REGULATOR_NACADA = "NACADA"
     REGULATOR_PPB = "PPB"
@@ -758,6 +760,19 @@ class BranchRegulatoryRecord(TenantScopedModel):
         (REGULATOR_KMPDC, "Kenya Medical Practitioners and Dentists Council (KMPDC)"),
         (REGULATOR_NACADA, "NACADA"),
         (REGULATOR_PPB, "Pharmacy and Poisons Board (PPB)"),
+        ("NCK", "Nursing Council of Kenya (NCK)"),
+        ("COC", "Clinical Officers Council (COC)"),
+        ("KMLTTB", "Kenya Medical Laboratory Technicians and Technologists Board (KMLTTB)"),
+        ("OTCK", "Occupational Therapy Council of Kenya"),
+        ("PCK", "Physiotherapy Council of Kenya"),
+        ("KNDI", "Kenya Nutritionists and Dietitians Institute (KNDI)"),
+        ("CPB", "Kenya Counsellors and Psychologists Board (KCPB)"),
+        ("RBK", "Radiographers Board of Kenya (RBK)"),
+        (
+            "KEHSPC",
+            "Kenya Environmental Health and Sanitation Practitioners Council (KEHSPC)",
+        ),
+        ("KMTC", "Kenya Medical Training College (KMTC)"),
         (REGULATOR_OTHER, "Other (name it)"),
     ]
 
