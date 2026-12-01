@@ -116,6 +116,11 @@ class FullActivationAndLoginFlowTests(APITestCase):
         invite_email = mail.outbox[-1]
         self.assertEqual(invite_email.to, ["admin@amaniwellness.co.ke"])
         self.assertIn(invite.token, invite_email.body)
+        invite_html = invite_email.alternatives[0][0]
+        self.assertIn("You've been invited to CITRAMAC", invite_html)
+        self.assertIn("Amani Wellness Centre", invite_html)
+        self.assertIn("Activate your account", invite_html)
+        self.assertIn(invite.token, invite_html)
 
         # 2. Screen A — identify.
         identify_response = self.client.post(
