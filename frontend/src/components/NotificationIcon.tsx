@@ -5,6 +5,7 @@ import {
   ClipboardCheck,
   CreditCard,
   FileBadge,
+  FlaskConical,
   IdCard,
 } from "lucide-react";
 import type { Notification } from "../lib/notificationsApi";
@@ -16,6 +17,7 @@ const ICONS = {
   FACILITY_LICENCE: FileBadge,
   CARE_TASK: ClipboardCheck,
   PRACTITIONER_PROFILE: IdCard,
+  LAB_RESULT: FlaskConical,
   SYSTEM: Bell,
 } as const;
 
