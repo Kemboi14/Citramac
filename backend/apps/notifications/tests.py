@@ -1,7 +1,8 @@
 from unittest.mock import patch
 
 from django.core import mail
-from django.test import TestCase
+from django.template.loader import render_to_string
+from django.test import SimpleTestCase, TestCase
 
 from apps.tenancy.context import clear_tenant_context, platform_admin_context
 from apps.tenancy.crypto import encrypt_value
@@ -473,6 +474,24 @@ class NotificationDeliveryTests(TestCase):
         self.assertEqual(email.status, NotificationDelivery.STATUS_FAILED)
         self.assertEqual(email.attempts, DELIVERY_MAX_ATTEMPTS)
         self.assertIn("SMTP down", email.last_error)
+
+
+class EmailTemplateBrandingTests(SimpleTestCase):
+    def test_all_branded_emails_show_tagline_below_header(self):
+        templates = [
+            "notifications/emails/invite_email.html",
+            "notifications/emails/otp_email.html",
+            "notifications/emails/notice_email.html",
+            "notifications/emails/nacada_report_email.html",
+            "notifications/emails/risk_alert_email.html",
+        ]
+
+        for template in templates:
+            with self.subTest(template=template):
+                rendered = render_to_string(template)
+                header_end = rendered.index("</tr>", rendered.index("CITRAMAC"))
+                tagline_position = rendered.index("Mental Health Care Done Right")
+                self.assertGreater(tagline_position, header_end)
 
 
 class NotificationApiTests(TestCase):

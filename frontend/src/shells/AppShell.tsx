@@ -332,21 +332,19 @@ export function AppShell({
         <div
           className={`flex items-center gap-2.5 border-b border-sidebar-divider py-5 ${collapsed ? "justify-center px-2" : "px-[18px]"}`}
         >
-          {/* The logo sits on a green tile and is shown in white (any uploaded
-              logo), so it reads the same whatever colours the file has. */}
-          {logoUrl ? (
-            <span className="flex h-11 w-11 flex-shrink-0 items-center justify-center rounded-md bg-brand-green-dark">
-              <img
-                src={logoUrl}
-                alt={brandName}
-                className="h-full w-full object-contain brightness-0 invert"
-              />
-            </span>
-          ) : (
-            <div className="flex h-11 w-11 flex-shrink-0 items-center justify-center rounded-md bg-brand-green-dark text-xs font-bold text-on-primary">
-              CT
-            </div>
-          )}
+          {/* Uploaded white icons use the green tile; the bundled brand mark keeps
+              its teal and amber colours on a white tile. */}
+          <span
+            className={`flex h-11 w-11 flex-shrink-0 items-center justify-center rounded-md ${
+              logoUrl ? "bg-brand-green-dark" : "bg-white p-1"
+            }`}
+          >
+            <img
+              src={logoUrl || "/citramac-brand-icon.png"}
+              alt={brandName}
+              className={`h-full w-full object-contain ${logoUrl ? "brightness-0 invert" : ""}`}
+            />
+          </span>
           <div
             className={`overflow-hidden whitespace-nowrap leading-tight transition-[opacity,max-width] duration-200 ${
               collapsed ? "max-w-0 opacity-0" : "max-w-[160px] opacity-100"
