@@ -407,8 +407,38 @@ class PatientDetailSerializer(serializers.ModelSerializer):
         return value
 
 
+# Where a manually booked appointment's work is done, by its type
+# (AppointmentsPage APPOINTMENT_TYPES). `{record}` is the client's record path.
+APPOINTMENT_TYPE_LINKS = {
+    "psychiatry review": "{record}/interventions?module=psychiatry",
+    "medication review": "{record}/interventions?module=psychiatry",
+    "individual psychotherapy": "{record}/interventions?module=psychotherapy",
+    "family psychotherapy": "{record}/interventions?module=family_psychotherapy",
+    "group psychotherapy": "/clinical/psychotherapy/group",
+    "outpatient follow-up": "{record}/follow-up",
+}
+
+
+def appointment_link(appointment):
+    """The screen where the appointment's work is done: its care-plan action,
+    the safety plan for a 72-hour contact, Follow-up for a discharge or other
+    follow-up booking, else the module its type names, else the client's
+    snapshot. A path only; the screen it opens applies its own access rules."""
+    record = f"/clinical/clients/{appointment.patient_id}"
+    activity = appointment.care_plan_activity
+    if activity is not None and activity.action_key:
+        return f"{record}/actions/{activity.action_key}"
+    if appointment.reason == "CONTACT_72H":
+        return f"{record}/interventions?module=observation_safety"
+    if appointment.origin == "DISCHARGE" or appointment.reason:
+        return f"{record}/follow-up"
+    by_type = APPOINTMENT_TYPE_LINKS.get((appointment.appointment_type or "").strip().lower())
+    return by_type.format(record=record) if by_type else f"{record}/snapshot"
+
+
 class AppointmentSerializer(serializers.ModelSerializer):
     patient_name = serializers.SerializerMethodField()
+    link = serializers.SerializerMethodField()
     provider_name = serializers.SerializerMethodField()
     messages = serializers.SerializerMethodField()
 
@@ -430,8 +460,12 @@ class AppointmentSerializer(serializers.ModelSerializer):
             "notes",
             "reminder_sent_at",
             "messages",
+            "link",
         ]
         read_only_fields = ["reminder_sent_at"]
+
+    def get_link(self, obj):
+        return appointment_link(obj)
 
     def validate_branch(self, value):
         # Only a branch the booking user can see; otherwise a user limited to
