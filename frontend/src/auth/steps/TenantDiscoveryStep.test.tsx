@@ -25,7 +25,7 @@ describe("TenantDiscoveryStep", () => {
         ok: false,
         status: 404,
         text: async () =>
-          JSON.stringify({ error: { code: "TENANT_NOT_FOUND", message: "Not found" } }),
+          JSON.stringify({ error: { code: "EMAIL_NOT_REGISTERED", message: "Not registered" } }),
       }),
     );
     const onSuccess = renderStep();
