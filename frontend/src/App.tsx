@@ -153,6 +153,7 @@ const ServiceTariffPage = lazyNamed(
   () => import("./modules/org-admin/ServiceTariffPage"),
   "ServiceTariffPage",
 );
+const MyTasksPage = lazyNamed(() => import("./modules/care/MyTasks"), "MyTasksPage");
 const CaseloadPage = lazyNamed(() => import("./modules/clinical/CaseloadPage"), "CaseloadPage");
 const RegistrationDetailsPage = lazyNamed(
   () => import("./modules/clinical/RegistrationDetailsPage"),
@@ -390,6 +391,7 @@ function App() {
           <Route path="/clinical" element={<ClinicalWorkspaceShell />}>
             <Route index element={<DashboardPage />} />
             <Route path="caseload" element={<CaseloadPage />} />
+            <Route path="tasks" element={<MyTasksPage />} />
             <Route path="registration" element={<RegistrationPage />} />
             <Route path="triage" element={<TriageWorklistPage />} />
             <Route path="triage/:triageId" element={<TriageEncounterPage />} />

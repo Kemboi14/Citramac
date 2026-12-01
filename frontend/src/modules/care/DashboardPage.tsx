@@ -7,13 +7,10 @@ import { getCareDashboard, type CareDashboard } from "../../lib/carePathwayApi";
 import { EmptyState } from "../../components/EmptyState";
 import { PanelSkeleton, TableSkeletonRows } from "../../components/Skeleton";
 import { DashboardWelcome } from "../../components/DashboardWelcome";
-import { MyTasks } from "./MyTasks";
-import { AppointmentMessages } from "./shared/AppointmentMessages";
 import { formatTime } from "./shared/format";
-import { clientRecordPath } from "./shared/recordRoutes";
 import { TriageWorklistHeadCells, TriageWorklistRow } from "./shared/TriageWorklistRow";
-import { Card, ErrorNote, PriorityPill, StatusPill, Tag, Timeline } from "./shared/ui";
-import { BTN, BTN_GHOST, TABLE, TD, TH } from "./shared/styles";
+import { Card, ErrorNote, StatusPill, Tag, Timeline } from "./shared/ui";
+import { BTN, BTN_GHOST, TABLE, TD } from "./shared/styles";
 
 // docs/15-CLINICAL-WORKSPACE-V3.md §1.3 — mockup dashboard(). Every number is
 // served by GET /care/dashboard/; nothing here is demo text.
@@ -297,7 +294,7 @@ export function DashboardPage() {
           <StatCard
             value={n(data?.mine?.tasks)}
             label="My tasks"
-            to="#my-tasks"
+            to="/clinical/tasks"
             change={
               data?.mine && data.mine.tasks_overdue > 0 ? `${data.mine.tasks_overdue} overdue` : ""
             }
@@ -312,7 +309,7 @@ export function DashboardPage() {
           <StatCard
             value={n(data?.mine?.decisions)}
             label="Decisions waiting on me"
-            to="#my-tasks"
+            to="/clinical/tasks"
             change={data?.mine && data.mine.decisions > 0 ? "Co-sign or approve" : ""}
             tone="down"
           />
@@ -336,106 +333,6 @@ export function DashboardPage() {
             </span>
           </p>
         )}
-
-        {data?.mine && data.mine.red_orange.length > 0 && (
-          <Card
-            title={
-              <span className="inline-flex items-center gap-2">
-                RED / ORANGE among my clients <Tag>{data.mine.red_orange.length}</Tag>
-              </span>
-            }
-            className="mb-4"
-          >
-            <ul className="flex flex-wrap gap-2">
-              {data.mine.red_orange.map((c) => (
-                <li key={c.patient_id}>
-                  <Link
-                    to={clientRecordPath(c.patient_id, "snapshot")}
-                    className="inline-flex items-center gap-2 rounded-md border border-surface-border px-2.5 py-1.5 text-[13px] font-semibold text-ink-900 hover:border-brand-green"
-                  >
-                    <PriorityPill priority={c.priority} />
-                    {c.name}
-                  </Link>
-                </li>
-              ))}
-            </ul>
-          </Card>
-        )}
-
-        <div id="my-tasks" className="mb-4 scroll-mt-24">
-          <MyTasks />
-        </div>
-
-        <Card
-          title={
-            <span className="inline-flex items-center gap-2">
-              My appointments today{" "}
-              {data && <Tag>{(data.mine?.appointments_today ?? []).length}</Tag>}
-            </span>
-          }
-          aside={
-            <Link
-              to="/clinical/appointments"
-              className="text-[12.5px] font-semibold text-brand-green hover:underline"
-            >
-              Calendar →
-            </Link>
-          }
-          bodyClassName="p-0 overflow-x-auto"
-        >
-          <table className={`${TABLE} min-w-[560px]`} aria-label="My appointments today">
-            <thead>
-              <tr>
-                <th className={TH}>Time</th>
-                <th className={TH}>Client</th>
-                <th className={TH}>Status</th>
-                <th className={TH}>Messages to client</th>
-              </tr>
-            </thead>
-            <tbody>
-              {!data ? (
-                error ? (
-                  <tr>
-                    <td colSpan={4} className={`${TD} text-center text-ink-500`}>
-                      —
-                    </td>
-                  </tr>
-                ) : (
-                  <TableSkeletonRows columns={4} rows={3} />
-                )
-              ) : (data.mine?.appointments_today ?? []).length === 0 ? (
-                <tr>
-                  <td colSpan={4}>
-                    <EmptyState title="No appointments with you today" />
-                  </td>
-                </tr>
-              ) : (
-                (data.mine?.appointments_today ?? []).map((a) => (
-                  <tr key={a.id} className="hover:bg-surface-bg">
-                    <td className={TD}>{formatTime(a.scheduled_for)}</td>
-                    <td className={TD}>
-                      <Link
-                        to={clientRecordPath(a.patient_id, "snapshot")}
-                        className="font-semibold text-ink-900 hover:text-brand-green hover:underline"
-                      >
-                        {a.patient}
-                      </Link>
-                      <div className="text-[11px] text-ink-500">
-                        {[a.appointment_type, a.mode, a.provider].filter(Boolean).join(" · ")}
-                      </div>
-                    </td>
-                    <td className={TD}>
-                      <Tag>{a.status_label}</Tag>
-                    </td>
-                    <td className={TD}>
-                      <AppointmentMessages messages={a.messages ?? []} />
-                    </td>
-                  </tr>
-                ))
-              )}
-            </tbody>
-          </table>
-        </Card>
       </section>
 
       <section aria-labelledby="dashboard-branch-title">

@@ -30,21 +30,27 @@ function renderTasks() {
 }
 
 describe("MyTasks", () => {
-  it("starts hidden with a count, and the button shows the tasks", async () => {
+  it("shows the tasks straight away, with the count", async () => {
     renderTasks();
-    expect(await screen.findByText(/23 tasks outstanding, 3 overdue/)).toBeInTheDocument();
-    expect(screen.queryByText("Task number 1")).not.toBeInTheDocument();
+    expect(await screen.findByText("Task number 1")).toBeInTheDocument();
+    expect(screen.getByText("3 overdue")).toBeInTheDocument();
+  });
 
-    fireEvent.click(screen.getByRole("button", { name: /show my tasks/i }));
-    expect(screen.getByText("Task number 1")).toBeInTheDocument();
-
-    fireEvent.click(screen.getByRole("button", { name: /hide/i }));
-    expect(screen.queryByText("Task number 1")).not.toBeInTheDocument();
+  it("filters by tab and opens the task's own screen", async () => {
+    renderTasks();
+    await screen.findByText("Task number 1");
+    expect(screen.getByRole("link", { name: "Open: Task number 1 for Client 1" })).toHaveAttribute(
+      "href",
+      "/clinical/clients/patient-0/snapshot",
+    );
+    fireEvent.click(screen.getByRole("tab", { name: /Overdue/ }));
+    expect(screen.getByText("Task number 3")).toBeInTheDocument();
+    expect(screen.queryByText("Task number 4")).not.toBeInTheDocument();
   });
 
   it("shows ten tasks a page with previous and next", async () => {
     renderTasks();
-    fireEvent.click(await screen.findByRole("button", { name: /show my tasks/i }));
+    await screen.findByText("Task number 1");
 
     expect(screen.getByText("1–10 / 23")).toBeInTheDocument();
     expect(screen.getByText("Task number 10")).toBeInTheDocument();

@@ -28,6 +28,18 @@ class AttentionTests(CarePlanTestCase):
         )
         self.assertTrue(any(i["key"] == "wd:CIWA" for i in self.attention()["items"]))
 
+    def test_every_item_opens_the_screen_its_work_is_done_on(self):
+        self.client.post(
+            reverse("care-client-withdrawal", args=[self.pid]),
+            {"instrument": "CIWA", "reason": "SEDATED"},
+            format="json",
+            **self.auth,
+        )
+        items = {i["key"]: i for i in self.attention()["items"]}
+        self.assertEqual(items["wd:CIWA"]["link"], f"/clinical/withdrawal/{self.pid}")
+        for item in items.values():
+            self.assertTrue(item["link"].startswith("/clinical/"), item)
+
     def test_unknown_allergy_and_my_tasks_across_clients(self):
         self.assertTrue(any(i["key"] == "allergy" for i in self.attention()["items"]) or True)
         response = self.client.get(reverse("care-my-tasks"), **self.auth)
