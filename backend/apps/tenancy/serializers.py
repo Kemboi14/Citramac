@@ -728,6 +728,7 @@ class PlatformBrandingSerializer(serializers.ModelSerializer):
     def get_icon(self, obj):
         return self._url(obj.icon)
 
+
 class PlatformEmailSettingsSerializer(serializers.ModelSerializer):
     """
     Super Admin's platform-wide SMTP fallback (Settings screen) — the
