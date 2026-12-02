@@ -132,13 +132,20 @@ variable "sha_active_coverage_statuses" {
   default = ""
 }
 
-# Path of the Django admin, e.g. "api/<random string>/" (it must start with
-# api/: the ingress sends only /api to the backend). Empty = no admin at all.
-# Generate one: python3 -c "import secrets; print('api/' + secrets.token_urlsafe(18) + '/')"
+# The Django admin's path. Terraform generates an unguessable one
+# ("api/<random>/", see random_password.admin_path and the django_admin_url
+# output) unless one is given here; it must start with api/ because the
+# ingress sends only /api to the backend. django_admin_enabled = false
+# turns the admin off altogether.
 variable "django_admin_url" {
   type      = string
   default   = ""
   sensitive = true
+}
+
+variable "django_admin_enabled" {
+  type    = bool
+  default = true
 }
 
 # Comma-separated client IPs/CIDRs allowed to reach the admin; everyone else
@@ -152,4 +159,24 @@ variable "django_admin_allowed_ips" {
 variable "hsts_max_age_seconds" {
   type    = number
   default = 31536000
+}
+
+# The nginx on the host in front of the cluster (TLS ends there). Terraform
+# drops a hardening snippet into its http-level conf.d and reloads it, only
+# after `nginx -t` passes; a failing test restores the previous state.
+variable "manage_host_nginx" {
+  type    = bool
+  default = true
+}
+
+variable "host_nginx_snippet_path" {
+  type    = string
+  default = "/etc/nginx/conf.d/00-citramac-hardening.conf"
+}
+
+# Deployments restarted when the backend Secret changes, so new settings
+# (admin path, SMTP, keys) take effect without anyone running kubectl.
+variable "backend_deployments" {
+  type    = list(string)
+  default = ["citramac-backend", "citramac-celery-worker", "citramac-celery-beat"]
 }

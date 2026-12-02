@@ -18,6 +18,9 @@ install -d -m 0700 /var/lib/citramac-autodeploy
 if [[ ! -e /var/lib/citramac-autodeploy/deployed ]]; then
   runuser -u citramac -- git -C /opt/citramac/app rev-parse HEAD >/var/lib/citramac-autodeploy/deployed
 fi
+# Apply Terraform on the next run (only if TF_DIR is set in
+# /etc/citramac-autodeploy.env), so an update that changed it takes effect.
+touch /var/lib/citramac-autodeploy/terraform_pending
 systemctl daemon-reload
 systemctl enable --now citramac-autodeploy.timer
 echo "installed; deployed = $(cat /var/lib/citramac-autodeploy/deployed)"

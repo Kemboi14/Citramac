@@ -6,3 +6,9 @@ output "ingress_nginx_cluster_ip" {
 output "namespace" {
   value = kubernetes_namespace.citramac.metadata[0].name
 }
+
+output "django_admin_url" {
+  description = "Path of the Django admin (https://<host>/<this>), or empty when it is off."
+  value       = local.django_admin_url
+  sensitive   = true
+}

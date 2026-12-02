@@ -36,6 +36,13 @@ KEEP_BACKUPS=${KEEP_BACKUPS:-14}
 STATE_DIR=${STATE_DIR:-/var/lib/citramac-autodeploy}
 LIB_DIR=${LIB_DIR:-/usr/local/lib/citramac-autodeploy}
 LOCK_FILE=${LOCK_FILE:-/run/citramac-autodeploy.lock}
+# Terraform (infra/terraform/envs/vps) is applied by this script too, when
+# TF_DIR names the server's Terraform directory: the one holding its
+# terraform.tfvars and terraform.tfstate (live: /opt/citramac/terraform-live).
+# Unset = Terraform is left alone. The repo's *.tf files are copied in first.
+TF_DIR=${TF_DIR:-}
+TF_SOURCE=${TF_SOURCE:-$APP_DIR/infra/terraform/envs/vps}
+TERRAFORM_BIN=${TERRAFORM_BIN:-}
 
 mkdir -p "$STATE_DIR"
 chmod 700 "$STATE_DIR"
@@ -50,10 +57,79 @@ record_result() { # <sha> <ok|failed|rolled-back> <message>
   printf '%s %s %s %s\n' "$(date -u +%FT%TZ)" "$1" "$2" "$3" >"$STATE_DIR/last_result"
 }
 
+# Apply the repo's Terraform on this server. Never deletes or replaces real
+# infrastructure on its own: a plan that would (anything but the
+# terraform_data restart/reload steps) is refused and logged for a person.
+# Returns non-zero on failure or refusal; the app deploy is never undone by it.
+# Called only in `if` / `||` context, so errors are handled here explicitly.
+run_terraform() { # <reason>
+  local reason=$1 tf plan json dest stamp
+  rm -f "$STATE_DIR/terraform_pending"
+  if [[ -z $TF_DIR ]]; then
+    log "terraform: TF_DIR not set in $CONF; skipped ($reason)"
+    return 0
+  fi
+  tf=$TERRAFORM_BIN
+  [[ -n $tf ]] || tf=$(command -v terraform || command -v tofu || true)
+  if [[ -z $tf || ! -x $tf ]]; then
+    tf_result failed "no terraform or tofu binary on this server"
+    return 1
+  fi
+  if [[ ! -f $TF_DIR/terraform.tfvars ]]; then
+    tf_result failed "$TF_DIR/terraform.tfvars not found"
+    return 1
+  fi
+  log "terraform: applying $TF_SOURCE in $TF_DIR ($reason)"
+  if [[ $(realpath "$TF_SOURCE") != $(realpath "$TF_DIR") ]]; then
+    stamp=$(date +%Y%m%d-%H%M%S)
+    dest="$TF_DIR/.tf-replaced/$stamp"
+    mkdir -p "$dest" && chmod 700 "$TF_DIR/.tf-replaced"
+    cp -p "$TF_DIR"/*.tf "$dest"/ 2>/dev/null || true
+    cp "$TF_SOURCE"/*.tf "$TF_DIR"/ || { tf_result failed "could not copy $TF_SOURCE/*.tf"; return 1; }
+    [[ -f $TF_SOURCE/.terraform.lock.hcl ]] && cp "$TF_SOURCE/.terraform.lock.hcl" "$TF_DIR"/
+  fi
+  plan="$TF_DIR/autodeploy.tfplan"
+  export TF_IN_AUTOMATION=1 TF_INPUT=0
+  "$tf" -chdir="$TF_DIR" init -input=false -no-color >/dev/null ||
+    { tf_result failed "terraform init failed"; return 1; }
+  "$tf" -chdir="$TF_DIR" plan -input=false -no-color -out="$plan" | grep -E '^(Plan:|No changes)' |
+    sed 's/^/[terraform] /'
+  [[ ${PIPESTATUS[0]} -eq 0 ]] || { tf_result failed "terraform plan failed"; return 1; }
+  json=$("$tf" -chdir="$TF_DIR" show -json "$plan") || { tf_result failed "terraform show failed"; return 1; }
+  destructive=$(python3 -c '
+import json, sys
+plan = json.load(sys.stdin)
+for rc in plan.get("resource_changes", []):
+    if "delete" in rc["change"]["actions"] and rc["type"] != "terraform_data":
+        print(rc["address"])
+' <<<"$json") || { tf_result failed "could not read the plan"; return 1; }
+  if [[ -n $destructive ]]; then
+    rm -f "$plan"
+    tf_result refused "plan deletes or replaces: $(tr '\n' ' ' <<<"$destructive")— apply by hand after review"
+    return 1
+  fi
+  if "$tf" -chdir="$TF_DIR" apply -input=false -no-color "$plan" | grep -E '^(Apply complete|Error)' |
+    sed 's/^/[terraform] /' && [[ ${PIPESTATUS[0]} -eq 0 ]]; then
+    rm -f "$plan"
+    tf_result ok "applied ($reason)"
+    return 0
+  fi
+  rm -f "$plan"
+  tf_result failed "terraform apply failed; see journalctl -u citramac-autodeploy"
+  return 1
+}
+
+tf_result() { # <ok|failed|refused> <message>
+  printf '%s %s %s\n' "$(date -u +%FT%TZ)" "$1" "$2" | tee -a "$STATE_DIR/terraform_history" >"$STATE_DIR/terraform_last"
+  log "terraform: $1 — $2"
+}
+
 case ${1:-run} in
   status)
     echo "deployed:    $(deployed_sha)"
     echo "last result: $(cat "$STATE_DIR/last_result" 2>/dev/null || echo none)"
+    echo "terraform:   $(cat "$STATE_DIR/terraform_last" 2>/dev/null || echo never run)${TF_DIR:+ (TF_DIR=$TF_DIR)}"
+    [[ -e $STATE_DIR/terraform_pending ]] && echo "terraform apply pending"
     [[ -e $STATE_DIR/failed ]] && echo "not retried: $(cat "$STATE_DIR/failed")"
     [[ -e $STATE_DIR/paused ]] && echo "PAUSED since $(cat "$STATE_DIR/paused")"
     exit 0
@@ -78,9 +154,9 @@ case ${1:-run} in
     log "resumed"
     exit 0
     ;;
-  run) ;;
+  run | terraform) ;;
   *)
-    echo "usage: citramac-autodeploy [run|status|pause|resume]" >&2
+    echo "usage: citramac-autodeploy [run|status|pause|resume|terraform]" >&2
     exit 2
     ;;
 esac
@@ -88,7 +164,15 @@ esac
 # One deploy at a time; a tick that finds one running just exits.
 exec 9>"$LOCK_FILE"
 flock -n 9 || exit 0
+if [[ ${1:-run} == terraform ]]; then
+  run_terraform "run by hand" && exit 0
+  exit 1
+fi
 [[ -e $STATE_DIR/paused ]] && exit 0
+# Set by install.sh and by a deploy whose Terraform apply has not run yet.
+if [[ -e $STATE_DIR/terraform_pending ]]; then
+  run_terraform "pending" || true
+fi
 
 deployed=$(deployed_sha)
 
@@ -268,6 +352,11 @@ if rollout && healthy; then
   rm -f "$STATE_DIR/failed"
   record_result "$target" ok "$(git_app log -1 --format=%s "$target")"
   log "deployed $target"
+  trap - ERR
+  if grep -q '^infra/terraform/envs/vps/' <<<"$changed"; then
+    touch "$STATE_DIR/terraform_pending"
+    run_terraform "Terraform changed in $target" || true
+  fi
   exit 0
 fi
 

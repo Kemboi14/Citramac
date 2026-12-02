@@ -53,12 +53,37 @@ One-off pods are labelled `app=citramac-celery-worker`. The DB network policy
 admits that label, and no Service routes traffic to it. A pod labelled
 `app=citramac-backend` would receive live requests from the backend Service.
 
+## Terraform
+
+The deployer also applies `infra/terraform/envs/vps` on servers whose
+`/etc/citramac-autodeploy.env` sets `TF_DIR`, the directory holding that
+server's `terraform.tfvars` and `terraform.tfstate` (live:
+`TF_DIR=/opt/citramac/terraform-live`). It runs after a deploy that changed
+those files, after `install.sh`, or with `citramac-autodeploy terraform`:
+
+1. The repo's `*.tf` files are copied into `TF_DIR` (the ones they replace are
+   kept in `TF_DIR/.tf-replaced/<time>/`), then `init` and `plan`.
+2. A plan that would delete or replace anything except the `terraform_data`
+   restart/reload steps is **refused** and logged; apply it by hand after
+   reviewing it. Anything else is applied.
+3. A failed or refused apply never undoes the app deploy. It is shown by
+   `status` and kept in `/var/lib/citramac-autodeploy/terraform_history`, and is
+   not retried until the next change or a manual run.
+
+What Terraform then does on the server, without anyone running kubectl:
+generates the Django admin's hidden path (`terraform -chdir=$TF_DIR output -raw
+django_admin_url`), restarts the backend, Celery worker and beat when their
+Secret changes, adds the edge security headers in ingress-nginx, and drops
+`server_tokens off;` into the host nginx (`nginx -t` first; a failing test
+puts the old file back). `terraform` or `tofu` must be installed on the server.
+
 ## Operating it
 
 ```
 citramac-autodeploy status      # deployed commit, last result, paused?
 citramac-autodeploy pause       # before a manual deploy or maintenance
 citramac-autodeploy resume
+citramac-autodeploy terraform   # apply infra/terraform/envs/vps now (needs TF_DIR)
 journalctl -u citramac-autodeploy -n 100     # full log of recent runs
 cat /var/lib/citramac-autodeploy/history     # one line per deploy attempt
 ```
@@ -85,4 +110,4 @@ If a run already refused a commit before the update, remove
 The script is copied to `/usr/local/sbin`, not run from the checkout. A push
 can change the application, but it cannot change the root-run deployer until
 someone installs it. Settings (`APP_DIR`, `OVERLAY_DIR`, `API_BASE_URL`, `HEALTH_URL`,
-`KEEP_BACKUPS`, …) can be overridden in `/etc/citramac-autodeploy.env`.
+`KEEP_BACKUPS`, `TF_DIR`, `TERRAFORM_BIN`, …) can be overridden in `/etc/citramac-autodeploy.env`.
