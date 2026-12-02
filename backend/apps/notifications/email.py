@@ -14,6 +14,7 @@ can fix its settings — see OrganizationEmailBackend.
 """
 
 from email.mime.image import MIMEImage
+from pathlib import Path
 
 import structlog
 from django.conf import settings
@@ -29,55 +30,42 @@ logger = structlog.get_logger(__name__)
 
 SMTP_BACKEND = "django.core.mail.backends.smtp.EmailBackend"
 
-# The emblem in invitation and MFA emails comes only from the platform icon
-# uploaded in Super Admin. It is sent inside the email (Content-ID), never
-# fetched remotely. No hard-coded fallback is embedded in the application.
+# Invitation and MFA emails use the bundled white emblem.
 EMBLEM_CID = "citramac-emblem"
 EMBLEM_PIXELS = 96
+DEFAULT_EMBLEM_PATH = Path(__file__).with_name("assets") / "citramac-white-icon.png"
 EMBLEM_TEMPLATE_NAMES = {
     "notifications/emails/invite_email.html",
     "notifications/emails/otp_email.html",
 }
 
 
-def _platform_icon_png():
+def _bundled_icon_png():
     from io import BytesIO
 
     from PIL import Image
 
-    from apps.tenancy.models import PlatformBranding
-
-    try:
-        branding = PlatformBranding.get_solo()
-        if not branding.icon:
-            return None
-        with branding.icon.open("rb") as handle:
-            image = Image.open(handle)
-            image.load()
-        image.thumbnail((EMBLEM_PIXELS, EMBLEM_PIXELS))
-        if image.mode not in ("RGB", "RGBA"):
-            image = image.convert("RGBA")
-        out = BytesIO()
-        image.save(out, format="PNG", optimize=True)
-        return out.getvalue()
-    except Exception as exc:  # noqa: BLE001 - an unreadable icon must never stop an OTP email
-        logger.warning("platform_icon_unusable_in_email", error=str(exc)[:200])
-        return None
+    with DEFAULT_EMBLEM_PATH.open("rb") as handle:
+        image = Image.open(handle)
+        image.load()
+    image.thumbnail((EMBLEM_PIXELS, EMBLEM_PIXELS))
+    if image.mode not in ("RGB", "RGBA"):
+        image = image.convert("RGBA")
+    out = BytesIO()
+    image.save(out, format="PNG", optimize=True)
+    return out.getvalue()
 
 
-EMBLEM_DISPLAY_HEIGHT = 48
+EMBLEM_DISPLAY_HEIGHT = 56
 
 
 def _emblem():
-    """(png_bytes, display_width, display_height) or None: shown 48 px tall,
-    with its width following the icon's proportions."""
+    """Return the bundled PNG and its proportional display size."""
     from io import BytesIO
 
     from PIL import Image
 
-    data = _platform_icon_png()
-    if not data:
-        return None
+    data = _bundled_icon_png()
     width, height = Image.open(BytesIO(data)).size
     display_width = max(1, round(EMBLEM_DISPLAY_HEIGHT * width / height))
     return data, display_width, EMBLEM_DISPLAY_HEIGHT

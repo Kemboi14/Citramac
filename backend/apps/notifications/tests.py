@@ -513,7 +513,7 @@ class EmailTemplateBrandingTests(SimpleTestCase):
         buffer = BytesIO()
         Image.new("RGBA", (40, 40), (255, 0, 0, 255)).save(buffer, format="PNG")
 
-        with patch("apps.notifications.email._platform_icon_png", return_value=buffer.getvalue()):
+        with patch("apps.notifications.email._bundled_icon_png", return_value=buffer.getvalue()):
             for template in (
                 "notifications/emails/invite_email.html",
                 "notifications/emails/otp_email.html",
@@ -556,97 +556,42 @@ class EmailTemplateBrandingTests(SimpleTestCase):
         self.assertEqual(mail.outbox[0].attachments, [])
 
 
-class EmailEmblemSourceTests(TestCase):
-    def test_platform_email_emblem_set_by_super_admin_is_used(self):
-        from io import BytesIO
-
+class EmailEmblemSourceTests(SimpleTestCase):
+    def test_super_admin_icon_does_not_affect_invite_or_mfa_emblem(self):
         from django.core import mail
-        from django.core.files.base import ContentFile
-        from PIL import Image
 
         from apps.tenancy.models import PlatformBranding
 
         from .email import send_html_email
 
-        buffer = BytesIO()
-        Image.new("RGBA", (400, 400), (255, 0, 0, 255)).save(buffer, format="PNG")
-        branding = PlatformBranding.get_solo()
-        branding.icon.save("icon.png", ContentFile(buffer.getvalue()), save=True)
-        self.addCleanup(branding.icon.delete, save=False)
-
-        send_html_email(
-            "Subject",
-            "notifications/emails/otp_email.html",
-            {"code": "123456", "expires_minutes": 10},
-            "plain",
-            "from@example.test",
-            ["to@example.test"],
-            None,
-        )
-        images = [
-            part
-            for part in mail.outbox[-1].message().walk()
-            if part.get_content_type() == "image/png"
-        ]
-        data = images[0].get_payload(decode=True)
-        self.assertLessEqual(max(Image.open(BytesIO(data)).size), 96)
-
-    def test_a_wide_icon_keeps_its_proportions(self):
-        from io import BytesIO
-
-        from django.core import mail
-        from django.core.files.base import ContentFile
-        from PIL import Image
-
-        from apps.tenancy.models import PlatformBranding
-
-        from .email import send_html_email
-
-        buffer = BytesIO()
-        Image.new("RGBA", (200, 100), (255, 255, 255, 255)).save(buffer, format="PNG")
-        branding = PlatformBranding.get_solo()
-        branding.icon.save("wide.png", ContentFile(buffer.getvalue()), save=True)
-        self.addCleanup(branding.icon.delete, save=False)
-
-        send_html_email(
-            "Subject",
-            "notifications/emails/otp_email.html",
-            {"code": "123456", "expires_minutes": 10},
-            "plain",
-            "from@example.test",
-            ["to@example.test"],
-            None,
-        )
-        html = mail.outbox[-1].alternatives[0][0]
-        self.assertIn('width="96" height="48"', html)
-
-    def test_unreadable_platform_icon_uses_no_emblem(self):
-        from django.core import mail
-        from django.core.files.base import ContentFile
-
-        from apps.tenancy.models import PlatformBranding
-
-        from .email import send_html_email
-
-        branding = PlatformBranding.get_solo()
-        branding.icon.save("icon.svg", ContentFile(b"<svg></svg>"), save=True)
-        self.addCleanup(branding.icon.delete, save=False)
-
-        send_html_email(
-            "Subject",
-            "notifications/emails/otp_email.html",
-            {"code": "123456", "expires_minutes": 10},
-            "plain",
-            "from@example.test",
-            ["to@example.test"],
-            None,
-        )
-        images = [
-            part
-            for part in mail.outbox[-1].message().walk()
-            if part.get_content_type() == "image/png"
-        ]
-        self.assertEqual(images, [])
+        with patch.object(
+            PlatformBranding,
+            "get_solo",
+            side_effect=AssertionError("email emblem must not use platform branding"),
+        ) as get_platform_branding:
+            for template in (
+                "notifications/emails/invite_email.html",
+                "notifications/emails/otp_email.html",
+            ):
+                with self.subTest(template=template):
+                    mail.outbox.clear()
+                    send_html_email(
+                        "Subject",
+                        template,
+                        {"code": "123456", "expires_minutes": 10, "activation_link": "https://x"},
+                        "plain",
+                        "from@example.test",
+                        ["to@example.test"],
+                        None,
+                    )
+                    message = mail.outbox[0].message()
+                    images = [
+                        part for part in message.walk() if part.get_content_type() == "image/png"
+                    ]
+                    self.assertEqual(len(images), 1)
+                    self.assertEqual(images[0]["Content-ID"], "<citramac-emblem>")
+                    self.assertIn('src="cid:citramac-emblem"', mail.outbox[0].alternatives[0][0])
+        get_platform_branding.assert_not_called()
 
 
 class NotificationApiTests(TestCase):
