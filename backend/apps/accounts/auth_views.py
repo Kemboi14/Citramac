@@ -58,7 +58,13 @@ from .throttling import (
 )
 from .tokens import issue_tokens
 
-REFRESH_COOKIE_NAME = "refresh_token"
+# "__Host-refresh_token" in staging/production (settings.REFRESH_COOKIE_NAME):
+# the browser then refuses the cookie unless it is Secure, path=/ and
+# host-only, so no sibling subdomain can set or overwrite it.
+REFRESH_COOKIE_NAME = settings.REFRESH_COOKIE_NAME
+# The name used before, still read so nobody is signed out by the rename,
+# and removed whenever the current cookie is set or cleared.
+LEGACY_REFRESH_COOKIE_NAME = "refresh_token"
 REFRESH_COOKIE_MAX_AGE = 7 * 24 * 60 * 60
 GENERIC_ERROR = {
     "error": {
@@ -117,6 +123,15 @@ def _set_refresh_cookie(response, refresh_str, request, remember=False):
         # production (SESSION_COOKIE_SECURE) always marks it Secure.
         secure=request.is_secure() or settings.SESSION_COOKIE_SECURE,
         samesite="Lax",
+        path="/",
+    )
+    if LEGACY_REFRESH_COOKIE_NAME != REFRESH_COOKIE_NAME:
+        response.delete_cookie(LEGACY_REFRESH_COOKIE_NAME)
+
+
+def _read_refresh_cookie(request):
+    return request.COOKIES.get(REFRESH_COOKIE_NAME) or request.COOKIES.get(
+        LEGACY_REFRESH_COOKIE_NAME
     )
 
 
@@ -896,9 +911,7 @@ class RefreshView(APIView):
                 fields={"retry_after_seconds": exc.retry_after_seconds},
             )
 
-        refresh_str = serializer.validated_data.get("refresh") or request.COOKIES.get(
-            REFRESH_COOKIE_NAME
-        )
+        refresh_str = serializer.validated_data.get("refresh") or _read_refresh_cookie(request)
         if not refresh_str:
             return _error(
                 "MISSING_REFRESH_TOKEN", "No refresh token provided.", status.HTTP_401_UNAUTHORIZED
@@ -977,9 +990,7 @@ class LogoutView(APIView):
                 fields={"retry_after_seconds": exc.retry_after_seconds},
             )
 
-        refresh_str = serializer.validated_data.get("refresh") or request.COOKIES.get(
-            REFRESH_COOKIE_NAME
-        )
+        refresh_str = serializer.validated_data.get("refresh") or _read_refresh_cookie(request)
         user = None
         if refresh_str:
             try:
@@ -996,6 +1007,11 @@ class LogoutView(APIView):
             _log_auth_event(user, AuditLogEntry.ACTION_LOGOUT, request)
         response = Response(status=status.HTTP_205_RESET_CONTENT)
         response.delete_cookie(REFRESH_COOKIE_NAME)
+        if LEGACY_REFRESH_COOKIE_NAME != REFRESH_COOKIE_NAME:
+            response.delete_cookie(LEGACY_REFRESH_COOKIE_NAME)
+        # A shared clinic computer keeps nothing from this session in the
+        # browser's HTTP cache once someone signs out.
+        response["Clear-Site-Data"] = '"cache"'
         return response
 
 

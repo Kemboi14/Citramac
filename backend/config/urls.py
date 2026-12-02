@@ -5,6 +5,8 @@ URL configuration for the config project.
 from django.conf import settings
 from django.conf.urls.static import static
 from django.contrib import admin
+from django.contrib.admin.forms import AdminAuthenticationForm
+from django.core.exceptions import ValidationError
 from django.db import connections
 from django.db.utils import OperationalError
 from django.http import JsonResponse
@@ -27,8 +29,27 @@ def healthz(request):
     )
 
 
+class SuperuserAdminAuthenticationForm(AdminAuthenticationForm):
+    """The admin sign-in refuses anyone but a superuser (not just is_staff)."""
+
+    def confirm_login_allowed(self, user):
+        super().confirm_login_allowed(user)
+        if not user.is_superuser:
+            raise ValidationError(
+                self.error_messages["invalid_login"],
+                code="invalid_login",
+                params={"username": self.username_field.verbose_name},
+            )
+
+
+# Only superusers may use the admin: it reads and writes every organisation's
+# records with none of the app's own role checks or sign-in OTP.
+admin.site.login_form = SuperuserAdminAuthenticationForm
+admin.site.has_permission = lambda request: bool(
+    request.user.is_active and request.user.is_superuser
+)
+
 urlpatterns = [
-    path("admin/", admin.site.urls),
     path("healthz", healthz, name="healthz"),
     # Prometheus scrape target — docs/12-DEVOPS-DEPLOYMENT.md §12.5.
     path("", include("django_prometheus.urls")),
@@ -54,6 +75,10 @@ urlpatterns = [
     path("api/v1/compliance/", include("apps.compliance.urls")),
     path("api/v1/documents/", include("apps.documents.urls")),
 ]
+
+# Hidden path (DJANGO_ADMIN_URL), or no admin at all when it is empty.
+if settings.ADMIN_URL:
+    urlpatterns.insert(0, path(settings.ADMIN_URL, admin.site.urls))
 
 if settings.DEBUG:
     urlpatterns += static(settings.MEDIA_URL, document_root=settings.MEDIA_ROOT)

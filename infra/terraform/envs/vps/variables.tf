@@ -131,3 +131,25 @@ variable "sha_active_coverage_statuses" {
   type    = string
   default = ""
 }
+
+# Path of the Django admin, e.g. "api/<random string>/" (it must start with
+# api/: the ingress sends only /api to the backend). Empty = no admin at all.
+# Generate one: python3 -c "import secrets; print('api/' + secrets.token_urlsafe(18) + '/')"
+variable "django_admin_url" {
+  type      = string
+  default   = ""
+  sensitive = true
+}
+
+# Comma-separated client IPs/CIDRs allowed to reach the admin; everyone else
+# gets a 404. Empty = any IP (the hidden path and sign-in limits still apply).
+variable "django_admin_allowed_ips" {
+  type    = string
+  default = ""
+}
+
+# Strict-Transport-Security max-age added at the ingress (one year).
+variable "hsts_max_age_seconds" {
+  type    = number
+  default = 31536000
+}

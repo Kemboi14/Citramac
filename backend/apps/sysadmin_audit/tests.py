@@ -28,6 +28,169 @@ class SecurityHeadersTests(TestCase):
         self.assertEqual(response["X-Frame-Options"], "DENY")
 
 
+class SecurityHeadersExtraTests(TestCase):
+    def test_api_responses_are_not_cached_and_features_are_off(self):
+        response = Client().get("/api/v1/does-not-exist/")
+        self.assertEqual(response["Cache-Control"], "no-store")
+        self.assertIn("camera=()", response["Permissions-Policy"])
+        self.assertIn("payment=()", response["Permissions-Policy"])
+        self.assertEqual(response["Cross-Origin-Resource-Policy"], "same-site")
+        self.assertIn("form-action 'self'", response["Content-Security-Policy"])
+
+    def test_non_api_responses_keep_their_own_caching(self):
+        self.assertNotIn("Cache-Control", Client().get("/healthz"))
+
+
+def _reload_urls():
+    import importlib
+
+    from django.urls import clear_url_caches
+
+    import config.urls
+
+    clear_url_caches()
+    importlib.reload(config.urls)
+
+
+class AdminHardeningTests(TestCase):
+    """The admin: hidden path, optional IP allowlist, superusers only,
+    sign-in attempts capped (config.middleware, apps.accounts.backends)."""
+
+    password = "Password123!"  # pragma: allowlist secret
+
+    def setUp(self):
+        from django.core.cache import cache
+
+        cache.clear()
+        self.addCleanup(cache.clear)
+        self.addCleanup(clear_tenant_context)
+        with platform_admin_context():
+            self.root = User.objects.create_superuser(
+                email="root@admin-hardening.test", password=self.password
+            )
+            org = Organization.objects.create(
+                name="Admin Org", slug="admin-hardening-org", facility_type="CLINIC"
+            )
+            self.staff = User.objects.create_user(
+                email="staff@admin-hardening.test",
+                password=self.password,
+                organization=org,
+                is_active=True,
+                is_staff=True,
+            )
+
+    def _login(self, email, password, ip="203.0.113.5"):
+        return Client().post(
+            "/admin/login/",
+            {"username": email, "password": password, "next": "/admin/"},
+            REMOTE_ADDR=ip,
+        )
+
+    def test_admin_url_moves_and_empty_turns_it_off(self):
+        self.addCleanup(_reload_urls)
+        with self.settings(ADMIN_URL="api/secret-place/"):
+            _reload_urls()
+            self.assertEqual(Client().get("/admin/login/").status_code, 404)
+            self.assertEqual(Client().get("/api/secret-place/login/").status_code, 200)
+        with self.settings(ADMIN_URL=""):
+            _reload_urls()
+            self.assertEqual(Client().get("/admin/login/").status_code, 404)
+
+    def test_allowlist_hides_admin_from_other_ips(self):
+        with self.settings(ADMIN_ALLOWED_IPS=["10.0.0.0/8", "192.0.2.7"]):
+            self.assertEqual(
+                Client().get("/admin/login/", REMOTE_ADDR="203.0.113.5").status_code, 404
+            )
+            self.assertEqual(Client().get("/admin/login/", REMOTE_ADDR="10.4.5.6").status_code, 200)
+            self.assertEqual(
+                Client().get("/admin/login/", REMOTE_ADDR="192.0.2.7").status_code, 200
+            )
+            # Other paths are not affected by the admin allowlist.
+            self.assertEqual(Client().get("/healthz", REMOTE_ADDR="203.0.113.5").status_code, 200)
+
+    def test_allowlist_entry_that_is_not_an_address_admits_nobody(self):
+        with self.settings(ADMIN_ALLOWED_IPS=["not-an-ip"]):
+            self.assertEqual(Client().get("/admin/login/", REMOTE_ADDR="10.0.0.1").status_code, 404)
+
+    def test_only_superusers_get_in(self):
+        response = self._login(self.root.email, self.password)
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(response["Location"], "/admin/")
+        # A staff member who is not a superuser is refused at the login form.
+        self.assertEqual(self._login(self.staff.email, self.password).status_code, 200)
+
+    def test_sign_in_attempts_are_capped_per_email(self):
+        with self.settings(ADMIN_LOGIN_MAX_ATTEMPTS=3):
+            for n in range(3):
+                self._login(self.root.email, "wrong", ip=f"198.51.100.{n}")
+            # The right password, from yet another IP, is still refused.
+            self.assertEqual(
+                self._login(self.root.email, self.password, ip="198.51.100.99").status_code, 200
+            )
+
+    def test_sign_in_attempts_are_capped_per_ip(self):
+        with self.settings(ADMIN_LOGIN_MAX_ATTEMPTS=3):
+            for n in range(3):
+                self._login(f"nobody{n}@admin-hardening.test", "wrong")
+            self.assertEqual(self._login(self.root.email, self.password).status_code, 200)
+            self.assertEqual(
+                self._login(self.root.email, self.password, ip="203.0.113.6").status_code, 302
+            )
+
+
+class SignInCookieTests(TestCase):
+    """The refresh cookie's __Host- name in production, read with the old
+    name as a fallback, and sign-out clearing the browser cache."""
+
+    def setUp(self):
+        from django.core.cache import cache
+
+        cache.clear()
+        self.addCleanup(cache.clear)
+        self.addCleanup(clear_tenant_context)
+        with platform_admin_context():
+            self.user = User.objects.create_superuser(
+                email="cookie@platform.test", password="Password123!"  # pragma: allowlist secret
+            )
+
+    def _with_production_name(self):
+        from unittest import mock
+
+        from apps.accounts import auth_views
+
+        patcher = mock.patch.object(auth_views, "REFRESH_COOKIE_NAME", "__Host-refresh_token")
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def test_old_cookie_name_still_signs_in_and_is_replaced(self):
+        from apps.accounts.tokens import issue_tokens
+
+        self._with_production_name()
+        _, refresh = issue_tokens(self.user)
+        client = Client()
+        client.cookies["refresh_token"] = str(refresh)
+        response = client.post("/api/v1/auth/refresh/", {}, content_type="application/json")
+        self.assertEqual(response.status_code, 200)
+        new_cookie = response.cookies["__Host-refresh_token"]
+        self.assertTrue(new_cookie["httponly"])
+        self.assertEqual(new_cookie["path"], "/")
+        # The old cookie is cleared, so only the __Host- one remains.
+        self.assertEqual(response.cookies["refresh_token"].value, "")
+
+    def test_sign_out_clears_both_cookies_and_the_cache(self):
+        from apps.accounts.tokens import issue_tokens
+
+        self._with_production_name()
+        _, refresh = issue_tokens(self.user)
+        client = Client()
+        client.cookies["__Host-refresh_token"] = str(refresh)
+        response = client.post("/api/v1/auth/logout/", {}, content_type="application/json")
+        self.assertEqual(response.status_code, 205)
+        self.assertEqual(response["Clear-Site-Data"], '"cache"')
+        self.assertEqual(response.cookies["__Host-refresh_token"].value, "")
+        self.assertEqual(response.cookies["refresh_token"].value, "")
+
+
 class AuditLogApiTests(APITestCase):
     """docs/09-SECURITY-COMPLIANCE.md §9.4 — Super Admin sees every
     organization's trail; Org Admin and Auditor only their own organization's;

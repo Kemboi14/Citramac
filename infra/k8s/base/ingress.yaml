@@ -2,6 +2,10 @@
 # §12.3. `host` and the cert-manager cluster-issuer are patched per
 # environment in overlays/*/kustomization.yaml (different domains for
 # dev/staging/production).
+#
+# There is deliberately no /admin route: the Django admin lives at a hidden
+# path under /api/ (DJANGO_ADMIN_URL, backend/config/settings/base.py), so
+# /admin/ is just the web app's own "not found" screen.
 apiVersion: networking.k8s.io/v1
 kind: Ingress
 metadata:
@@ -20,13 +24,6 @@ spec:
       http:
         paths:
           - path: /api
-            pathType: Prefix
-            backend:
-              service:
-                name: citramac-backend
-                port:
-                  number: 8000
-          - path: /admin
             pathType: Prefix
             backend:
               service:

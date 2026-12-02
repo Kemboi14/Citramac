@@ -4,6 +4,8 @@ import { Navigate, Route, Routes } from "react-router-dom";
 import { ActivationPage } from "./auth/ActivationPage";
 import { ForgotPasswordPage } from "./auth/ForgotPasswordPage";
 import { LoginPage } from "./auth/LoginPage";
+import { CookieNotice } from "./legal/CookieNotice";
+import { CookiesPage } from "./legal/CookiesPage";
 import { ProtectedRoute, RootRedirect } from "./auth/ProtectedRoute";
 
 // Named-export equivalent of React.lazy (which only accepts a default
@@ -335,6 +337,7 @@ function App() {
         <Route path="/login" element={<LoginPage />} />
         <Route path="/activate" element={<ActivationPage />} />
         <Route path="/forgot-password" element={<ForgotPasswordPage />} />
+        <Route path="/cookies" element={<CookiesPage />} />
 
         <Route path="/" element={<RootRedirect />} />
 
@@ -518,6 +521,7 @@ function App() {
 
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
+      <CookieNotice />
     </Suspense>
   );
 }
