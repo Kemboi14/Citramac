@@ -21,6 +21,7 @@ import {
   Mail,
   MessageCircleHeart,
   MessageSquare,
+  MessageSquareText,
   MessagesSquare,
   Network,
   PackagePlus,
@@ -80,6 +81,7 @@ export const SUPER_ADMIN_NAV: NavGroup[] = [
       { label: "DHA / SHA Integration", to: "/super-admin/hie-settings", icon: PlugZap },
       { label: "Theme & Colors", to: "/super-admin/theme", icon: Palette },
       { label: "Service Catalogue", to: "/super-admin/service-catalogue", icon: ListChecks },
+      { label: "User Feedback", to: "/super-admin/feedback", icon: MessageSquareText },
     ],
   },
   {

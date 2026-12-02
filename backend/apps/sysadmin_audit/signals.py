@@ -46,6 +46,8 @@ CLINICAL_CONTENT_FIELDS = {
 # only a hash of it (owner's decision 2026-12-01).
 MODEL_CONTENT_FIELDS = {
     "notifications.notification": {"title", "body", "subject_label"},
+    # Free text; staff may mention a client despite the form asking them not to.
+    "tenancy.platformfeedback": {"works_well", "needs_improvement", "follow_up"},
 }
 
 

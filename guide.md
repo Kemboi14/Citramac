@@ -2137,3 +2137,29 @@ Not clinical data; no FHIR resource (a notice points at the existing `Task` / `C
 Reversibility: cheap. Two additive fields; existing notices keep their text. Still open: the legacy
 `notify_supervisors_of_risk` task (no caller since the v3 MSE screen was retired) names the risk in its
 text and links to a retired route.
+
+### 2026-12-02 — platform feedback from staff; one table for Super Admin
+
+On the owner's request: staff can tell the CITRAMAC team, honestly, what it is like to use the system.
+
+1. **Giving it.** Any organisation staff member opens **Give feedback** from their profile menu (clinical
+   workspace and Org Admin console). The form has name, role / designation, years of practice (0–70),
+   an overall rating (1–5 stars, required), and three boxes: what works well, what needs improvement, and recommendations or issues to follow
+   up. At least one box must be filled in. The name is the signed-in account and can't be typed, so
+   no one can give feedback in someone else's name. The role is filled in from their roles and can be
+   changed. The organisation and branch (working branch, else primary branch) come from the server.
+   The page asks people not to name or describe a client. Sending asks for confirmation in a
+   pop-up (Edit or Send); once sent, the form closes and a thank-you is shown. Past feedback is not
+   shown back to the sender.
+2. **Reading it.** Super Admin → **User Feedback** is one table of every organisation's and branch's
+   feedback, newest first: date, who gave it, organisation, branch and rating, with organisation and
+   branch filters, a search and paging (50 a page). Each entry opens on a page of its own
+   (`/super-admin/feedback/<id>`) with the full text.
+   Org Admins don't see it: it goes to the platform team.
+3. **Store.** `tenancy.PlatformFeedback` (migration `tenancy 0028`): RLS, append-only (database
+   trigger), never edited or deleted. `rating` (`tenancy 0029`) is null only on feedback sent
+   before ratings were asked. The audit trail keeps the three text boxes only as a hash
+   (`MODEL_CONTENT_FIELDS`), in case one mentions a client.
+
+Product feedback, not patient data: no FHIR resource, no `EpisodeOfCare` hook. No spreadsheet export
+(the free text could hold client details). Reversibility: cheap. Additive.

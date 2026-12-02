@@ -20,6 +20,7 @@ export function ConfirmDialog({
   title,
   children,
   confirmLabel,
+  cancelLabel = "Cancel",
   busyLabel = "Working…",
   tone = "primary",
   busy = false,
@@ -32,6 +33,7 @@ export function ConfirmDialog({
   title: string;
   children: ReactNode;
   confirmLabel: string;
+  cancelLabel?: string;
   busyLabel?: string;
   tone?: "primary" | "danger";
   busy?: boolean;
@@ -119,7 +121,7 @@ export function ConfirmDialog({
               disabled={busy}
               className="rounded-md border border-surface-border px-4 py-2 text-sm font-semibold text-ink-700 hover:bg-surface-bg disabled:opacity-60"
             >
-              Cancel
+              {cancelLabel}
             </button>
             <button
               type="button"

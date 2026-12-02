@@ -31,6 +31,7 @@ const PAGE_TITLES: Record<string, string> = {
   "/clinical/documents/generated/*": "Clinical Document",
   "/clinical/reports": "Reports & Analytics",
   "/clinical/profile": "My Profile",
+  "/clinical/feedback": "Give feedback",
   "/clinical/notifications": "Notifications",
   "/clinical/registry": "Client Registry",
   "/clinical/patient": "Client Workspace",
@@ -70,6 +71,7 @@ export function ClinicalWorkspaceShell() {
       searchPlaceholder="Search clients..."
       searchSlot={<GlobalClientSearch />}
       profilePath="/clinical/profile"
+      feedbackPath="/clinical/feedback"
       variant="brand"
       pageTitles={PAGE_TITLES}
       workspaceTitle="Clinical Workspace"

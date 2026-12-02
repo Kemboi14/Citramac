@@ -1103,3 +1103,39 @@ class SubscriptionStatement(TenantScopedModel):
 
     def __str__(self):
         return self.reference
+
+
+class PlatformFeedback(TenantScopedModel):
+    """
+    A staff member's feedback on using CITRAMAC (owner request 2026-12-02):
+    what works well, what needs improvement, and recommendations or issues to
+    follow up. Who gave it is the signed-in account, never typed, so feedback
+    can't be put in someone else's name; role and years of practice are as the
+    person states them. Organisation and branch are where it was given.
+
+    Never edited or deleted (database trigger, migration 0028). Super Admin
+    sees every organisation's in one table; staff see their own. Product
+    feedback, not patient data: no FHIR resource, no EpisodeOfCare hook.
+    """
+
+    branch = models.ForeignKey(
+        "tenancy.Branch", on_delete=models.PROTECT, null=True, blank=True, related_name="+"
+    )
+    submitted_by = models.ForeignKey(
+        "accounts.User", on_delete=models.PROTECT, related_name="platform_feedback"
+    )
+    name = models.CharField(max_length=301)
+    role_designation = models.CharField(max_length=200)
+    years_of_practice = models.PositiveSmallIntegerField()
+    # 1-5 stars, the person's overall rating of the system. Required on every
+    # new submission; null only on feedback given before ratings were asked.
+    rating = models.PositiveSmallIntegerField(null=True, blank=True)
+    works_well = models.TextField(blank=True)
+    needs_improvement = models.TextField(blank=True)
+    follow_up = models.TextField(blank=True)
+
+    class Meta(TenantScopedModel.Meta):
+        ordering = ["-created_at"]
+
+    def __str__(self):
+        return f"Feedback from {self.name}"
