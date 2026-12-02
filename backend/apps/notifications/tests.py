@@ -532,7 +532,9 @@ class EmailTemplateBrandingTests(SimpleTestCase):
                     message = mail.outbox[0].message()
                     self.assertIn('src="cid:citramac-emblem"', mail.outbox[0].alternatives[0][0])
                     self.assertEqual(message.get_content_subtype(), "related")
-                    images = [part for part in message.walk() if part.get_content_type() == "image/png"]
+                    images = [
+                        part for part in message.walk() if part.get_content_type() == "image/png"
+                    ]
                     self.assertEqual(len(images), 1)
                     self.assertEqual(images[0]["Content-ID"], "<citramac-emblem>")
 
