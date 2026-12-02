@@ -14,7 +14,6 @@ can fix its settings — see OrganizationEmailBackend.
 """
 
 from email.mime.image import MIMEImage
-from pathlib import Path
 
 import structlog
 from django.conf import settings
@@ -30,16 +29,15 @@ logger = structlog.get_logger(__name__)
 
 SMTP_BACKEND = "django.core.mail.backends.smtp.EmailBackend"
 
-# The emblem in the header of the invitation and MFA emails, sent inside the
-# email itself (Content-ID), never fetched from a server: mail clients block
-# remote images by default, and Gmail and Outlook drop `data:` images. It is
-# the platform icon Super Admin sets (Platform Branding), shrunk to a PNG;
-# the bundled CITRAMAC emblem is used when none is set or it can't be read
-# (an SVG, say, which mail clients don't show). Only templates that ask for it
-# with `cid:citramac-emblem` get it attached.
+# The emblem in invitation and MFA emails comes only from the platform icon
+# uploaded in Super Admin. It is sent inside the email (Content-ID), never
+# fetched remotely. No hard-coded fallback is embedded in the application.
 EMBLEM_CID = "citramac-emblem"
-EMBLEM_PATH = Path(__file__).resolve().parent / "assets" / "citramac-emblem.png"
 EMBLEM_PIXELS = 96
+EMBLEM_TEMPLATE_NAMES = {
+    "notifications/emails/invite_email.html",
+    "notifications/emails/otp_email.html",
+}
 
 
 def _platform_icon_png():
@@ -71,13 +69,15 @@ EMBLEM_DISPLAY_HEIGHT = 48
 
 
 def _emblem():
-    """(png_bytes, display_width, display_height): shown 48 px tall, its width
-    following the icon's own proportions so it is never squeezed."""
+    """(png_bytes, display_width, display_height) or None: shown 48 px tall,
+    with its width following the icon's proportions."""
     from io import BytesIO
 
     from PIL import Image
 
-    data = _platform_icon_png() or EMBLEM_PATH.read_bytes()
+    data = _platform_icon_png()
+    if not data:
+        return None
     width, height = Image.open(BytesIO(data)).size
     display_width = max(1, round(EMBLEM_DISPLAY_HEIGHT * width / height))
     return data, display_width, EMBLEM_DISPLAY_HEIGHT
@@ -146,14 +146,20 @@ def send_html_email(
         connection=connection,
         reply_to=reply_to or None,
     )
-    html = render_to_string(template_name, {**context, "subject": subject})
-    if f"cid:{EMBLEM_CID}" in html:
-        data, width, height = _emblem()
-        html = render_to_string(
-            template_name,
-            {**context, "subject": subject, "emblem_width": width, "emblem_height": height},
-        )
+    emblem = _emblem() if template_name in EMBLEM_TEMPLATE_NAMES else None
+    emblem_context = {}
+    if emblem:
+        data, width, height = emblem
+        emblem_context = {
+            "platform_emblem": True,
+            "emblem_width": width,
+            "emblem_height": height,
+        }
         _attach_emblem(email, data)
+    html = render_to_string(
+        template_name,
+        {**context, "subject": subject, **emblem_context},
+    )
     email.attach_alternative(html, "text/html")
     email.send()
 
