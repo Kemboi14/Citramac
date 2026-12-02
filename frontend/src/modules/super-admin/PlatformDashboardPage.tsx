@@ -11,11 +11,7 @@ import {
   type PlatformDashboardStats,
 } from "../../lib/organizationsApi";
 import { Link } from "react-router-dom";
-import {
-  getPlatformBranding,
-  uploadPlatformIcon,
-  uploadPlatformLogo,
-} from "../../lib/brandingApi";
+import { getPlatformBranding, uploadPlatformIcon, uploadPlatformLogo } from "../../lib/brandingApi";
 import { StatCard } from "../../components/StatCard";
 import { BarChart } from "../../components/charts/BarChart";
 import { DonutChart } from "../../components/charts/DonutChart";
