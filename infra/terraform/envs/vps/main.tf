@@ -25,6 +25,10 @@ terraform {
       source  = "hashicorp/helm"
       version = "~> 2.14"
     }
+    random = {
+      source  = "hashicorp/random"
+      version = "~> 3.6"
+    }
   }
 }
 
@@ -184,7 +188,93 @@ resource "kubernetes_secret" "backend" {
     HIE_API_CLIENT_ID            = var.hie_api_client_id
     HIE_API_CLIENT_SECRET        = var.hie_api_client_secret
     SHA_ACTIVE_COVERAGE_STATUSES = var.sha_active_coverage_statuses
-    DJANGO_ADMIN_URL             = var.django_admin_url
+    DJANGO_ADMIN_URL             = local.django_admin_url
     DJANGO_ADMIN_ALLOWED_IPS     = var.django_admin_allowed_ips
+  }
+}
+
+# ── Django admin path ───────────────────────────────────────────────────────
+# Generated once and kept in state; read it with
+#   terraform output -raw django_admin_url
+resource "random_password" "admin_path" {
+  length  = 24
+  special = false
+}
+
+locals {
+  django_admin_url = (
+    !var.django_admin_enabled ? "" :
+    var.django_admin_url != "" ? var.django_admin_url :
+    "api/${random_password.admin_path.result}/"
+  )
+}
+
+# ── Restart the backend when its Secret changes ─────────────────────────────
+# Pods read the Secret only at start. The fingerprint is a hash, so no secret
+# value is shown in the plan.
+resource "terraform_data" "backend_secret_rollout" {
+  triggers_replace = sha256(jsonencode(kubernetes_secret.backend.data))
+
+  provisioner "local-exec" {
+    interpreter = ["/bin/bash", "-c"]
+    environment = {
+      KUBECONFIG  = var.kubeconfig_path
+      NAMESPACE   = kubernetes_namespace.citramac.metadata[0].name
+      DEPLOYMENTS = join(" ", var.backend_deployments)
+    }
+    command = <<-EOT
+      set -euo pipefail
+      for d in $DEPLOYMENTS; do
+        if kubectl -n "$NAMESPACE" get "deployment/$d" >/dev/null 2>&1; then
+          kubectl -n "$NAMESPACE" rollout restart "deployment/$d"
+        fi
+      done
+      for d in $DEPLOYMENTS; do
+        if kubectl -n "$NAMESPACE" get "deployment/$d" >/dev/null 2>&1; then
+          kubectl -n "$NAMESPACE" rollout status "deployment/$d" --timeout=5m
+        fi
+      done
+    EOT
+  }
+}
+
+# ── Host nginx hardening ────────────────────────────────────────────────────
+# Written, tested with `nginx -t`, then reloaded. If the test fails (say the
+# host's nginx.conf already sets server_tokens), the previous file is put
+# back and the apply fails, so nginx is never left with a config it rejects.
+# A change replaces the file in place (backed up first); there is no
+# destroy-time removal, which would delete it before the new one is tested.
+# To drop it: manage_host_nginx = false, then delete the file and reload nginx.
+locals {
+  host_nginx_snippet = <<-EOT
+    # Managed by Terraform (infra/terraform/envs/vps). Do not edit here.
+    # No nginx version in the Server header or on error pages.
+    server_tokens off;
+  EOT
+}
+
+resource "terraform_data" "host_nginx_hardening" {
+  count            = var.manage_host_nginx ? 1 : 0
+  triggers_replace = [var.host_nginx_snippet_path, local.host_nginx_snippet]
+
+  provisioner "local-exec" {
+    interpreter = ["/bin/bash", "-c"]
+    environment = {
+      SNIPPET = var.host_nginx_snippet_path
+      CONTENT = local.host_nginx_snippet
+    }
+    command = <<-EOT
+      set -euo pipefail
+      backup=""
+      if [[ -e $SNIPPET ]]; then backup=$(mktemp); cp -p "$SNIPPET" "$backup"; fi
+      printf '%s' "$CONTENT" > "$SNIPPET.tmp" && chmod 0644 "$SNIPPET.tmp" && mv "$SNIPPET.tmp" "$SNIPPET"
+      if ! nginx -t 2>&1; then
+        if [[ -n $backup ]]; then mv "$backup" "$SNIPPET"; else rm -f "$SNIPPET"; fi
+        echo "nginx -t failed with $SNIPPET; restored the previous state" >&2
+        exit 1
+      fi
+      [[ -n $backup ]] && rm -f "$backup"
+      systemctl reload nginx
+    EOT
   }
 }
