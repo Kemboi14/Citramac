@@ -11,7 +11,11 @@ import {
   type PlatformDashboardStats,
 } from "../../lib/organizationsApi";
 import { Link } from "react-router-dom";
-import { getPlatformBranding, uploadPlatformIcon, uploadPlatformLogo } from "../../lib/brandingApi";
+import {
+  getPlatformBranding,
+  uploadPlatformIcon,
+  uploadPlatformLogo,
+} from "../../lib/brandingApi";
 import { StatCard } from "../../components/StatCard";
 import { BarChart } from "../../components/charts/BarChart";
 import { DonutChart } from "../../components/charts/DonutChart";
@@ -57,7 +61,8 @@ function PlatformBrandingCard() {
     }
     setUploading(kind);
     try {
-      await (kind === "icon" ? uploadPlatformIcon : uploadPlatformLogo)(accessToken, file);
+      if (kind === "icon") await uploadPlatformIcon(accessToken, file);
+      else await uploadPlatformLogo(accessToken, file);
       window.location.reload();
     } catch (err) {
       setError(
@@ -121,8 +126,8 @@ function PlatformBrandingCard() {
         <div className="flex-1">
           <div className="font-display text-sm font-semibold text-ink-900">Platform Icon</div>
           <p className="text-xs text-ink-500">
-            A square mark shown only in the platform console&rsquo;s sidebar, in white on green.
-            Organisations never see it. Use a square image with a transparent background.
+            A square mark for the platform console and embedded in invitation and MFA emails.
+            Organisations never see it in their own sidebar. Use a square transparent image.
           </p>
         </div>
         <input

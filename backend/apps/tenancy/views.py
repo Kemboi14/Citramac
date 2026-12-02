@@ -381,7 +381,8 @@ class PlatformBrandingView(APIView):
         return Response(PlatformBrandingSerializer(branding, context={"request": request}).data)
 
     def post(self, request):
-        # `icon` (platform console sidebar only) or `logo` (everywhere else).
+        # `icon` is the Super Admin mark used in platform emails and the
+        # platform console; `logo` is the full public platform mark.
         field = "icon" if "icon" in request.FILES else "logo"
         upload, error_response = _validate_logo_upload(request, field)
         if error_response:
