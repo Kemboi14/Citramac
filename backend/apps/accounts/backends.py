@@ -1,9 +1,35 @@
+import structlog
+from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.contrib.auth.backends import ModelBackend
 
 from apps.tenancy.context import platform_admin_context, set_tenant_context
 
 UserModel = get_user_model()
+logger = structlog.get_logger(__name__)
+
+
+def _admin_login_allowed(request, username):
+    """
+    The admin sign-in (the only caller of this backend) has no OTP, so
+    password guessing is capped per client IP and per email address:
+    ADMIN_LOGIN_MAX_ATTEMPTS tries in ADMIN_LOGIN_WINDOW_SECONDS. Every
+    attempt counts, so a correct password does not reset the count.
+    """
+    from apps.sysadmin_audit.middleware import get_client_ip
+
+    from .throttling import RateLimitExceeded, enforce_rate_limit
+
+    attempts = settings.ADMIN_LOGIN_MAX_ATTEMPTS
+    window = settings.ADMIN_LOGIN_WINDOW_SECONDS
+    client_ip = get_client_ip(request) if request is not None else None
+    try:
+        enforce_rate_limit(f"admin-login-ip:{client_ip}", attempts, window)
+        enforce_rate_limit(f"admin-login-email:{username.strip().lower()}", attempts, window)
+    except RateLimitExceeded:
+        logger.warning("admin_login_rate_limited", client_ip=client_ip)
+        return False
+    return True
 
 
 class TenantAwareModelBackend(ModelBackend):
@@ -39,6 +65,8 @@ class TenantAwareModelBackend(ModelBackend):
         if username is None:
             username = kwargs.get(UserModel.USERNAME_FIELD)
         if username is None or password is None:
+            return None
+        if not _admin_login_allowed(request, username):
             return None
         with platform_admin_context():
             try:

@@ -13,6 +13,11 @@ nonce-based CSP is a further hardening step once those two callers are
 audited, not something to fake as "done" here.
 """
 
+import ipaddress
+
+from django.conf import settings
+from django.http import HttpResponseNotFound
+
 CONTENT_SECURITY_POLICY = (
     "default-src 'self'; "
     "script-src 'self' 'unsafe-inline'; "
@@ -21,8 +26,17 @@ CONTENT_SECURITY_POLICY = (
     "font-src 'self' data:; "
     "connect-src 'self'; "
     "frame-ancestors 'none'; "
+    "form-action 'self'; "
     "object-src 'none'; "
     "base-uri 'self'"
+)
+
+# Browser features this app never uses are switched off for every page.
+# (The SPA's own copy is in frontend/nginx.conf; keep the two in step.)
+PERMISSIONS_POLICY = (
+    "accelerometer=(), autoplay=(), camera=(), display-capture=(), "
+    "geolocation=(), gyroscope=(), magnetometer=(), microphone=(), "
+    "midi=(), payment=(), usb=(), interest-cohort=()"
 )
 
 
@@ -34,5 +48,51 @@ class SecurityHeadersMiddleware:
         response = self.get_response(request)
         response.setdefault("Content-Security-Policy", CONTENT_SECURITY_POLICY)
         response.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
-        response.setdefault("Permissions-Policy", "geolocation=(), microphone=(), camera=()")
+        response.setdefault("Permissions-Policy", PERMISSIONS_POLICY)
+        response.setdefault("X-Permitted-Cross-Domain-Policies", "none")
+        response.setdefault("Cross-Origin-Resource-Policy", "same-site")
+        if request.path.startswith("/api/") or _is_admin_path(request.path):
+            # API responses and admin pages carry personal data: never cache
+            # them in a shared or browser cache unless a view says otherwise.
+            response.setdefault("Cache-Control", "no-store")
         return response
+
+
+def _is_admin_path(path):
+    admin_url = getattr(settings, "ADMIN_URL", "")
+    return bool(admin_url) and path.startswith(f"/{admin_url}")
+
+
+def _admin_networks():
+    networks = []
+    for entry in getattr(settings, "ADMIN_ALLOWED_IPS", []):
+        try:
+            networks.append(ipaddress.ip_network(entry.strip(), strict=False))
+        except ValueError:
+            continue  # a typo must not open the admin to everyone; it matches nothing
+    return networks
+
+
+class AdminAccessMiddleware:
+    """
+    Answers 404 for the admin path to any client outside
+    DJANGO_ADMIN_ALLOWED_IPS (when that is set), so the admin cannot be
+    found, let alone guessed at, from elsewhere. The client IP is the one
+    our own proxies recorded (TRUSTED_PROXY_COUNT), not a header the
+    client chose.
+    """
+
+    def __init__(self, get_response):
+        self.get_response = get_response
+
+    def __call__(self, request):
+        if _is_admin_path(request.path) and getattr(settings, "ADMIN_ALLOWED_IPS", []):
+            from apps.sysadmin_audit.middleware import get_client_ip
+
+            try:
+                client = ipaddress.ip_address(get_client_ip(request) or "")
+            except ValueError:
+                client = None
+            if client is None or not any(client in net for net in _admin_networks()):
+                return HttpResponseNotFound()
+        return self.get_response(request)

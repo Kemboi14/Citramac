@@ -32,3 +32,8 @@ hie_api_client_id     = ""
 hie_api_client_secret = "" # pragma: allowlist secret
 # Comma-separated; only from a confirmed UAT eligibility response.
 sha_active_coverage_statuses = ""
+
+# Django admin: hidden path (must start with api/) or "" for no admin, and
+# optionally the only IPs/CIDRs that may reach it (comma-separated).
+django_admin_url         = "" # e.g. api/<random string>/
+django_admin_allowed_ips = "" # e.g. 203.0.113.10,198.51.100.0/24

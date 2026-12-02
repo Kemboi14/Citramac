@@ -88,6 +88,54 @@ resource "helm_release" "ingress_nginx" {
     name  = "controller.config.use-forwarded-headers"
     value = "true"
   }
+
+  # Edge hardening for every response that leaves the cluster (YAML values,
+  # not `set`, because Helm --set splits on the commas these values contain):
+  #   server-tokens: no nginx version in headers or error pages
+  #   hide-headers: drop upstream headers that only fingerprint the stack
+  #     (gunicorn's Server, any X-Powered-By)
+  #   add-headers: the ConfigMap below, set on every response — ingress-nginx
+  #     uses more_set_headers, so one consistent value replaces whatever the
+  #     upstream sent rather than duplicating it
+  #   allow-snippet-annotations: no raw nginx config from Ingress annotations
+  #     (anyone who can write an Ingress could otherwise read other secrets)
+  #   annotations-risk-level: only Medium-or-lower risk annotations accepted
+  values = [yamlencode({
+    controller = {
+      config = {
+        "server-tokens"             = "false"
+        "hide-headers"              = "Server,X-Powered-By"
+        "add-headers"               = "ingress-nginx/citramac-security-headers"
+        "allow-snippet-annotations" = "false"
+        "annotations-risk-level"    = "Medium"
+        "limit-req-status-code"     = "429"
+        "limit-conn-status-code"    = "429"
+      }
+    }
+  })]
+}
+
+# Response headers added by ingress-nginx (add-headers above) to the app,
+# the API and the admin alike. Page-specific policy (Content-Security-Policy,
+# X-Frame-Options) stays with each upstream: frontend/security-headers.conf
+# for the web app, backend/config/middleware.py for the API and admin.
+# TLS ends at the host nginx in front of this cluster; HSTS is still set here
+# so it reaches the browser on every HTTPS response whatever the upstream.
+resource "kubernetes_config_map" "ingress_security_headers" {
+  metadata {
+    name      = "citramac-security-headers"
+    namespace = "ingress-nginx"
+  }
+
+  data = {
+    "Strict-Transport-Security"         = "max-age=${var.hsts_max_age_seconds}; includeSubDomains"
+    "X-Content-Type-Options"            = "nosniff"
+    "Referrer-Policy"                   = "strict-origin-when-cross-origin"
+    "X-Permitted-Cross-Domain-Policies" = "none"
+    "Cross-Origin-Opener-Policy"        = "same-origin"
+  }
+
+  depends_on = [helm_release.ingress_nginx]
 }
 
 data "kubernetes_service" "ingress_nginx_controller" {
@@ -136,5 +184,7 @@ resource "kubernetes_secret" "backend" {
     HIE_API_CLIENT_ID            = var.hie_api_client_id
     HIE_API_CLIENT_SECRET        = var.hie_api_client_secret
     SHA_ACTIVE_COVERAGE_STATUSES = var.sha_active_coverage_statuses
+    DJANGO_ADMIN_URL             = var.django_admin_url
+    DJANGO_ADMIN_ALLOWED_IPS     = var.django_admin_allowed_ips
   }
 }

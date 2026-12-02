@@ -1,3 +1,5 @@
+from django.core.exceptions import ImproperlyConfigured
+
 from .base import *  # noqa: F401,F403
 
 DEBUG = False
@@ -25,6 +27,21 @@ ALERT_ON_DEFAULT_SECRETS = True
 # (base.py defaults EMAIL_HOST to "localhost", so check the raw env var here.)
 if not env("EMAIL_HOST", default=""):  # noqa: F405
     EMAIL_BACKEND = "apps.notifications.backends.NoSmtpEmailBackend"
+
+# No admin unless DJANGO_ADMIN_URL names its (unguessable) path; see base.py.
+ADMIN_URL = env("DJANGO_ADMIN_URL", default="").strip("/")  # noqa: F405
+ADMIN_URL = f"{ADMIN_URL}/" if ADMIN_URL else ""
+if ADMIN_URL == "admin/":
+    raise ImproperlyConfigured(
+        "DJANGO_ADMIN_URL must not be the well-known admin/ in production; "
+        "use api/<random string>/ or leave it unset to turn the admin off."
+    )
+
+# "__Host-" cookies are refused by browsers unless Secure, path=/ and
+# host-only, so they cannot be set or overwritten by a sibling subdomain.
+SESSION_COOKIE_NAME = "__Host-sessionid"
+CSRF_COOKIE_NAME = "__Host-csrftoken"
+REFRESH_COOKIE_NAME = "__Host-refresh_token"
 
 # The API schema and Swagger UI describe every endpoint: staff (Django admin
 # users) only in production.

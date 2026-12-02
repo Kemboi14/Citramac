@@ -118,6 +118,8 @@ MIDDLEWARE = [
     "django.middleware.security.SecurityMiddleware",
     # CSP/Referrer-Policy/Permissions-Policy — docs/09-SECURITY-COMPLIANCE.md §9.7.
     "config.middleware.SecurityHeadersMiddleware",
+    # 404 for the admin outside DJANGO_ADMIN_ALLOWED_IPS (see ADMIN_URL below).
+    "config.middleware.AdminAccessMiddleware",
     "corsheaders.middleware.CorsMiddleware",
     "django.contrib.sessions.middleware.SessionMiddleware",
     "django.middleware.common.CommonMiddleware",
@@ -465,6 +467,36 @@ FRONTEND_URL = env("FRONTEND_URL", default="http://localhost:5173")
 # (config/settings/staging.py, production.py) since it doesn't apply over
 # the plain-http dev server.
 SECURE_CONTENT_TYPE_NOSNIFF = True
+
+# ── Django admin ──────────────────────────────────────────────────────────
+# The admin is a session login with no OTP, and it works across every
+# organisation's data, so it is not left at the well-known /admin/.
+# DJANGO_ADMIN_URL is its path ("" turns it off). The ingress only sends
+# /api/ to the backend, so in a deployment the path starts with "api/", e.g.
+# "api/<random string>/" (python -c "import secrets; print(secrets.token_urlsafe(18))").
+# production.py turns it off unless the variable is set.
+ADMIN_URL = env("DJANGO_ADMIN_URL", default="admin/").strip("/")
+ADMIN_URL = f"{ADMIN_URL}/" if ADMIN_URL else ""
+# Client IPs or networks (CIDR) allowed to reach the admin; empty = any.
+# Anyone else gets a plain 404, as if the admin were not there.
+# (config.middleware.AdminAccessMiddleware; client IP per TRUSTED_PROXY_COUNT.)
+ADMIN_ALLOWED_IPS = env.list("DJANGO_ADMIN_ALLOWED_IPS", default=[])
+# Failed-or-not admin sign-in attempts allowed per client IP and per email
+# address in ADMIN_LOGIN_WINDOW_SECONDS (apps.accounts.backends).
+ADMIN_LOGIN_MAX_ATTEMPTS = env.int("DJANGO_ADMIN_LOGIN_MAX_ATTEMPTS", default=5)
+ADMIN_LOGIN_WINDOW_SECONDS = env.int("DJANGO_ADMIN_LOGIN_WINDOW_SECONDS", default=900)
+
+# The session cookie is used only by the admin (the app itself signs in with
+# JWTs): keep admin sessions short and never JavaScript-readable.
+SESSION_COOKIE_HTTPONLY = True
+SESSION_COOKIE_SAMESITE = "Strict"
+SESSION_COOKIE_AGE = env.int("DJANGO_SESSION_COOKIE_AGE", default=60 * 60)
+SESSION_EXPIRE_AT_BROWSER_CLOSE = True
+CSRF_COOKIE_HTTPONLY = True
+CSRF_COOKIE_SAMESITE = "Strict"
+
+# Name of the httpOnly sign-in (JWT refresh) cookie, apps.accounts.auth_views.
+REFRESH_COOKIE_NAME = "refresh_token"
 
 # ── DHA/SHA interoperability ──────────────────────────────────────────────
 # One middleware serves the registries, eligibility, claims, consent and the
