@@ -13,6 +13,9 @@ SMTP with the platform's From: address, and the failure is logged so the org
 can fix its settings — see OrganizationEmailBackend.
 """
 
+from email.mime.image import MIMEImage
+from pathlib import Path
+
 import structlog
 from django.conf import settings
 from django.core.mail import EmailMultiAlternatives, get_connection
@@ -26,6 +29,66 @@ from .backends import smtp_not_configured
 logger = structlog.get_logger(__name__)
 
 SMTP_BACKEND = "django.core.mail.backends.smtp.EmailBackend"
+
+# The emblem in the header of the invitation and MFA emails, sent inside the
+# email itself (Content-ID), never fetched from a server: mail clients block
+# remote images by default, and Gmail and Outlook drop `data:` images. It is
+# the platform icon Super Admin sets (Platform Branding), shrunk to a PNG;
+# the bundled CITRAMAC emblem is used when none is set or it can't be read
+# (an SVG, say, which mail clients don't show). Only templates that ask for it
+# with `cid:citramac-emblem` get it attached.
+EMBLEM_CID = "citramac-emblem"
+EMBLEM_PATH = Path(__file__).resolve().parent / "assets" / "citramac-emblem.png"
+EMBLEM_PIXELS = 96
+
+
+def _platform_icon_png():
+    from io import BytesIO
+
+    from PIL import Image
+
+    from apps.tenancy.models import PlatformBranding
+
+    try:
+        branding = PlatformBranding.get_solo()
+        if not branding.icon:
+            return None
+        with branding.icon.open("rb") as handle:
+            image = Image.open(handle)
+            image.load()
+        image.thumbnail((EMBLEM_PIXELS, EMBLEM_PIXELS))
+        if image.mode not in ("RGB", "RGBA"):
+            image = image.convert("RGBA")
+        out = BytesIO()
+        image.save(out, format="PNG", optimize=True)
+        return out.getvalue()
+    except Exception as exc:  # noqa: BLE001 - an unreadable icon must never stop an OTP email
+        logger.warning("platform_icon_unusable_in_email", error=str(exc)[:200])
+        return None
+
+
+EMBLEM_DISPLAY_HEIGHT = 48
+
+
+def _emblem():
+    """(png_bytes, display_width, display_height): shown 48 px tall, its width
+    following the icon's own proportions so it is never squeezed."""
+    from io import BytesIO
+
+    from PIL import Image
+
+    data = _platform_icon_png() or EMBLEM_PATH.read_bytes()
+    width, height = Image.open(BytesIO(data)).size
+    display_width = max(1, round(EMBLEM_DISPLAY_HEIGHT * width / height))
+    return data, display_width, EMBLEM_DISPLAY_HEIGHT
+
+
+def _attach_emblem(email, data):
+    image = MIMEImage(data, _subtype="png")
+    image.add_header("Content-ID", f"<{EMBLEM_CID}>")
+    image.add_header("Content-Disposition", "inline", filename="citramac-emblem.png")
+    email.mixed_subtype = "related"
+    email.attach(image)
 
 
 class OrganizationEmailBackend(SMTPEmailBackend):
@@ -83,9 +146,15 @@ def send_html_email(
         connection=connection,
         reply_to=reply_to or None,
     )
-    email.attach_alternative(
-        render_to_string(template_name, {**context, "subject": subject}), "text/html"
-    )
+    html = render_to_string(template_name, {**context, "subject": subject})
+    if f"cid:{EMBLEM_CID}" in html:
+        data, width, height = _emblem()
+        html = render_to_string(
+            template_name,
+            {**context, "subject": subject, "emblem_width": width, "emblem_height": height},
+        )
+        _attach_emblem(email, data)
+    email.attach_alternative(html, "text/html")
     email.send()
 
 
