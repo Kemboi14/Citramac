@@ -1,6 +1,7 @@
 from django.urls import include, path
 from rest_framework.routers import DefaultRouter
 
+from .feedback import MyFeedbackView, PlatformFeedbackDetailView, PlatformFeedbackListView
 from .views import (
     BranchFacilityRegistryView,
     BranchRegulatoryFilesView,
@@ -48,6 +49,13 @@ router.register(r"subscription-plans", SubscriptionPlanViewSet, basename="subscr
 router.register(r"subscriptions", SubscriptionViewSet, basename="subscription")
 
 urlpatterns = [
+    path("feedback/", MyFeedbackView.as_view(), name="platform-feedback-mine"),
+    path("feedback/all/", PlatformFeedbackListView.as_view(), name="platform-feedback-all"),
+    path(
+        "feedback/all/<uuid:pk>/",
+        PlatformFeedbackDetailView.as_view(),
+        name="platform-feedback-detail",
+    ),
     path("organizations/", OrganizationListCreateView.as_view(), name="platform-organizations"),
     path(
         "organizations/<uuid:pk>/",

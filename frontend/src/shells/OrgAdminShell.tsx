@@ -23,6 +23,7 @@ export function OrgAdminShell() {
       userRole={isAuditor ? "Auditor" : "Org Admin"}
       searchPlaceholder="Search clients, staff, wards…"
       profilePath={isAuditor ? "/org-admin/audit-log" : "/org-admin/profile"}
+      feedbackPath="/org-admin/feedback"
       topbarRight={
         <TopbarActions pill={<OrgBranchPill />} notificationsPath="/org-admin/notifications" />
       }

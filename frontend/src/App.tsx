@@ -26,6 +26,15 @@ const OrgAdminShell = lazyNamed(() => import("./shells/OrgAdminShell"), "OrgAdmi
 const SuperAdminShell = lazyNamed(() => import("./shells/SuperAdminShell"), "SuperAdminShell");
 
 const MyProfilePage = lazyNamed(() => import("./modules/MyProfilePage"), "MyProfilePage");
+const FeedbackPage = lazyNamed(() => import("./modules/FeedbackPage"), "FeedbackPage");
+const PlatformFeedbackPage = lazyNamed(
+  () => import("./modules/super-admin/PlatformFeedbackPage"),
+  "PlatformFeedbackPage",
+);
+const PlatformFeedbackDetailPage = lazyNamed(
+  () => import("./modules/super-admin/PlatformFeedbackDetailPage"),
+  "PlatformFeedbackDetailPage",
+);
 const NotificationsPage = lazyNamed(
   () => import("./modules/NotificationsPage"),
   "NotificationsPage",
@@ -342,6 +351,8 @@ function App() {
             <Route path="hie-settings" element={<PlatformHieSettingsPage />} />
             <Route path="theme" element={<PlatformThemePage />} />
             <Route path="service-catalogue" element={<ServiceCataloguePage />} />
+            <Route path="feedback" element={<PlatformFeedbackPage />} />
+            <Route path="feedback/:id" element={<PlatformFeedbackDetailPage />} />
             <Route path="roles" element={<GlobalRolesPage />} />
             <Route path="audit-log" element={<AuditLogPage />} />
             <Route path="security-dashboard" element={<SecurityDashboardPage />} />
@@ -362,6 +373,7 @@ function App() {
           <Route path="/org-admin" element={<OrgAdminShell />}>
             <Route path="audit-log" element={<OrgAuditLogPage />} />
             <Route path="download-requests" element={<DownloadRequestsPage />} />
+            <Route path="feedback" element={<FeedbackPage />} />
             <Route element={<ProtectedRoute allowedRoles={["Org Admin"]} />}>
               <Route index element={<OrgDashboardPage />} />
               <Route path="wards" element={<WardBedManagementPage />} />
@@ -493,6 +505,7 @@ function App() {
             <Route path="mhp/supervision/:id" element={<SupervisionRequestDetailPage />} />
             <Route path="mhp/nacada" element={<NacadaReportPage />} />
             <Route path="profile" element={<MyProfilePage />} />
+            <Route path="feedback" element={<FeedbackPage />} />
             <Route path="notifications" element={<NotificationsPage showDecisionInbox />} />
 
             {/*

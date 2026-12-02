@@ -1,6 +1,15 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Link, NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
-import { ChevronDown, LogOut, Menu, Moon, Search, Sun, UserRound } from "lucide-react";
+import {
+  ChevronDown,
+  LogOut,
+  Menu,
+  MessageSquareText,
+  Moon,
+  Search,
+  Sun,
+  UserRound,
+} from "lucide-react";
 import { ErrorBoundary } from "../components/ErrorBoundary";
 import { useDialogA11y } from "../components/useDialogA11y";
 import { usePatientContext } from "../clinical/usePatientContext";
@@ -72,6 +81,7 @@ export function AppShell({
   topbarRight,
   searchPlaceholder,
   profilePath,
+  feedbackPath,
   variant = "default",
   usePlatformIcon = false,
   pageTitles,
@@ -90,6 +100,8 @@ export function AppShell({
   /** Portal-relative route to this shell's "My Profile" page — every
    * portal gets one so every user, any role, can set their own avatar. */
   profilePath: string;
+  /** "Give feedback" in the profile menu; omitted where feedback isn't given (Super Admin). */
+  feedbackPath?: string;
   /** "brand" — the clinical workspace's topbar: light like the other shells, but
    * carrying the workspace name, a working search slot and a light/dark toggle. */
   variant?: "default" | "brand";
@@ -475,6 +487,16 @@ export function AppShell({
                 <UserRound className="h-4 w-4 text-ink-400" />
                 My Profile
               </Link>
+              {feedbackPath && (
+                <Link
+                  to={feedbackPath}
+                  onClick={() => setProfileMenuOpen(false)}
+                  className="flex items-center gap-2.5 px-3.5 py-2.5 text-[12.5px] font-medium text-ink-700 hover:bg-surface-bg"
+                >
+                  <MessageSquareText className="h-4 w-4 text-ink-400" />
+                  Give feedback
+                </Link>
+              )}
               <button
                 type="button"
                 onClick={handleLogout}
