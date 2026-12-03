@@ -1,0 +1,78 @@
+{
+  "resourceType": "Bundle",
+  "id": "e3b7caa1-0e84-46cb-9bef-60c20b7322ab",
+  "type": "collection",
+  "entry": [
+    {
+      "fullUrl": "urn:uuid:63957296-c3a3-4bb5-84cb-a50501d27a1a",
+      "resource": {
+        "resourceType": "Patient",
+        "id": "63957296-c3a3-4bb5-84cb-a50501d27a1a",
+        "name": [
+          {
+            "family": "Wanjiru",
+            "given": [
+              "Grace"
+            ]
+          }
+        ],
+        "gender": "female",
+        "birthDate": "1988-04-12"
+      }
+    },
+    {
+      "fullUrl": "urn:uuid:1202de57-9a6a-4352-a023-2d8a00a0d422",
+      "resource": {
+        "resourceType": "AllergyIntolerance",
+        "id": "1202de57-9a6a-4352-a023-2d8a00a0d422",
+        "clinicalStatus": {
+          "coding": [
+            {
+              "system": "http://terminology.hl7.org/CodeSystem/allergyintolerance-clinical",
+              "code": "active"
+            }
+          ]
+        },
+        "verificationStatus": {
+          "coding": [
+            {
+              "system": "http://terminology.hl7.org/CodeSystem/allergyintolerance-verification",
+              "code": "confirmed"
+            }
+          ]
+        },
+        "code": {
+          "coding": [
+            {
+              "system": "https://fhir.dha.go.ke/terminology/CodeSystem/active-components-cs",
+              "version": "1.0.0",
+              "code": "AC10678",
+              "display": "Amoxicillin"
+            }
+          ],
+          "text": "Amoxicillin"
+        },
+        "patient": {
+          "reference": "urn:uuid:63957296-c3a3-4bb5-84cb-a50501d27a1a"
+        },
+        "recordedDate": "2026-12-02T09:40:00+03:00",
+        "reaction": [
+          {
+            "manifestation": [
+              {
+                "coding": [
+                  {
+                    "system": "https://fhir.dha.go.ke/terminology/CodeSystem/manifestation-cs",
+                    "code": "ANAPHYLAXIS",
+                    "display": "Anaphylaxis"
+                  }
+                ],
+                "text": "Throat swelling and collapse after a dose in 2019"
+              }
+            ]
+          }
+        ]
+      }
+    }
+  ]
+}
