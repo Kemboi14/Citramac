@@ -197,56 +197,76 @@ def apply_event(event):
     return _finish(event, org, outcome)
 
 
+def _facility_mismatch(event, visit):
+    """A callback naming a facility other than the record's branch is not acted
+    on: a callback is matched by claim number or consent token alone, and must
+    not be able to touch another facility's records (review 2026-12-03)."""
+    branch = getattr(visit, "branch", None) if visit is not None else None
+    held = getattr(branch, "sha_fr_code", "") or ""
+    if event.facility_fr_code and held and event.facility_fr_code != held:
+        return (
+            f"Facility {event.facility_fr_code} does not match this record's facility; not applied."
+        )
+    return ""
+
+
+# A callback is a notice that something changed, never the change itself: its
+# to_state is not written. The entity is read back from the HIE, the source of
+# truth, so a forged or replayed callback can at most cause a re-read
+# (security review 2026-12-03; the guide's own rule for out-of-order events,
+# applied to every event).
+
+
 def _apply_claim(event, claim):
     from . import sha_claims
 
-    held = claim.sha_visit.payer_workflow_state if claim.sha_visit else ""
-    if held and event.from_state and event.from_state != held:
-        # Missed or out-of-order transition — read the claim back instead.
-        try:
-            sha_claims.refresh_payer_status(claim)
-        except ShaError as exc:
-            return f"from_state {event.from_state} ≠ held {held}; re-read failed: {exc.message}"
-        return f"from_state {event.from_state} ≠ held {held}; re-read the claim from the HIE."
-    note = str(event.payload.get("notes") or "")
-    sha_claims.apply_payer_state(claim, event.to_state, None, note)
-    return f"Claim {claim.claim_number}: {event.to_state}"
+    mismatch = _facility_mismatch(event, claim.sha_visit)
+    if mismatch:
+        return mismatch
+    try:
+        sha_claims.refresh_payer_status(claim)
+    except ShaError as exc:
+        return f"Callback said {event.to_state}; re-read failed: {exc.message}"
+    claim.refresh_from_db()
+    return f"Claim {claim.claim_number}: callback said {event.to_state}; HIE now {claim.status}."
 
 
 def _apply_preauth(event, pre_auth, visit):
     from . import sha_claims
 
-    if pre_auth.sha_state and event.from_state and event.from_state != pre_auth.sha_state:
-        if visit is not None:
-            try:
-                sha_claims.refresh_preauth(pre_auth, visit)
-            except ShaError as exc:
-                return f"from_state mismatch; re-read failed: {exc.message}"
-        return "from_state mismatch; re-read the pre-authorisation from the HIE."
-    if not pre_auth.sha_guid:
-        pre_auth.sha_guid = event.subject_guid
-        pre_auth.save(update_fields=["sha_guid", "updated_at"])
-    sha_claims.apply_preauth_state(pre_auth, event.to_state, str(event.payload.get("notes") or ""))
-    return f"Pre-authorisation {pre_auth.id}: {event.to_state}"
+    if visit is None:
+        line = (
+            pre_auth.claim_lines.select_related("claim__sha_visit")
+            .exclude(claim__sha_visit=None)
+            .first()
+        )
+        visit = line.claim.sha_visit if line else None
+    if visit is None:
+        return "No SHA visit to re-read this pre-authorisation from; not applied."
+    mismatch = _facility_mismatch(event, visit)
+    if mismatch:
+        return mismatch
+    try:
+        sha_claims.refresh_preauth(pre_auth, visit)
+    except ShaError as exc:
+        return f"Callback said {event.to_state}; re-read failed: {exc.message}"
+    pre_auth.refresh_from_db()
+    return f"Pre-authorisation {pre_auth.id}: callback said {event.to_state}; HIE now {pre_auth.sha_state}."
 
 
 def _apply_authorization(event, visit):
     from . import sha_claims
 
-    reason = str(event.payload.get("authorization_reason") or "")
-    visit.authorization_state = event.to_state[:32]
-    if reason:
-        visit.authorization_reason = reason[:64]
-    visit.save(update_fields=["authorization_state", "authorization_reason", "updated_at"])
-    if (
-        visit.status == ShaVisit.STATUS_AWAITING_CONSENT
-        and event.to_state in sha_claims.AUTHORIZED_STATES + ("REJECTED", "EXPIRED")
-    ):
-        try:
-            sha_claims.refresh_biometric_consent(visit, visit.opened_by)
-        except ShaError as exc:
-            return f"Authorisation {event.to_state}; opening the visit failed: {exc.message}"
-    return f"Authorisation {visit.authorization_guid}: {event.to_state}"
+    mismatch = _facility_mismatch(event, visit)
+    if mismatch:
+        return mismatch
+    if visit.status != ShaVisit.STATUS_AWAITING_CONSENT:
+        return f"Authorisation {visit.authorization_guid}: callback said {event.to_state}; visit not awaiting consent."
+    try:
+        sha_claims.refresh_biometric_consent(visit, visit.opened_by)
+    except ShaError as exc:
+        return f"Authorisation {event.to_state}; re-reading it failed: {exc.message}"
+    return f"Authorisation {visit.authorization_guid}: callback said {event.to_state}; re-read."
 
 
 def apply_pending(limit=200):

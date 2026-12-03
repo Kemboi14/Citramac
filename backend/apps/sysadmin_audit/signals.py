@@ -48,6 +48,10 @@ MODEL_CONTENT_FIELDS = {
     "notifications.notification": {"title", "body", "subject_label"},
     # Free text; staff may mention a client despite the form asking them not to.
     "tenancy.platformfeedback": {"works_well", "needs_improvement", "follow_up"},
+    # HIE traffic: bodies can hold registry and claim data about a client, so
+    # the audit trail keeps them only as a hash (security review 2026-12-03).
+    "dha_interop.shatransactionlog": {"request_payload", "response_payload"},
+    "dha_interop.shacallbackevent": {"payload"},
 }
 
 

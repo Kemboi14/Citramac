@@ -1091,6 +1091,8 @@ class CosignRequest(TenantScopedModel):
         ("SIGNED", "Signed"),
         ("DECLINED", "Declined"),
         ("ACKNOWLEDGED", "Decline acknowledged"),
+        # Its subject ended before anyone decided (an order stopped or entered in error).
+        ("WITHDRAWN", "Withdrawn"),
     ]
     # The episode this belongs to (owner, 2026-12-03: an episode stands alone).
     # Stamped on save from the client's open episode (episode_scope.py).

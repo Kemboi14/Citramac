@@ -1,3 +1,6 @@
+import uuid
+
+from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db import IntegrityError, transaction
 from django.utils import timezone
 from rest_framework import mixins, status, viewsets
@@ -9,10 +12,11 @@ from rest_framework.response import Response
 from apps.accounts.access import has_permission
 from apps.billing.gate import BillingNotCleared, payment_required, require_clearance
 from apps.retention.mixins import NoHardDeleteMixin
+from apps.sysadmin_audit.mixins import AuditedReadMixin
 
-from . import stocktake
+from . import dispensing, stocktake
 from .adjustments import adjust_stock, return_to_supplier
-from .fefo import InsufficientStock, dispense_fefo
+from .fefo import InsufficientStock
 from .models import (
     DispenseRecord,
     DrugStockItem,
@@ -56,6 +60,18 @@ def _require_stock_manager(user):
     raise PermissionDenied("Only pharmacy staff or an Org Admin can manage stores and stock.")
 
 
+def _require_visible_branch(branch):
+    """A new store goes in a branch the user can open (or is organisation-wide
+    only for someone who sees every branch)."""
+    from apps.tenancy.context import get_branch_scope
+
+    scope = get_branch_scope()
+    if scope is None:
+        return
+    if branch is None or str(branch.pk) not in scope:
+        raise ValidationError({"branch": "Choose one of your own branches for the store."})
+
+
 class StoreViewSet(NoHardDeleteMixin, viewsets.ModelViewSet):
     serializer_class = StoreSerializer
 
@@ -67,10 +83,17 @@ class StoreViewSet(NoHardDeleteMixin, viewsets.ModelViewSet):
 
     def perform_create(self, serializer):
         _require_stock_manager(self.request.user)
+        _require_visible_branch(serializer.validated_data.get("branch"))
         serializer.save(organization=self.request.user.organization)
 
     def perform_update(self, serializer):
+        # A store's branch is fixed once it exists: moving it would carry its
+        # stock and history into another branch (security review 2026-12-03).
         _require_stock_manager(self.request.user)
+        if "branch" in serializer.validated_data and (
+            serializer.validated_data["branch"] != serializer.instance.branch
+        ):
+            raise ValidationError({"branch": "A store's branch can't be changed once it exists."})
         serializer.save()
 
 
@@ -81,8 +104,16 @@ class StockPagination(PageNumberPagination):
     max_page_size = 500
 
 
-class DrugStockItemViewSet(NoHardDeleteMixin, viewsets.ModelViewSet):
-    """docs/10-API-SPECIFICATION.md §10.8 — Module 6 stock items."""
+class DrugStockItemViewSet(viewsets.ReadOnlyModelViewSet):
+    """docs/10-API-SPECIFICATION.md §10.8 — Module 6 stock items, read-only.
+
+    A batch comes into stock only through a delivery (receiving), an import or a
+    transfer, and its quantity changes only through a movement. Its medicine,
+    store and expiry are fixed once it exists: editing the expiry would let an
+    expired batch be dispensed, and editing the medicine or store would move
+    stock with nothing on the ledger (security review 2026-12-03). A batch
+    entered wrongly is corrected against its delivery (StockAdjustment).
+    """
 
     serializer_class = DrugStockItemSerializer
     pagination_class = StockPagination
@@ -93,17 +124,6 @@ class DrugStockItemViewSet(NoHardDeleteMixin, viewsets.ModelViewSet):
         if store:
             qs = qs.filter(store_id=store)
         return qs
-
-    def perform_create(self, serializer):
-        _require_stock_manager(self.request.user)
-        stock_item = serializer.save(organization=self.request.user.organization)
-        StockMovement.objects.create(
-            organization=self.request.user.organization,
-            stock_item=stock_item,
-            movement_type="RECEIPT",
-            quantity=stock_item.quantity_on_hand,
-            moved_by=self.request.user,
-        )
 
     @action(detail=False, methods=["get"], url_path="print")
     def print_stock(self, request):
@@ -196,17 +216,6 @@ class DrugStockItemViewSet(NoHardDeleteMixin, viewsets.ModelViewSet):
             meta=[("Store", store.name), ("As at", as_at)],
             end_meta=f"Stock as at {as_at}.",
         )
-
-    def perform_update(self, serializer):
-        # Stock on hand changes only through movements (receipt, dispense), so
-        # the ledger always explains it. A batch's details may be corrected.
-        _require_stock_manager(self.request.user)
-        new = serializer.validated_data.get("quantity_on_hand")
-        if new is not None and new != serializer.instance.quantity_on_hand:
-            raise ValidationError(
-                {"quantity_on_hand": "Stock on hand changes only through a stock movement."}
-            )
-        serializer.save()
 
 
 class StockMovementViewSet(viewsets.ReadOnlyModelViewSet):
@@ -572,7 +581,7 @@ class ProductIngredientViewSet(mixins.CreateModelMixin, viewsets.ReadOnlyModelVi
         return Response(NationalDrugIndexSerializer(drugs[:500], many=True).data)
 
 
-class DispenseRecordViewSet(NoHardDeleteMixin, viewsets.ModelViewSet):
+class DispenseRecordViewSet(AuditedReadMixin, NoHardDeleteMixin, viewsets.ModelViewSet):
     """
     E-prescription fulfillment — docs/10-API-SPECIFICATION.md §10.8:
     POST /pharmacy/dispense/. A medicine is handed over only once its order is
@@ -587,64 +596,68 @@ class DispenseRecordViewSet(NoHardDeleteMixin, viewsets.ModelViewSet):
     http_method_names = ["get", "post", "head", "options"]
 
     def get_queryset(self):
-        return DispenseRecord.objects.select_related("prescription_item", "stock_item").order_by(
-            "-dispensed_at"
-        )
+        qs = DispenseRecord.objects.select_related(
+            "prescription_item", "stock_item", "dispensed_by", "reversed_by"
+        ).order_by("-dispensed_at")
+        # ?prescription_item=<id>: the dispenses of one order (Pharmacy page).
+        item = self.request.query_params.get("prescription_item")
+        if item:
+            try:
+                qs = qs.filter(prescription_item_id=uuid.UUID(item))
+            except ValueError:
+                return qs.none()
+        return qs
 
     @transaction.atomic
     def create(self, request, *args, **kwargs):
         # One transaction: the stock taken and the dispense records written
-        # together, or neither.
-        from apps.accounts.access import has_permission
-
-        if not (request.user.is_superuser or has_permission(request.user, "pharmacy.dispense")):
+        # together, or neither (apps.pharmacy.dispensing).
+        if not dispensing.can_dispense(request.user):
             raise PermissionDenied("You don't have permission to dispense medication.")
         serializer = self.get_serializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         prescription_item = serializer.validated_data["prescription_item"]
         quantity = serializer.validated_data["quantity_dispensed"]
+        request_id = str(request.data.get("client_request_id") or "")
+
+        # A retry of a dispense already recorded returns it, before any check
+        # that might now answer differently (payment, stock).
+        already = dispensing.previous(request_id[:64])
+        if already and all(r.prescription_item_id == prescription_item.pk for r in already):
+            return Response(DispenseRecordSerializer(already, many=True).data)
 
         try:
             store = Store.objects.get(pk=request.data.get("store"))
-        except (Store.DoesNotExist, ValueError, TypeError, KeyError):
+        except (Store.DoesNotExist, ValueError, TypeError, KeyError, DjangoValidationError):
             return Response(
                 {"error": {"code": "INVALID_STORE", "message": "A valid store id is required."}},
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
+        from apps.care_pathway.medication_orders import require_active
+
+        require_active(prescription_item, "dispensed")
         try:
             clearance = require_clearance(prescription_item=prescription_item)
         except BillingNotCleared as exc:
             return payment_required(exc)
 
         try:
-            consumed = dispense_fefo(
-                store=store,
-                drug=prescription_item.drug,
-                quantity=quantity,
-                user=request.user,
-                organization=request.user.organization,
+            records = dispensing.dispense(
+                request.user, prescription_item, store, quantity, request_id, clearance
             )
         except InsufficientStock as exc:
             return Response(
                 {"error": {"code": "INSUFFICIENT_STOCK", "message": str(exc)}},
                 status=status.HTTP_409_CONFLICT,
             )
-
-        records = [
-            DispenseRecord.objects.create(
-                organization=request.user.organization,
-                prescription_item=prescription_item,
-                stock_item=batch,
-                quantity_dispensed=taken,
-                dispensed_by=request.user,
-            )
-            for batch, taken in consumed
-        ]
-        # A cleared order is charged per dispense at its linked tariff line.
-        from apps.billing.order_payments import charge_dispense
-
-        charge_dispense(request.user, prescription_item, records, clearance)
         return Response(
             DispenseRecordSerializer(records, many=True).data, status=status.HTTP_201_CREATED
         )
+
+    @action(detail=True, methods=["post"])
+    def reverse(self, request, pk=None):
+        """POST pharmacy/dispense/<id>/reverse/ {reason} — a dispense recorded in
+        error, before the medicine left the pharmacy, goes back into its batch."""
+        record = dispensing.reverse(request.user, self.get_object(), request.data.get("reason"))
+        return Response(DispenseRecordSerializer(record).data)

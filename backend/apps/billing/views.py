@@ -25,6 +25,13 @@ class CostCenterReportView(APIView):
     """GET /api/v1/billing/cost-centers/report/ — docs/10-API-SPECIFICATION.md §10.11."""
 
     def get(self, request):
+        # Organisation revenue: finance staff only (review 2026-12-03).
+        from rest_framework.exceptions import PermissionDenied
+
+        from .permissions import is_finance
+
+        if not is_finance(request.user):
+            raise PermissionDenied("Only finance staff can see revenue by cost centre.")
         line_total = ExpressionWrapper(
             F("quantity") * F("unit_price"),
             output_field=DecimalField(max_digits=14, decimal_places=2),
@@ -68,6 +75,17 @@ class OrdersAwaitingPaymentView(APIView):
             raise PermissionDenied(
                 "Only finance, clinical, pharmacy or lab staff can see this list."
             )
+        from apps.sysadmin_audit.audit import write_event
+        from apps.sysadmin_audit.models import AuditLogEntry
+
+        # A list naming clients and their orders: one VIEW entry per read.
+        write_event(
+            request.user.organization_id,
+            AuditLogEntry.ACTION_VIEW,
+            "billing.ordersawaitingpayment",
+            "list",
+            {"view": "orders_awaiting_payment"},
+        )
         return Response(
             {"orders": order_payments.awaiting(), "not_charged": order_payments.not_charged()}
         )

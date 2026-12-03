@@ -255,6 +255,11 @@ urlpatterns = [
         iview.PrescriptionCosignView.as_view(),
         name="care-prescription-cosign",
     ),
+    path(
+        "care/prescriptions/<uuid:pk>/status/",
+        iview.PrescriptionStatusView.as_view(),
+        name="care-prescription-status",
+    ),
     path("care/clients/<uuid:patient_id>/mar/", iview.MarView.as_view(), name="care-mar"),
     path(
         "care/mar/<uuid:pk>/administer/",

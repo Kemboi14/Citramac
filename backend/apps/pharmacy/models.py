@@ -304,6 +304,8 @@ class StockMovement(TenantScopedModel):
         ("DISPENSE", "Dispense"),
         ("ADJUSTMENT", "Adjustment"),
         ("RETURN", "Return to supplier"),
+        ("DISPENSE_REVERSAL", "Dispense reversed"),
+        ("IMPORT", "Opening balance import"),
     ]
 
     stock_item = models.ForeignKey(
@@ -331,6 +333,14 @@ class StockMovement(TenantScopedModel):
     transfer = models.ForeignKey(
         StockTransfer, on_delete=models.PROTECT, null=True, blank=True, related_name="movements"
     )
+    # DISPENSE / DISPENSE_REVERSAL: the dispense this movement records.
+    dispense_record = models.ForeignKey(
+        "DispenseRecord",
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="movements",
+    )
 
     def __str__(self):
         return f"{self.get_movement_type_display()} {self.quantity} — {self.stock_item}"
@@ -355,6 +365,18 @@ class DispenseRecord(TenantScopedModel):
         "accounts.User", on_delete=models.SET_NULL, null=True, blank=True, related_name="+"
     )
     dispensed_at = models.DateTimeField(default=timezone.now)
+    # The browser's id for one Dispense press, so a retry never hands over twice
+    # (guide.md §4 "fail safely"). Shared by every batch row of that dispense.
+    client_request_id = models.CharField(max_length=64, blank=True, db_index=True)
+    # A dispense recorded in error, before the medicine left the pharmacy, is
+    # reversed — never deleted: the stock goes back to the same batch
+    # (a DISPENSE_REVERSAL movement) and R4 MedicationDispense.status becomes
+    # entered-in-error.
+    reversed_at = models.DateTimeField(null=True, blank=True)
+    reversed_by = models.ForeignKey(
+        "accounts.User", on_delete=models.SET_NULL, null=True, blank=True, related_name="+"
+    )
+    reversal_reason = models.TextField(blank=True)
 
     def __str__(self):
         return f"Dispensed {self.quantity_dispensed} of {self.prescription_item}"

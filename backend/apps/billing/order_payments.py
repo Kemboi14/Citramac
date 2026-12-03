@@ -119,7 +119,10 @@ def awaiting():
     since = timezone.now() - timedelta(days=AWAITING_DAYS)
     medication = (
         PrescriptionItem.objects.filter(
-            prescription__prescribed_at__gte=since, dispense_records__isnull=True
+            prescription__prescribed_at__gte=since,
+            dispense_records__isnull=True,
+            # Held, stopped or entered in error: nothing to pay for until it is active.
+            status="active",
         )
         .select_related(
             "drug",
@@ -174,6 +177,16 @@ def add_to_bill(user, kind, pk, service_id, quantity, remember=False):
         raise ValidationError({"detail": already})
     if kind == "medication" and order.dispense_records.filter(charge_item__isnull=False).exists():
         raise ValidationError({"detail": "This order's dispenses are already on the bill."})
+    # Nothing that was stopped, cancelled or reversed is charged (security review
+    # 2026-12-03): a reversed dispense's voided charge must not come back.
+    if kind == "medication" and order.status != "active":
+        raise ValidationError(
+            {"detail": f"This order is {order.get_status_display().lower()}, so it isn't charged."}
+        )
+    if kind == "lab" and order.status == "CANCELLED":
+        raise ValidationError({"detail": "This test was cancelled, so it isn't charged."})
+    if kind == "dispense" and order.reversed_at:
+        raise ValidationError({"detail": "This dispense was reversed, so it isn't charged."})
     service = BillingService.objects.filter(pk=service_id, active=True).first()
     if service is None:
         raise ValidationError({"service": "Choose the tariff line for this."})
@@ -309,7 +322,9 @@ def not_charged():
     since = timezone.now() - timedelta(days=AWAITING_DAYS)
     rows = []
     for record in (
-        DispenseRecord.objects.filter(dispensed_at__gte=since, charge_item__isnull=True)
+        DispenseRecord.objects.filter(
+            dispensed_at__gte=since, charge_item__isnull=True, reversed_at__isnull=True
+        )
         .exclude(prescription_item__charge_item__isnull=False)
         .select_related(
             "prescription_item__drug",
@@ -374,14 +389,20 @@ def remember_line(kind, order, service):
     link off any other line (one line per medicine / test)."""
     from apps.care_pathway.models import BillingService
 
+    # Each line is saved on its own (not .update()), so the audit signals record
+    # every link moved off a line as well as the one set (review 2026-12-03).
     if kind in ("medication", "dispense"):
         drug_id = order.drug_id if kind == "medication" else order.prescription_item.drug_id
-        BillingService.objects.filter(drug_id=drug_id).exclude(pk=service.pk).update(drug=None)
+        for other in BillingService.objects.filter(drug_id=drug_id).exclude(pk=service.pk):
+            other.drug = None
+            other.save(update_fields=["drug", "updated_at"])
         service.drug_id = drug_id
         service.save(update_fields=["drug", "updated_at"])
     else:
-        BillingService.objects.filter(lab_test_id=order.loinc_code_id).exclude(
+        for other in BillingService.objects.filter(lab_test_id=order.loinc_code_id).exclude(
             pk=service.pk
-        ).update(lab_test=None)
+        ):
+            other.lab_test = None
+            other.save(update_fields=["lab_test", "updated_at"])
         service.lab_test_id = order.loinc_code_id
         service.save(update_fields=["lab_test", "updated_at"])

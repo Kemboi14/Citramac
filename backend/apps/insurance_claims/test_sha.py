@@ -505,20 +505,65 @@ class ShaCallbackTests(ShaFixture):
             "timestamp": "2026-10-23T10:00:00+00:00",
             "notes": "Approved in full",
         }
-        with self.captureOnCommitCallbacks(execute=True):
-            first = self.deliver(payload)
-        with self.captureOnCommitCallbacks(execute=True):
-            second = self.deliver(payload)
+        with FakeHie() as hie:
+            # The callback is a notice: the claim's state is read back from the HIE.
+            hie.on(
+                "GET",
+                "/claims/preview/payer",
+                {"results": [{"workflowState": "APPROVED", "providerClaimNo": "CLM-TEST-1"}]},
+            )
+            with self.captureOnCommitCallbacks(execute=True):
+                first = self.deliver(payload)
+            with self.captureOnCommitCallbacks(execute=True):
+                second = self.deliver(payload)
         self.assertEqual(first.status_code, 200)
         self.assertEqual(second.status_code, 200)
         self.assertEqual(ShaCallbackEvent.objects.count(), 1)
+        self.assertEqual(len(hie.call("GET", "/claims/preview/payer")), 1)
         event = ShaCallbackEvent.objects.get()
         self.assertIsNotNone(event.processed_at)
         self.assertEqual(event.organization_id, self.org.id)
         with platform_admin_context():
             claim = InsuranceClaim.objects.get(pk=self.claim.pk)
         self.assertEqual(claim.status, "APPROVED")
-        self.assertIn("Approved in full", claim.status_history[-1]["note"])
+
+    def test_a_callback_never_sets_a_state_the_hie_does_not_hold(self):
+        # A forged "REJECTED" is re-read; the HIE still says submitted, so nothing changes.
+        payload = {
+            "subject_guid": "claim-guid-9",
+            "provider_claim_no": "CLM-TEST-1",
+            "to_state": "REJECTED",
+            "entity_type": "claim",
+        }
+        with FakeHie() as hie:
+            hie.on(
+                "GET",
+                "/claims/preview/payer",
+                {
+                    "results": [
+                        {"workflowState": "SUBMITTED_PAYER", "providerClaimNo": "CLM-TEST-1"}
+                    ]
+                },
+            )
+            with self.captureOnCommitCallbacks(execute=True):
+                self.deliver(payload)
+        with platform_admin_context():
+            claim = InsuranceClaim.objects.get(pk=self.claim.pk)
+        self.assertNotEqual(claim.status, "REJECTED")
+
+    def test_a_callback_for_another_facility_is_not_acted_on(self):
+        payload = {
+            "subject_guid": "claim-guid-8",
+            "provider_claim_no": "CLM-TEST-1",
+            "to_state": "REJECTED",
+            "entity_type": "claim",
+            "facility_fr_code": "FID-00-000000-0",
+        }
+        with FakeHie() as hie, self.captureOnCommitCallbacks(execute=True):
+            self.deliver(payload)
+        self.assertEqual(hie.call("GET", "/claims/preview/payer"), [])
+        event = ShaCallbackEvent.objects.get()
+        self.assertIn("does not match", event.outcome)
 
     def test_an_out_of_order_callback_rereads_instead_of_applying(self):
         payload = {

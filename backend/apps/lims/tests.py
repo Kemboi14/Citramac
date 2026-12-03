@@ -136,6 +136,26 @@ class LimsTests(APITestCase):
             self.lab_order.refresh_from_db()
         self.assertEqual(self.lab_order.status, "RESULT_VALIDATED", order.status_code)
 
+    def test_an_orders_client_and_test_are_fixed_and_only_lab_or_clinical_staff_read(self):
+        with platform_admin_context():
+            other = Encounter.objects.create(organization=self.org, patient=self.patient)
+            clerk = User.objects.create_user(
+                email="clerk@org.test",
+                password="Password123!",
+                organization=self.org,
+                is_active=True,
+            )
+        moved = self.client.patch(
+            reverse("lab-order-detail", args=[self.lab_order.id]),
+            {"encounter": str(other.id)},
+            format="json",
+            **self._auth(self.access_clinician),
+        )
+        self.assertEqual(moved.status_code, 400)
+        clerk_auth = self._auth(issue_tokens(clerk)[0])
+        for name in ("lab-order-list", "lab-specimen-list", "lab-result-list"):
+            self.assertEqual(self.client.get(reverse(name), **clerk_auth).status_code, 403, name)
+
     def test_clinician_sees_result_after_validation(self):
         with platform_admin_context():
             self.result.is_validated = True

@@ -41,6 +41,7 @@
         "subject": {
           "reference": "urn:uuid:e5e00d15-2faf-47e4-88cf-8ee01a7e5ba7"
         },
+        "authoredOn": "2026-11-30T09:15:00+03:00",
         "dosageInstruction": [
           {
             "text": "20 mg Oral Once daily 28 days",
@@ -60,7 +61,12 @@
               "text": "Oral"
             }
           }
-        ]
+        ],
+        "dispenseRequest": {
+          "quantity": {
+            "value": 28
+          }
+        }
       }
     }
   ]

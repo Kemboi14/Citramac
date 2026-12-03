@@ -50,7 +50,10 @@ logger = logging.getLogger(__name__)
 TOKEN_PATH = "/tenants/token"  # nosec B105
 # Refresh this long before the token's stated expiry.
 TOKEN_EARLY_REFRESH_SECONDS = 60
-# Request fields never written to the transaction log.
+# Fields never written to the transaction log, in a request or a response.
+# Identifier numbers are logged by type only (guide.md 2026-11-06 item 7:
+# "identifier type, never the number"); the callback base_url carries its
+# secret path token; a consent token authorises a claim (review 2026-12-03).
 REDACTED_FIELDS = frozenset(
     {
         "otp",
@@ -59,8 +62,27 @@ REDACTED_FIELDS = frozenset(
         "agent_id",
         "work_station_id",
         "match_id",
+        "identification_number",
+        "practitioner_identification_number",
+        "base_url",
+        "consent_token",
+        "authorization_token",
     }
 )
+# Transactions whose bodies identify a client or carry their clinical record:
+# the log keeps only a fingerprint (SHA-256, size and top-level keys), enough to
+# match a support query with DHA without holding the content.
+FINGERPRINT_ONLY = frozenset(
+    {"SHR_BUNDLE", "CLIENT_LOOKUP", "MEMBER_VERIFICATION", "BENEFITS_LOOKUP"}
+)
+# Paths with the same rule whatever their transaction type (contact numbers).
+FINGERPRINT_PATHS = frozenset({"/patients/contacts"})
+
+
+def fingerprinted(transaction_type, path):
+    return transaction_type in FINGERPRINT_ONLY or path.split("?")[0] in FINGERPRINT_PATHS
+
+
 READ_METHODS = ("GET",)
 
 
@@ -214,7 +236,26 @@ def redact(value):
     return value
 
 
-def _log_body(json_body, data, files, params):
+def fingerprint(value):
+    """A stand-in for a body the log must not hold."""
+    import hashlib
+    import json
+
+    raw = json.dumps(value, sort_keys=True, default=str).encode()
+    keys = sorted(value)[:30] if isinstance(value, dict) else []
+    return {
+        "fingerprint_sha256": hashlib.sha256(raw).hexdigest(),
+        "bytes": len(raw),
+        "keys": keys,
+        "detail": "Body not logged (identifies a client or holds their record).",
+    }
+
+
+def _log_body(json_body, data, files, params, hide=False):
+    if hide:
+        return fingerprint(
+            {"params": dict(params or {}), "json": json_body, "form": dict(data or {})}
+        )
     logged = {}
     if params:
         logged["params"] = redact(dict(params))
@@ -225,6 +266,12 @@ def _log_body(json_body, data, files, params):
     if files:
         logged["files"] = sorted(files)
     return logged
+
+
+def _log_response(body, hide):
+    if hide:
+        return fingerprint(body)
+    return redact(body)
 
 
 def call(
@@ -255,7 +302,9 @@ def call(
         transaction_type=transaction_type,
         method=method,
         endpoint=path[:255],
-        request_payload=_log_body(json_body, data, files, params),
+        request_payload=_log_body(
+            json_body, data, files, params, fingerprinted(transaction_type, path)
+        ),
         status="PENDING",
     )
     try:
@@ -326,7 +375,10 @@ def call(
         log.status = "FAILED"
         log.trace_id = trace_id
         log.error_detail = message
-        log.response_payload = body if isinstance(body, dict) else {"body": body}
+        log.response_payload = _log_response(
+            body if isinstance(body, dict) else {"body": body},
+            fingerprinted(transaction_type, path),
+        )
         log.save()
         logger.warning(
             "HIE %s %s → %s %s (trace %s)", method, path, response.status_code, message, trace_id
@@ -342,7 +394,10 @@ def call(
     if isinstance(body, dict):
         log.trace_id = str(body.get("trace_id") or "")[:64]
     if log_response:
-        log.response_payload = body if isinstance(body, dict) else {"items": body}
+        log.response_payload = _log_response(
+            body if isinstance(body, dict) else {"items": body},
+            fingerprinted(transaction_type, path),
+        )
     else:
         log.response_payload = {"detail": "Response not logged (contains clinical records)."}
     log.save()

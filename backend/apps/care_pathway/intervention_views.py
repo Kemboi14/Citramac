@@ -199,6 +199,23 @@ class PrescriptionCosignView(APIView):
         return Response(iv.prescribing_state(patient, request.user))
 
 
+class PrescriptionStatusView(APIView):
+    """POST care/prescriptions/<id>/status/ {action: hold|resume|stop|entered_in_error,
+    reason?, note} — R4 MedicationRequest.status (medication_orders)."""
+
+    @clinical_only()
+    def post(self, request, pk):
+        from . import medication_orders
+
+        item = get_object_or_404(PrescriptionItem, pk=pk)
+        d = request.data
+        medication_orders.change_status(
+            item, request.user, str(d.get("action") or ""), d.get("reason") or "", d.get("note")
+        )
+        patient = item.prescription.encounter.patient
+        return Response(iv.prescribing_state(patient, request.user))
+
+
 class MarView(APIView):
     def get(self, request, patient_id):
         return Response(iv.mar_today(_patient(patient_id)))

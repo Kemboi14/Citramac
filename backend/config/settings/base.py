@@ -263,6 +263,12 @@ REST_FRAMEWORK = {
     "DEFAULT_SCHEMA_CLASS": "drf_spectacular.openapi.AutoSchema",
     "DEFAULT_PAGINATION_CLASS": "rest_framework.pagination.PageNumberPagination",
     "PAGE_SIZE": 25,
+    # Only the views that name a throttle class use these (apps.dha_interop.throttles).
+    "DEFAULT_THROTTLE_RATES": {
+        "hie_lookup": env("THROTTLE_HIE_LOOKUP", default="60/min"),
+        "hie_otp": env("THROTTLE_HIE_OTP", default="10/min"),
+        "hie_callback": env("THROTTLE_HIE_CALLBACK", default="300/min"),
+    },
     "TEST_REQUEST_DEFAULT_FORMAT": "json",
 }
 

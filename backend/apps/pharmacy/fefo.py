@@ -8,12 +8,14 @@ class InsufficientStock(Exception):
 
 
 @transaction.atomic
-def dispense_fefo(store, drug, quantity, user, organization):
+def dispense_fefo(store, drug, quantity, user, organization, movements=None):
     """
     First-Expired, First-Out batch selection — docs/07-CLINICAL-MODULES-SPEC.md §7.6.
     Consumes stock from the earliest-expiring batches with quantity_on_hand > 0
     until `quantity` is satisfied, logging a StockMovement per batch touched.
-    Returns the list of (DrugStockItem, quantity_taken) tuples consumed.
+    Returns the list of (DrugStockItem, quantity_taken) tuples consumed. When
+    `movements` is a list, each StockMovement written is appended to it (in the
+    same order), so the caller can link it to the dispense it records.
     """
     from apps.care_pathway.facility_time import local_date
 
@@ -32,13 +34,15 @@ def dispense_fefo(store, drug, quantity, user, organization):
         take = min(remaining, batch.quantity_on_hand)
         batch.quantity_on_hand -= take
         batch.save(update_fields=["quantity_on_hand"])
-        StockMovement.objects.create(
+        movement = StockMovement.objects.create(
             organization=organization,
             stock_item=batch,
             movement_type="DISPENSE",
             quantity=-take,
             moved_by=user,
         )
+        if movements is not None:
+            movements.append(movement)
         consumed.append((batch, take))
         remaining -= take
 

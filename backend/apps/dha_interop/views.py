@@ -14,6 +14,7 @@ from .serializers import (
     LoincCodeIndexSerializer,
     NationalDrugIndexSerializer,
 )
+from .throttles import HieOtpThrottle
 
 
 class Icd11SearchView(ListAPIView):
@@ -141,7 +142,11 @@ class PatientShrView(APIView):
         return patient
 
     def get(self, request, patient_id):
+        from apps.sysadmin_audit.audit import log_view
+
         patient = self._patient(request, patient_id)
+        # Outside care/clients/<id>/, so recorded here (review 2026-12-03).
+        log_view(patient)
         consents = ShrConsent.objects.filter(patient=patient).select_related("branch")[:20]
         return Response({"consents": [shr.consent_data(c) for c in consents]})
 
@@ -187,6 +192,8 @@ class PatientShrView(APIView):
 class ShrConsentActionView(APIView):
     """verify · refuse · resend-otp · refresh · close · preview · send · records"""
 
+    throttle_classes = [HieOtpThrottle]
+
     def post(self, request, pk, action_name):
         consent = get_object_or_404(
             ShrConsent.objects.select_related("patient", "branch", "episode"), pk=pk
@@ -216,6 +223,10 @@ class ShrConsentActionView(APIView):
                     incapacity_reason=data.get("incapacity_reason") or "",
                 )
             elif action_name == "preview":
+                # The preview is the clinical bundle that would leave the facility.
+                from apps.sysadmin_audit.audit import log_view
+
+                log_view(consent)
                 return Response(shr.preview(consent))
             elif action_name == "send":
                 shr.send_visit(consent, request.user)

@@ -1,3 +1,4 @@
+import type { DrugKind } from "./pharmacyApi";
 import type { OrderClearance } from "./orderPaymentApi";
 import { apiRequest } from "./apiClient";
 import type { LegalBanner } from "./legalStatusApi";
@@ -3025,7 +3026,8 @@ export interface MarEntry {
   dose: string;
   scheduled_time: string;
   status: string;
-  state: "given" | "declined" | "withheld" | "future" | "due" | "late" | "missed";
+  /** "order-ended": not yet recorded, and its order is held, stopped or entered in error. */
+  state: "given" | "declined" | "withheld" | "future" | "due" | "late" | "missed" | "order-ended";
   is_prn: boolean;
   prn_indication: string;
   controlled_drug: boolean;
@@ -3041,6 +3043,8 @@ export interface MedicationOrder {
   id: string;
   drug_code: string;
   drug: string;
+  /** The drug-index entry's kind (PRODUCT / INGREDIENT / LOCAL). */
+  drug_kind: DrugKind;
   dose: string;
   route: string;
   frequency: string;
@@ -3066,7 +3070,34 @@ export interface MedicationOrder {
   authorised_by: string;
   /** Whether the pharmacy may dispense it yet (prescribing panel only). */
   payment?: OrderClearance;
+  /** R4 MedicationRequest.status: only an active order is given or dispensed. */
+  status: MedicationOrderStatus;
+  /** R4 statusReason: the served reason's display, or "Replaced by a new order". */
+  status_reason: string;
+  status_changed_by: string;
+  status_changed_at: string | null;
+  /** R4 dispenseRequest.quantity — the most the pharmacy may supply in total. */
+  dispense_quantity: number | null;
+  /** The order this one replaced (R4 priorPrescription), or "". */
+  replaces: string;
 }
+export type MedicationOrderStatus = "active" | "on-hold" | "stopped" | "entered-in-error";
+export const ORDER_STATUS_LABEL: Record<MedicationOrderStatus, string> = {
+  active: "Active",
+  "on-hold": "On hold",
+  stopped: "Stopped",
+  "entered-in-error": "Entered in error",
+};
+export interface OrderStatusChange {
+  from: MedicationOrderStatus;
+  to: MedicationOrderStatus;
+  reason_code: string;
+  reason: string;
+  note: string;
+  by: string;
+  at: string;
+}
+export type OrderStatusAction = "hold" | "resume" | "stop" | "entered_in_error";
 export interface MarOrder extends MedicationOrder {
   /** Today's dose times; `entry` is null until the dose is charted. */
   slots: { time: string; entry: string | null; state: MarEntry["state"] }[];
@@ -3123,7 +3154,16 @@ export interface PrescribingState {
   /** Prescribers who can be named as giving a telephone order. */
   prescribers: { id: string; name: string }[];
   /** `can_confirm`: a senior clinician who did not place the order. */
-  orders: (MedicationOrder & { can_confirm: boolean })[];
+  orders: (MedicationOrder & {
+    can_confirm: boolean;
+    /** A prescriber: may hold, resume or stop it. */
+    can_change_status: boolean;
+    /** The person who placed it, or a senior: may mark it entered in error. */
+    can_mark_error: boolean;
+    /** Units handed over against it, reversals excluded. */
+    dispensed: number;
+    history: OrderStatusChange[];
+  })[];
   /** PRN doses given to the client in the last 14 days, newest first. */
   prn_given: PrnDoseGiven[];
   /** How this client's medicines are paid for (shown before an order is placed). */
@@ -3156,11 +3196,26 @@ export interface OrderPayload {
   override_reason?: string;
   order_type?: "PRESCRIPTION" | "PRN" | "TELEPHONE";
   authorised_by?: string;
+  /** Optional: the most the pharmacy may supply in total. */
+  dispense_quantity?: number;
+  /** The order this one replaces; it is stopped when this one is placed. */
+  replaces?: string;
 }
 export const getPrescribing = (t: string, id: string) =>
   apiRequest<PrescribingState>(`/care/clients/${id}/prescribing/`, { accessToken: t });
 export const placeOrder = (t: string, id: string, body: OrderPayload) =>
   apiRequest<PrescribingState>(`/care/clients/${id}/prescribing/`, {
+    method: "POST",
+    body,
+    accessToken: t,
+  });
+/** Hold, resume, stop or mark entered in error (reason: medication-order-status-reason). */
+export const changeOrderStatus = (
+  t: string,
+  id: string,
+  body: { action: OrderStatusAction; reason?: string; note?: string },
+) =>
+  apiRequest<PrescribingState>(`/care/prescriptions/${id}/status/`, {
     method: "POST",
     body,
     accessToken: t,
