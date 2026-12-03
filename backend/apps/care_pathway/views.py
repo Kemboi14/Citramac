@@ -1571,7 +1571,9 @@ class ClientTriagesView(APIView):
                     "signed_by": user_display(current.signed_by) if current else "",
                     "versions": len(signed),
                     "rechecks": sum(1 for r in te.rechecks.all() if r.status == "COMPLETED"),
-                    "in_progress": draft is not None
+                    "in_progress": (
+                        draft is not None and te.status != TriageEncounter.STATUS_ENDED_UNSIGNED
+                    )
                     or te.status
                     in (TriageEncounter.STATUS_AWAITING, TriageEncounter.STATUS_IN_TRIAGE),
                 }
@@ -1585,6 +1587,21 @@ class ClientTriagesView(APIView):
             request.user, _patient(patient_id), request.data.get("client_request_id")
         )
         return Response({"id": str(te.id)}, status=status.HTTP_201_CREATED)
+
+
+class ClientTriageEndView(APIView):
+    """POST {reason}: stop one of the client's triages that was never signed."""
+
+    @clinical_only()
+    def post(self, request, patient_id, triage_id):
+        patient = _patient(patient_id)
+        te = TriageEncounter.objects.filter(pk=triage_id, patient=patient).first()
+        if te is None:
+            from django.http import Http404
+
+            raise Http404
+        services.end_unsigned_triage(request.user, te, request.data.get("reason"))
+        return Response({"id": str(te.id), "status": "ENDED_UNSIGNED"})
 
 
 class ClientBannerView(APIView):
@@ -1985,7 +2002,8 @@ class ClientIntakeSummariesView(APIView):
         labels = services.concept_labels()
         restricted = intake_module.can_view_restricted(request.user)
         intakes = (
-            IntakeAssessment.objects.filter(patient=patient, status=IntakeAssessment.STATUS_SIGNED)
+            intake_module.episode_intakes(patient)
+            .filter(status=IntakeAssessment.STATUS_SIGNED)
             .select_related("author", "signed_by")
             .order_by("-signed_at")
         )
@@ -1997,7 +2015,7 @@ class ClientIntakeSummariesView(APIView):
 class ClientIntakeView(APIView):
     def get(self, request, patient_id):
         patient = _patient(patient_id)
-        intakes = IntakeAssessment.objects.filter(patient=patient).select_related("author")
+        intakes = intake_service.episode_intakes(patient).select_related("author")
         for intake in intakes[:1]:
             log_view(intake)
         return Response(
@@ -2029,7 +2047,7 @@ def _draft_payload(draft, request):
     # A draft cloned from the signed version on opening (autosave may touch it)
     # counts as edited only once its content differs from what was signed; until
     # then the screen shows the signed summary.
-    signed = intake_service.latest_signed(draft.patient)
+    signed = intake_service.latest_signed(draft.patient, draft.episode)
     data["edited"] = draft.status == IntakeAssessment.STATUS_DRAFT and (
         signed is None
         or (draft.sections or {}) != (signed.sections or {})

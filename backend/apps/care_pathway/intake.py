@@ -14,6 +14,7 @@ updates it — it is never re-asked.
 import copy
 
 from django.db import transaction
+from django.db.models import Q
 from django.utils import timezone
 from rest_framework.exceptions import ValidationError
 
@@ -22,7 +23,13 @@ from apps.triage.models import MentalStatusExam
 
 from . import intake_schema as schema
 from . import mental_state
-from .models import IntakeAssessment, MedicationHistoryEntry, OutcomeScore, TriageAssessment
+from .models import (
+    EpisodeOfCare,
+    IntakeAssessment,
+    MedicationHistoryEntry,
+    OutcomeScore,
+    TriageAssessment,
+)
 
 
 def can_view_restricted(user):
@@ -31,26 +38,67 @@ def can_view_restricted(user):
     return has_permission(user, "clinical.restricted_content.view")
 
 
-def latest_signed(patient):
+def _episode(patient, episode=None):
+    """An intake belongs to one episode (owner, 2026-12-03): the open one, else
+    the latest. A new episode starts its own intake; an ended one is read in its
+    episode record."""
+    if episode is not None:
+        return episode
+    from . import services
+
+    return services.current_or_latest_episode(patient)
+
+
+def episode_intakes(patient, episode=None):
+    episode = _episode(patient, episode)
+    if episode is None:
+        return IntakeAssessment.objects.none()
+    scope = Q(episode=episode)
+    # An intake saved without an episode predates episodes: it is the first one's.
+    first = EpisodeOfCare.objects.filter(patient=patient).order_by("period_start").first()
+    if first is not None and first.pk == episode.pk:
+        scope |= Q(episode__isnull=True)
+    return IntakeAssessment.objects.filter(scope, patient=patient)
+
+
+def latest_signed(patient, episode=None):
     return (
-        IntakeAssessment.objects.filter(patient=patient, status=IntakeAssessment.STATUS_SIGNED)
+        episode_intakes(patient, episode)
+        .filter(status=IntakeAssessment.STATUS_SIGNED)
         .order_by("-version", "-created_at")
         .first()
     )
 
 
-def current_draft(patient):
-    return IntakeAssessment.objects.filter(
-        patient=patient, status=IntakeAssessment.STATUS_DRAFT
-    ).first()
+def current_draft(patient, episode=None):
+    return episode_intakes(patient, episode).filter(status=IntakeAssessment.STATUS_DRAFT).first()
 
 
-def _latest_signed_triage(patient):
-    return (
-        TriageAssessment.objects.filter(triage_encounter__patient=patient, status="COMPLETED")
-        .order_by("-signed_at")
-        .first()
+# History that belongs to the person, not the episode: a new episode's intake
+# starts from the last signed intake of an earlier episode for these sections,
+# each field marked with where it came from, for the clinician to confirm.
+# Presenting concern, symptoms, risk, substance use now, MSE, formulation,
+# impressions and closing are this episode's and always start blank.
+HISTORY_SECTIONS = (
+    "mh",
+    "medical",
+    "family",
+    "dev",
+    "trauma",
+    "edu",
+    "social",
+    "culture",
+    "forensic",
+)
+
+
+def _latest_signed_triage(patient, episode=None):
+    triages = TriageAssessment.objects.filter(
+        triage_encounter__patient=patient, status="COMPLETED"
     )
+    if episode is not None:
+        triages = triages.filter(triage_encounter__episode=episode)
+    return triages.order_by("-signed_at").first()
 
 
 # Triage safeguarding codes → intake risk-register (row, option), following the v4 mockup's
@@ -200,10 +248,38 @@ def _triage_v4_risk_items(answers, add, items):
     return items
 
 
-def _fresh_sections(patient):
+def _previous_episode_history(patient, episode, sections):
+    """Copy the history sections of the last intake signed in an earlier episode."""
+    previous = (
+        IntakeAssessment.objects.filter(patient=patient, status=IntakeAssessment.STATUS_SIGNED)
+        .exclude(episode=episode)
+        .order_by("-signed_at", "-version")
+        .first()
+    )
+    if previous is None:
+        return
+    when = previous.signed_at.strftime("%d %b %Y") if previous.signed_at else ""
+    provenance = {
+        "stage": f"previous episode's intake{f' (signed {when})' if when else ''}",
+        "at": previous.signed_at.isoformat() if previous.signed_at else "",
+        "by": previous.signed_by.get_full_name() if previous.signed_by_id else "",
+        "intake": str(previous.id),
+    }
+    for key in HISTORY_SECTIONS:
+        old = copy.deepcopy((previous.sections or {}).get(key) or {})
+        old.pop("_sources", None)
+        values = {k: v for k, v in old.items() if v not in (None, "", [], {})}
+        if not values:
+            continue
+        sections[key] = {**values, "_sources": {k: provenance for k in values}}
+
+
+def _fresh_sections(patient, episode=None):
     sections = {key: {} for key in schema.SECTION_KEYS}
     state = {}
-    signed = _latest_signed_triage(patient)
+    if episode is not None:
+        _previous_episode_history(patient, episode, sections)
+    signed = _latest_signed_triage(patient, episode)
     if signed:
         te = signed.triage_encounter
         provenance = {
@@ -234,20 +310,20 @@ def _fresh_sections(patient):
 def open_draft(patient, user):
     """The editable version. Existing draft wins; else clone the latest signed
     one as version+1 (nothing is re-asked); else start fresh from triage."""
-    draft = current_draft(patient)
+    from . import services
+
+    episode = services.get_or_open_episode(patient, user)
+    draft = current_draft(patient, episode)
     if draft:
         return draft
-    previous = latest_signed(patient)
+    previous = latest_signed(patient, episode)
     if previous:
         sections = copy.deepcopy(previous.sections)
         state = copy.deepcopy(previous.section_state)
         version = previous.version + 1
     else:
-        sections, state = _fresh_sections(patient)
+        sections, state = _fresh_sections(patient, episode)
         version = 1
-    from . import services
-
-    episode = services.get_or_open_episode(patient, user)
     encounter = services.clinical_encounter_for(patient, episode, user)
     return IntakeAssessment.objects.create(
         organization_id=patient.organization_id,

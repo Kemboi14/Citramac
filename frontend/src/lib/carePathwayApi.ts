@@ -446,6 +446,19 @@ export function listClientTriages(accessToken: string, patientId: string) {
   });
 }
 
+/** Stop a triage that was never signed, with the reason (it becomes Ended unsigned). */
+export function endUnsignedTriage(
+  accessToken: string,
+  patientId: string,
+  triageId: string,
+  reason: string,
+) {
+  return apiRequest<{ id: string; status: string }>(
+    `/care/clients/${patientId}/triages/${triageId}/end/`,
+    { method: "POST", body: { reason }, accessToken },
+  );
+}
+
 /** A new triage (new arrival) for a registered client, without re-registering.
  * Returns the triage already open for them, if any. */
 export function startNewTriage(accessToken: string, patientId: string, clientRequestId: string) {

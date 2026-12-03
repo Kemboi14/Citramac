@@ -478,7 +478,6 @@ function DischargeDetail({ admissionId, onBack }: { admissionId: string; onBack:
           ) : (
             <DischargeForm
               payload={payload}
-              onChange={(next) => setPayload(next)}
               onSigned={(next) => setPayload(next)}
             />
           )}
@@ -699,15 +698,14 @@ const INLINE_FIELDS = [
   "treatment_summary",
   "legal_status_at_discharge",
   "discharged_at",
+  "readiness",
 ];
 
 function DischargeForm({
   payload,
-  onChange,
   onSigned,
 }: {
   payload: DischargePayload;
-  onChange: (next: DischargePayload) => void;
   onSigned: (next: DischargePayload) => void;
 }) {
   const { accessToken } = useAuth();
@@ -774,14 +772,38 @@ function DischargeForm({
     }
   };
 
-  const saveDraft = () =>
-    run(
-      (token) => saveDischargeDraft(token, payload.admission.id, draftInput(form)),
-      (next) => {
-        autosave.markSaved(draft);
-        onChange(next);
-      },
-    );
+  const home = form.disposition === "HOME";
+  // Readiness items the server applies to this client; without the list (an
+  // older server), every optional item is offered.
+  const applies = (key: string) => context?.readiness_items?.includes(key) ?? true;
+  const r = form.readiness;
+  const missing: { id: string; label: string }[] = [];
+  if (!form.disposition) missing.push({ id: "dc-disposition", label: "Disposition" });
+  if (!form.clinicalStatus.trim()) missing.push({ id: "dc-status", label: "Clinical status" });
+  if (!form.treatmentSummary.trim())
+    missing.push({ id: "dc-treatment", label: "Treatment summary" });
+  if (involuntary && !form.legalStatus.trim())
+    missing.push({ id: "dc-legal", label: "Legal status at discharge" });
+  if (home && !amending) {
+    if (!r.meds_reconciled)
+      missing.push({ id: "dc-ready-meds_reconciled", label: "Medicines reconciled" });
+    if (applies("safety") && !context?.safety_plan_signed)
+      missing.push({ id: "dc-ready-safety", label: "Safety plan signed" });
+    if (!form.followUpOn && !(r.no_follow_up_reason ?? "").trim())
+      missing.push({ id: "dc-followup", label: "Follow-up, or why none" });
+    if (form.followUpOn && !form.followUpAt)
+      missing.push({ id: "dc-fu-at", label: "Follow-up date" });
+    if (!r.counter_referral)
+      missing.push({ id: "dc-ready-counter_referral", label: "Counter-referral" });
+    if (applies("naloxone") && !r.naloxone)
+      missing.push({ id: "dc-ready-naloxone", label: "Naloxone" });
+    if (!r.teach_back) missing.push({ id: "dc-ready-teach_back", label: "Teach-back" });
+  }
+  const jumpTo = (id: string) => {
+    const el = document.getElementById(id);
+    el?.scrollIntoView?.({ block: "center", behavior: "smooth" });
+    el?.focus?.({ preventScroll: true });
+  };
 
   const sign = () =>
     run(
@@ -800,16 +822,10 @@ function DischargeForm({
 
   return (
     <div className="flex flex-col gap-4">
-      {amending ? (
+      {amending && (
         <Callout tone="warning" role="status">
           You are amending version {(summary?.version ?? 2) - 1}. Signing saves version{" "}
           {summary?.version} and keeps the original unchanged.
-        </Callout>
-      ) : (
-        <Callout>
-          Signing this discharges the client: the admission is closed, the bed is freed and the
-          admission encounter is closed. The client&apos;s episode of care stays open. A signed
-          summary cannot be edited; corrections are saved as a new version.
         </Callout>
       )}
       {error && <ErrorNote>{error}</ErrorNote>}
@@ -1060,67 +1076,90 @@ function DischargeForm({
         />
       </Card>
 
-      <Card title="Discharge readiness (planned discharge home)">
-        <div className="flex flex-col gap-2 text-[13px]">
-          {(
-            [
-              ["meds_reconciled", "Medicines reconciled with the client"],
-              [
-                "teach_back",
-                "Teach-back done: crisis plan, warning signs and reduced tolerance explained",
-              ],
-            ] as const
-          ).map(([key, label]) => (
-            <label key={key} className="flex items-center gap-2">
-              <input
-                type="checkbox"
-                checked={!!form.readiness[key]}
-                onChange={(e) => set("readiness", { ...form.readiness, [key]: e.target.checked })}
-              />
-              {label}
-            </label>
-          ))}
-          <label className="flex items-center gap-2">
-            Counter-referral
-            <select
-              className={INPUT}
-              value={form.readiness.counter_referral ?? ""}
-              onChange={(e) =>
-                set("readiness", { ...form.readiness, counter_referral: e.target.value })
-              }
-            >
-              <option value="">Choose…</option>
-              <option value="SENT">Sent to the referring service</option>
-              <option value="NO_REFERRER">No referring service</option>
-            </select>
-          </label>
-          <label className="flex items-center gap-2">
-            Naloxone (opioid use)
-            <select
-              className={INPUT}
-              value={form.readiness.naloxone ?? ""}
-              onChange={(e) => set("readiness", { ...form.readiness, naloxone: e.target.value })}
-            >
-              <option value="">Not applicable / choose…</option>
-              <option value="OFFERED">Offered and accepted</option>
-              <option value="DECLINED">Offered and declined</option>
-            </select>
-          </label>
-          <label className="flex items-center gap-2">
-            No follow-up needed because
-            <input
-              className={INPUT}
-              value={form.readiness.no_follow_up_reason ?? ""}
-              onChange={(e) =>
-                set("readiness", { ...form.readiness, no_follow_up_reason: e.target.value })
-              }
-            />
-          </label>
+      {home && (
+        <div id="dc-readiness">
+          <Card title="Ready to go home">
+            <div className="flex flex-col gap-3 text-[13px] text-ink-900">
+              {(
+                [
+                  ["meds_reconciled", "Medicines reconciled with the client"],
+                  [
+                    "teach_back",
+                    "Teach-back done: crisis plan, warning signs and reduced tolerance explained",
+                  ],
+                ] as const
+              ).map(([key, label]) => (
+                <label key={key} className="flex items-center gap-2">
+                  <input
+                    id={`dc-ready-${key}`}
+                    type="checkbox"
+                    className="h-[17px] w-[17px] accent-[var(--green)]"
+                    // eslint-disable-next-line security/detect-object-injection -- fixed keys above.
+                    checked={!!form.readiness[key]}
+                    onChange={(e) =>
+                      set("readiness", { ...form.readiness, [key]: e.target.checked })
+                    }
+                  />
+                  {label}
+                </label>
+              ))}
+              <Field label="Counter-referral" htmlFor="dc-ready-counter_referral">
+                <select
+                  id="dc-ready-counter_referral"
+                  className={INPUT}
+                  value={form.readiness.counter_referral ?? ""}
+                  onChange={(e) =>
+                    set("readiness", { ...form.readiness, counter_referral: e.target.value })
+                  }
+                >
+                  <option value="">Choose…</option>
+                  <option value="SENT">Sent to the referring service</option>
+                  <option value="NO_REFERRER">No referring service</option>
+                </select>
+              </Field>
+              {applies("naloxone") && (
+                <Field label="Naloxone (opioid use)" htmlFor="dc-ready-naloxone">
+                  <select
+                    id="dc-ready-naloxone"
+                    className={INPUT}
+                    value={form.readiness.naloxone ?? ""}
+                    onChange={(e) =>
+                      set("readiness", { ...form.readiness, naloxone: e.target.value })
+                    }
+                  >
+                    <option value="">Choose…</option>
+                    <option value="OFFERED">Offered and accepted</option>
+                    <option value="DECLINED">Offered and declined</option>
+                  </select>
+                </Field>
+              )}
+              {applies("safety") && (
+                <p id="dc-ready-safety" className="flex flex-wrap items-center gap-2">
+                  {context?.safety_plan_signed ? (
+                    <Tag tone="ok">Safety plan signed</Tag>
+                  ) : (
+                    <>
+                      <Tag tone="warn">Safety plan not signed</Tag>
+                      Self-harm risk is active, so the safety plan must be signed first.
+                      <Link
+                        className="font-semibold text-[var(--green)] underline"
+                        to={clientRecordPath(payload.admission.patient_id, "interventions")}
+                      >
+                        Open Interventions → Observation &amp; safety
+                      </Link>
+                    </>
+                  )}
+                </p>
+              )}
+              {fieldErrors.readiness && <ErrorNote>{fieldErrors.readiness}</ErrorNote>}
+            </div>
+          </Card>
         </div>
-      </Card>
+      )}
 
       {!amending && (
         <Card title="Follow-up">
+          <span id="dc-followup" tabIndex={-1} />
           <label className="flex items-center gap-2 text-[13px] text-ink-900">
             <input
               type="checkbox"
@@ -1151,14 +1190,19 @@ function DischargeForm({
               </Field>
             </div>
           )}
-          <p className="mt-1 text-[12px] text-ink-500">
-            The booking is made when you sign; it is not part of the saved draft.
-          </p>
-          {!form.followUpOn && (
-            <p className="mt-2 text-[12px] text-ink-500">
-              If none is booked, the client appears under &ldquo;Discharged, no follow-up
-              booked&rdquo; on the Follow-up screen until one is.
-            </p>
+          {!form.followUpOn && home && (
+            <div className="mt-3">
+              <Field label="No follow-up needed because" htmlFor="dc-ready-no_follow_up_reason">
+                <input
+                  id="dc-ready-no_follow_up_reason"
+                  className={INPUT}
+                  value={form.readiness.no_follow_up_reason ?? ""}
+                  onChange={(e) =>
+                    set("readiness", { ...form.readiness, no_follow_up_reason: e.target.value })
+                  }
+                />
+              </Field>
+            </div>
           )}
         </Card>
       )}
@@ -1175,11 +1219,29 @@ function DischargeForm({
                   ? `Draft saved ${formatDateTime(summary.draft_saved_at)}`
                   : "Nothing saved yet"}
         </span>
+        {missing.length > 0 && (
+          <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5 text-[12.5px]">
+            <span className="font-semibold text-ink-700">Still to do:</span>
+            {missing.map((item) => (
+              <button
+                key={item.id}
+                type="button"
+                className="rounded-full bg-amber-50 px-2 py-0.5 text-amber-800 underline-offset-2 hover:underline"
+                onClick={() => jumpTo(item.id)}
+              >
+                {item.label}
+              </button>
+            ))}
+          </div>
+        )}
         <div className="flex gap-2">
-          <button type="button" className={BTN_GHOST} disabled={busy} onClick={saveDraft}>
-            Save draft
-          </button>
-          <button type="button" className={BTN} disabled={busy} onClick={() => setConfirming(true)}>
+          <button
+            type="button"
+            className={BTN}
+            disabled={busy || missing.length > 0}
+            title={missing.length ? "Complete the items listed first" : undefined}
+            onClick={() => setConfirming(true)}
+          >
             {amending ? "Sign amendment" : "Sign & discharge"}
           </button>
         </div>

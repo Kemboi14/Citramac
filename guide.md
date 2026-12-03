@@ -2198,3 +2198,33 @@ Examples: `medication-routine-national-product` now carries the coded route; new
 `allergy-edge-anaphylaxis`. HL7's validator passes both; `test_terminology.py` checks every mapped
 display against the package, LOINC's check digit, the route and manifestation output, and R4 validity.
 Reversibility: cheap. Codings are added beside local ones; no record or signed document changes.
+
+### 2026-12-03 — an episode stands alone; intake per episode; stopping an unsigned triage
+
+On the owner's decisions of 2026-12-03: an episode of care stands alone. A new episode starts its
+work afresh, and an ended episode is read as a record of its own (the per-episode history document
+is the next step). Allergies, critical alerts, clinical findings and active medicines follow the
+client, not the episode.
+
+1. **Intake per episode** (`intake.episode_intakes`). The intake list, the draft, signing and the
+   journey status use the current (open, else latest) episode's intake only. A new episode starts
+   version 1, prefilled from that episode's triage. History sections (mental health, medical,
+   family, developmental, trauma, education, social, culture, forensic) are prefilled from the last
+   intake signed in an earlier episode, each field marked "carried from previous episode's intake"
+   for the clinician to confirm. Presenting concern, symptoms, risk, substance use, MSE,
+   formulation and impressions start blank. The medication list and allergies are the client's
+   shared lists, as before. An intake saved without an episode belongs to the client's first one.
+   FHIR: unchanged (QuestionnaireResponse on the episode's Encounter).
+2. **Stopping an unsigned triage** (POST `care/clients/<id>/triages/<id>/end/`, clinical staff, a
+   reason required). It becomes Ended unsigned, keeps its draft answers, and can no longer be
+   signed or edited; audited `TRIAGE_ENDED_UNSIGNED`. Before this, only closing the episode ended
+   one. R4 `Encounter.status` finished, as for an episode close.
+3. **A triage overtaken by an admission.** A triage still open from before the client's latest
+   admission no longer sets the client's status or puts them in the triage queue. After discharge,
+   while the episode is open, the Clients list shows "Discharged from inpatient".
+4. **Discharge form.** Readiness items are asked only for a discharge home and only where they
+   apply (naloxone for opioid use; the safety plan when self-harm risk is active, served as
+   `context.readiness_items`). A "Still to do" list beside Sign names what is missing and Sign waits
+   for it. The rules that block signing are unchanged.
+
+Reversibility: cheap. No signed record changes; the intake change only scopes reads and new drafts.
