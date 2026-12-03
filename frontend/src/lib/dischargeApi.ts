@@ -152,6 +152,9 @@ export interface DischargePayload {
     involuntary: boolean;
     legal_status: string;
     legal_order_reference: string;
+    /** Readiness items that apply to this client (server's checklist keys). */
+    readiness_items?: string[];
+    safety_plan_signed?: boolean;
   } | null;
   versions: {
     id: string;

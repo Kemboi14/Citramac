@@ -1,15 +1,17 @@
 import { useEffect, useState } from "react";
-import { CheckCircle2, Clock, Plus, X } from "lucide-react";
+import { Ban, CheckCircle2, Clock, Plus, X } from "lucide-react";
 import { Link } from "react-router-dom";
 import { useAuth } from "../../../auth/useAuth";
+import { ConfirmDialog } from "../../../components/ConfirmDialog";
 import {
+  endUnsignedTriage,
   listClientTriages,
   startNewTriage,
   type ClientTriageRow,
 } from "../../../lib/carePathwayApi";
 import { TriageEncounterScreen } from "../TriageEncounterPage";
 import { formatDateTime } from "../shared/format";
-import { BTN, BTN_GHOST, BTN_SM } from "../shared/styles";
+import { BTN, BTN_GHOST, BTN_SM, INPUT } from "../shared/styles";
 import { Card, ErrorNote, PageHeader, PriorityPill } from "../shared/ui";
 import type { RecordViewProps } from "./types";
 
@@ -27,6 +29,10 @@ export function TriageStage({ patientId, banner, onRecordChanged }: RecordViewPr
   const [version, setVersion] = useState(0);
   const [starting, setStarting] = useState(false);
   const [requestId] = useState(() => crypto.randomUUID());
+  const [stopping, setStopping] = useState<ClientTriageRow | null>(null);
+  const [stopReason, setStopReason] = useState("");
+  const [stopBusy, setStopBusy] = useState(false);
+  const [stopError, setStopError] = useState<string | null>(null);
 
   useEffect(() => {
     if (!accessToken || !latest) return;
@@ -81,6 +87,22 @@ export function TriageStage({ patientId, banner, onRecordChanged }: RecordViewPr
       setError("Couldn't start a new triage. Try again.");
     } finally {
       setStarting(false);
+    }
+  };
+
+  const stopTriage = async () => {
+    if (!accessToken || !stopping) return;
+    setStopBusy(true);
+    setStopError(null);
+    try {
+      await endUnsignedTriage(accessToken, patientId, stopping.id, stopReason);
+      setStopping(null);
+      setStopReason("");
+      changed();
+    } catch (err) {
+      setStopError(err instanceof Error ? err.message : "Couldn't stop this triage.");
+    } finally {
+      setStopBusy(false);
     }
   };
 
@@ -144,14 +166,20 @@ export function TriageStage({ patientId, banner, onRecordChanged }: RecordViewPr
             key={row.id}
             className="flex flex-wrap items-center gap-3 rounded-xl border border-surface-border bg-surface-card p-4 shadow-sm"
           >
-            {row.in_progress ? (
+            {row.status === "ENDED_UNSIGNED" ? (
+              <Ban aria-hidden className="h-6 w-6 shrink-0 text-ink-400" />
+            ) : row.in_progress ? (
               <Clock aria-hidden className="h-6 w-6 shrink-0 text-amber-600" />
             ) : (
               <CheckCircle2 aria-hidden className="h-6 w-6 shrink-0 text-[var(--green)]" />
             )}
             <div className="mr-auto min-w-0">
               <p className="flex flex-wrap items-center gap-2 text-[15px] font-semibold text-ink-900">
-                {row.in_progress ? "Triage in progress" : "Triage completed"}
+                {row.status === "ENDED_UNSIGNED"
+                  ? "Triage stopped — never signed"
+                  : row.in_progress
+                    ? "Triage in progress"
+                    : "Triage completed"}
                 {row.priority && <PriorityPill priority={row.priority} long />}
               </p>
               <p className="text-[12.5px] text-ink-500">
@@ -172,6 +200,18 @@ export function TriageStage({ patientId, banner, onRecordChanged }: RecordViewPr
                 </p>
               )}
             </div>
+            {(row.status === "AWAITING" || row.status === "IN_TRIAGE") && (
+              <button
+                type="button"
+                className={`${BTN_GHOST} ${BTN_SM}`}
+                onClick={() => {
+                  setStopError(null);
+                  setStopping(row);
+                }}
+              >
+                Stop
+              </button>
+            )}
             <button
               type="button"
               className={`${row.in_progress ? BTN : BTN_GHOST} ${BTN_SM}`}
@@ -182,6 +222,36 @@ export function TriageStage({ patientId, banner, onRecordChanged }: RecordViewPr
           </li>
         ))}
       </ol>
+      <ConfirmDialog
+        open={stopping !== null}
+        title="Stop this triage?"
+        confirmLabel="Stop triage"
+        busyLabel="Stopping…"
+        tone="danger"
+        busy={stopBusy}
+        error={stopError}
+        onConfirm={() => void stopTriage()}
+        onCancel={() => setStopping(null)}
+      >
+        <p className="mb-3 text-[13px] text-ink-700">
+          {stopping && `Arrived ${formatDateTime(stopping.arrival_at)}. `}
+          It was never signed. Its answers are kept, but it can no longer be signed. This is
+          recorded with your name and reason.
+        </p>
+        <label
+          className="block text-[13px] font-semibold text-ink-900"
+          htmlFor="triage-stop-reason"
+        >
+          Why is it being stopped?
+        </label>
+        <input
+          id="triage-stop-reason"
+          className={`${INPUT} mt-1 w-full`}
+          value={stopReason}
+          placeholder="e.g. Started in error — client was already admitted"
+          onChange={(e) => setStopReason(e.target.value)}
+        />
+      </ConfirmDialog>
     </div>
   );
 }

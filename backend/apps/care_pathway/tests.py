@@ -597,6 +597,29 @@ class TriageFlowTests(CarePathwayApiTestCase):
         self.assertEqual(detail.data["status"], "IN_TRIAGE")
         self.assertEqual(detail.data["draft"]["answers"], {"d_suicidal": "yes"})
 
+    def test_an_unsigned_triage_is_stopped_with_a_reason_and_cannot_be_signed(self):
+        with platform_admin_context():
+            te = TriageEncounter.objects.get(pk=self.te_id)
+        url = reverse("care-client-triage-end", args=[te.patient_id, self.te_id])
+        refused = self.client.post(url, {"reason": ""}, format="json", **self.auth)
+        self.assertEqual(refused.status_code, 400)
+        stopped = self.client.post(
+            url, {"reason": "Started in error; client was admitted"}, format="json", **self.auth
+        )
+        self.assertEqual(stopped.status_code, 200)
+        with platform_admin_context():
+            te.refresh_from_db()
+        self.assertEqual(te.status, TriageEncounter.STATUS_ENDED_UNSIGNED)
+        self.assertIn("Started in error", te.ended_reason)
+        self.assertEqual(self.raw_sign({"schema": "v5"}).status_code, 400)
+        listed = self.client.get(
+            reverse("care-client-triages", args=[te.patient_id]), **self.auth
+        ).data["results"][0]
+        self.assertEqual(listed["status_label"], "Ended unsigned")
+        self.assertFalse(listed["in_progress"])
+        again = self.client.post(url, {"reason": "Second attempt here"}, format="json", **self.auth)
+        self.assertEqual(again.status_code, 400)
+
     def raw_sign(self, answers, **extra):
         return self.client.post(
             reverse("care-triage-sign", args=[self.te_id]),

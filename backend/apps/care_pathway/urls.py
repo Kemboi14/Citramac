@@ -150,6 +150,11 @@ urlpatterns = [
         name="care-client-triages",
     ),
     path(
+        "care/clients/<uuid:patient_id>/triages/<uuid:triage_id>/end/",
+        views.ClientTriageEndView.as_view(),
+        name="care-client-triage-end",
+    ),
+    path(
         "care/clients/<uuid:patient_id>/banner/",
         views.ClientBannerView.as_view(),
         name="care-client-banner",

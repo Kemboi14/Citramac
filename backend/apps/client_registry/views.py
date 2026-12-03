@@ -89,6 +89,12 @@ class PatientViewSet(AuditedReadMixin, NoHardDeleteMixin, viewsets.ModelViewSet)
         ):
             admissions[admission.patient_id] = admission
 
+        # The latest admission of any status: a triage opened before it is
+        # overtaken by it, and a discharge is shown as such.
+        latest_admission = {}
+        for adm in Admission.objects.filter(patient_id__in=patient_ids).order_by("admitted_at"):
+            latest_admission[adm.patient_id] = adm
+
         episodes = {}
         for episode in EpisodeOfCare.objects.filter(patient_id__in=patient_ids).select_related(
             "care_manager"
@@ -150,11 +156,22 @@ class PatientViewSet(AuditedReadMixin, NoHardDeleteMixin, viewsets.ModelViewSet)
             # Triage states as the triage queue and dashboard show them
             # (services.triage_worklist): a completed triage whose re-check
             # time has come is "Re-check due", not the episode's status.
+            last_admission = latest_admission.get(patient.id)
             triage_state = triage.effective_status if triage else ""
+            if triage and last_admission and last_admission.admitted_at >= triage.arrival_at:
+                triage_state = ""
             if admission:
                 status_label = "Inpatient"
             elif triage_state in TRIAGE_QUEUE_STATES:
                 status_label = EFFECTIVE_STATUS_LABELS[triage_state]
+            elif (
+                last_admission
+                and last_admission.status == "DISCHARGED"
+                and episode
+                and episode.status in EpisodeOfCare.OPEN_STATUSES
+                and (triage is None or last_admission.admitted_at >= triage.arrival_at)
+            ):
+                status_label = "Discharged from inpatient"
             elif episode:
                 status_label = episode.get_status_display()
             else:

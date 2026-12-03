@@ -55,7 +55,7 @@ EFFECTIVE_STATUS_LABELS = {
     "COMPLETED": "Triage completed",
     "RECHECK_COMPLETED": "Re-check completed",
     "RECHECK_DUE": "Re-check due",
-    "ENDED_UNSIGNED": "Ended unsigned (episode closed)",
+    "ENDED_UNSIGNED": "Ended unsigned",
 }
 
 
@@ -611,6 +611,38 @@ def register_arrival(user, data):
 
 
 @transaction.atomic
+@transaction.atomic
+def end_unsigned_triage(user, triage_encounter, reason):
+    """Stop a triage that was started and never signed (owner, 2026-12-03): it
+    becomes Ended unsigned, keeps its draft answers and can no longer be signed
+    — the same end an episode's close gives it, for one triage, with a reason."""
+    from apps.sysadmin_audit.audit import write_event
+    from apps.sysadmin_audit.models import AuditLogEntry
+
+    reason = (reason or "").strip()
+    if len(reason) < 5:
+        raise ValidationError(
+            {"reason": "Say why this triage is being stopped (at least 5 characters)."}
+        )
+    te = TriageEncounter.objects.select_for_update().get(pk=triage_encounter.pk)
+    if te.status not in (TriageEncounter.STATUS_AWAITING, TriageEncounter.STATUS_IN_TRIAGE):
+        raise ValidationError({"detail": "Only a triage that was never signed can be stopped."})
+    te.status = TriageEncounter.STATUS_ENDED_UNSIGNED
+    te.ended_at, te.ended_reason = (
+        timezone.now(),
+        f"Stopped by {user_display(user)}: {reason}"[:300],
+    )
+    te.save(update_fields=["status", "ended_at", "ended_reason", "updated_at"])
+    write_event(
+        te.organization_id,
+        AuditLogEntry.ACTION_UPDATE,
+        "care_pathway.triageencounter",
+        te.pk,
+        {"event": "TRIAGE_ENDED_UNSIGNED", "reason": reason},
+    )
+    return te
+
+
 def start_new_triage(user, patient, request_id):
     """A new arrival for a client already registered: opens a new triage
     encounter straight away, without re-registering (their details are not
@@ -1132,6 +1164,15 @@ def psychiatry_queue():
 # ── Worklist & banner ──
 
 
+def admitted_since_triage():
+    """Exists(): the triage's client was admitted at or after its arrival."""
+    return Exists(
+        Admission.objects.filter(
+            patient=OuterRef("patient"), admitted_at__gte=OuterRef("arrival_at")
+        )
+    )
+
+
 def triage_worklist():
     now = timezone.now()
     rows = (
@@ -1148,6 +1189,9 @@ def triage_worklist():
             )
         )
         .select_related("patient", "last_triaged_by")
+        # A triage left open before the client was admitted is overtaken by the
+        # admission: the client is not waiting for triage any more.
+        .exclude(admitted_since_triage())
     )
     items = []
     for te in rows:
@@ -1297,6 +1341,8 @@ def banner_for(patient, include_journey=False):
 
 def journey_status_for(patient, episode, latest_triage, signed_triage):
     """Read-only journey progress, derived from persisted workflow records."""
+    from . import intake as intake_module
+
     triage_in_progress = latest_triage and latest_triage.status in (
         TriageEncounter.STATUS_AWAITING,
         TriageEncounter.STATUS_IN_TRIAGE,
@@ -1308,7 +1354,7 @@ def journey_status_for(patient, episode, latest_triage, signed_triage):
     }
 
     intake = (
-        IntakeAssessment.objects.filter(patient=patient).order_by("-created_at", "-version").first()
+        intake_module.episode_intakes(patient, episode).order_by("-created_at", "-version").first()
     )
     status["intake"] = (
         "complete"
@@ -2326,6 +2372,15 @@ def discharge_context(admission):
         "involuntary": admission.admission_type == "INVOLUNTARY",
         "legal_status": admission.legal_status,
         "legal_order_reference": admission.legal_order_reference,
+        # Which planned-discharge readiness items apply to this client, so the
+        # form asks only for those (naloxone for opioid use, the safety plan
+        # when self-harm risk is active) and can say what is left before signing.
+        "readiness_items": [
+            item["key"] for item in readiness_checklist(admission.patient, {}, False)
+        ],
+        "safety_plan_signed": admission.patient.safety_plans.filter(
+            signed_at__isnull=False
+        ).exists(),
     }
 
 
