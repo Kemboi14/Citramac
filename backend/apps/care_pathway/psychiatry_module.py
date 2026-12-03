@@ -83,10 +83,10 @@ def _latest_note(patient, status=None):
 
 def _open_review(patient):
     tasks = CareTask.objects.filter(
-            patient=patient,
-            focus_type__in=REVIEW_FOCUS_TYPES,
-            status__in=OPEN_TASK_STATUSES,
-        )
+        patient=patient,
+        focus_type__in=REVIEW_FOCUS_TYPES,
+        status__in=OPEN_TASK_STATUSES,
+    )
     episode = services.current_or_latest_episode(patient)
     if episode is not None:
         tasks = tasks.filter(
@@ -875,8 +875,7 @@ def _open_withdrawal_review(patient):
         return None
     return (
         CareTask.objects.filter(
-            Q(episode=episode)
-            | Q(episode__isnull=True, triage_encounter__episode=episode),
+            Q(episode=episode) | Q(episode__isnull=True, triage_encounter__episode=episode),
             patient=patient,
             focus_type=psychiatric_review.FOCUS,
             status__in=OPEN_TASK_STATUSES,
@@ -1141,17 +1140,21 @@ def candidates():
             signed_note.setdefault(note.patient_id, note)
 
     reviews = {}
-    for task in CareTask.objects.filter(
-        patient_id__in=patient_ids,
-        focus_type__in=REVIEW_FOCUS_TYPES,
-        status__in=OPEN_TASK_STATUSES,
-    ).filter(
-        Q(episode__status__in=EpisodeOfCare.OPEN_STATUSES)
-        | Q(
-            episode__isnull=True,
-            triage_encounter__episode__status__in=EpisodeOfCare.OPEN_STATUSES,
+    for task in (
+        CareTask.objects.filter(
+            patient_id__in=patient_ids,
+            focus_type__in=REVIEW_FOCUS_TYPES,
+            status__in=OPEN_TASK_STATUSES,
         )
-    ).order_by("created_at"):
+        .filter(
+            Q(episode__status__in=EpisodeOfCare.OPEN_STATUSES)
+            | Q(
+                episode__isnull=True,
+                triage_encounter__episode__status__in=EpisodeOfCare.OPEN_STATUSES,
+            )
+        )
+        .order_by("created_at")
+    ):
         reviews[task.patient_id] = task
 
     alerts = {}

@@ -245,9 +245,7 @@ def patient_items(patient, now=None):
         add("intake:draft", "Intake", "Intake is an unsigned draft")
 
     for task in episode_scope.in_current_episode(
-        CarePlanTask.objects.filter(
-            activity__care_plan__patient=patient, done_at__isnull=True
-        ),
+        CarePlanTask.objects.filter(activity__care_plan__patient=patient, done_at__isnull=True),
         patient,
         "activity__care_plan__episode",
     ).select_related("activity"):
@@ -281,9 +279,7 @@ def patient_items(patient, now=None):
 
     risky = any(a["severity"] == "high" for a in active_alerts(patient))
     for appt in episode_scope.in_current_episode(
-        Appointment.objects.filter(
-            patient=patient, status="NO_SHOW", dna_actioned_at__isnull=True
-        ),
+        Appointment.objects.filter(patient=patient, status="NO_SHOW", dna_actioned_at__isnull=True),
         patient,
     ):
         text = (
@@ -393,17 +389,21 @@ def my_tasks(user):
             }
         )
 
-    open_tasks = CareTask.objects.filter(
-        completed_at__isnull=True,
-        status__in=CareTask.OPEN_STATUSES,
-    ).filter(
-        Q(episode__status__in=EpisodeOfCare.OPEN_STATUSES)
-        | Q(
-            episode__isnull=True,
-            triage_encounter__episode__status__in=EpisodeOfCare.OPEN_STATUSES,
+    open_tasks = (
+        CareTask.objects.filter(
+            completed_at__isnull=True,
+            status__in=CareTask.OPEN_STATUSES,
         )
-        | Q(episode__isnull=True, patient__episodes__isnull=True)
-    ).select_related("patient")
+        .filter(
+            Q(episode__status__in=EpisodeOfCare.OPEN_STATUSES)
+            | Q(
+                episode__isnull=True,
+                triage_encounter__episode__status__in=EpisodeOfCare.OPEN_STATUSES,
+            )
+            | Q(episode__isnull=True, patient__episodes__isnull=True)
+        )
+        .select_related("patient")
+    )
     role_names = list(user.roles.filter(is_active=True).values_list("name", flat=True))
     assigned = [(t, "Assigned to you") for t in open_tasks.filter(assignee=user)]
     team = [

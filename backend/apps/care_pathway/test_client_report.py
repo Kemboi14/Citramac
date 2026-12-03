@@ -205,9 +205,7 @@ class EpisodeRecordTests(CarePathwayApiTestCase):
             {task["key"].removeprefix("caretask:") for task in my_tasks(self.nurse)},
         )
 
-        snapshot = self.client.get(
-            reverse("care-client-snapshot", args=[self.pid]), **self.auth
-        )
+        snapshot = self.client.get(reverse("care-client-snapshot", args=[self.pid]), **self.auth)
         self.assertEqual(snapshot.status_code, 200, snapshot.data)
         self.assertEqual(snapshot.data["presenting_concern"], "")
         self.assertIsNone(snapshot.data["triage"])
@@ -218,9 +216,9 @@ class EpisodeRecordTests(CarePathwayApiTestCase):
         from .models import EpisodeOfCare
 
         with platform_admin_context():
-            return EpisodeOfCare.objects.filter(patient_id=self.pid).exclude(
-                pk=self.first.pk
-            ).get().pk
+            return (
+                EpisodeOfCare.objects.filter(patient_id=self.pid).exclude(pk=self.first.pk).get().pk
+            )
 
 
 class RegistrationNewEpisodeTests(CarePathwayApiTestCase):

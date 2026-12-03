@@ -218,9 +218,7 @@ def score_recorded(patient, user, instrument):
         _complete(
             list(
                 episode_scope.in_current_episode(
-                    CareTask.objects.filter(
-                        patient=patient, action_code=code, focus_type=""
-                    ),
+                    CareTask.objects.filter(patient=patient, action_code=code, focus_type=""),
                     patient,
                 ).exclude(status="COMPLETED")
             ),

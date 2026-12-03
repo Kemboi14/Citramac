@@ -2568,9 +2568,11 @@ class TariffCatalogueView(APIView):
 def _red_orange_count():
     count = 0
     seen = set()
-    for episode in EpisodeOfCare.objects.filter(
-        status__in=EpisodeOfCare.OPEN_STATUSES
-    ).select_related("patient").order_by("-period_start"):
+    for episode in (
+        EpisodeOfCare.objects.filter(status__in=EpisodeOfCare.OPEN_STATUSES)
+        .select_related("patient")
+        .order_by("-period_start")
+    ):
         if episode.patient_id in seen:
             continue
         seen.add(episode.patient_id)
@@ -2802,10 +2804,14 @@ def operational_overview():
         ).values_list("patient_id", flat=True)
     )
     latest_priority = {}
-    for episode in EpisodeOfCare.objects.filter(
-        status__in=EpisodeOfCare.OPEN_STATUSES,
-        patient_id__in=in_care,
-    ).select_related("patient").order_by("-period_start"):
+    for episode in (
+        EpisodeOfCare.objects.filter(
+            status__in=EpisodeOfCare.OPEN_STATUSES,
+            patient_id__in=in_care,
+        )
+        .select_related("patient")
+        .order_by("-period_start")
+    ):
         if episode.patient_id in latest_priority:
             continue
         triage = services.latest_signed_triage(episode.patient, episode)
