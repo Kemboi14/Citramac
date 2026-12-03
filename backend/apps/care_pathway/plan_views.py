@@ -205,6 +205,7 @@ class CarePlanCatalogueView(APIView):
 
 
 class CarePlanWorkspaceView(APIView):
+    @clinical_only()
     def get(self, request, patient_id):
         patient = _patient(patient_id)
         plan = services.get_or_create_care_plan(patient, request.user)
@@ -213,6 +214,7 @@ class CarePlanWorkspaceView(APIView):
 
 class CarePlanActionDecisionView(APIView):
     @transaction.atomic
+    @clinical_only()
     def post(self, request, patient_id, key):
         patient = _patient(patient_id)
         plan = services.writable_care_plan(patient, request.user)
@@ -233,6 +235,7 @@ class CarePlanActionDecisionView(APIView):
             _record_care_plan_note(patient, plan, activity, request.user, note)
         return Response(_workspace(patient, plan, request.user))
 
+    @clinical_only()
     def delete(self, request, patient_id, key):
         """Take back an action from the plan, before it is signed."""
         patient = _patient(patient_id)
@@ -533,6 +536,7 @@ class SeniorsView(APIView):
 
 
 class PlanTaskView(APIView):
+    @clinical_only()
     def patch(self, request, pk):
         task = get_object_or_404(CarePlanTask, pk=pk)
         done = request.data.get("done")

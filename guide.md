@@ -2371,3 +2371,22 @@ Admin restores it by giving the role the permission. Not clinical data capture; 
 Reversibility: cheap. Additive columns and a link table (`client_registry 0031–0032`,
 `care_pathway 0079`, `documents 0007`, `mhp_program 0012`, `accounts 0031`). No record changes;
 removing the permission class restores the old access.
+
+### 2026-12-03 — clinical reads closed to non-clinical staff (audit finding 1)
+
+From the owner's audit report (Critical: "API permissions"), confirmed ("yes go ahead"). Several
+reads and writes still only checked that someone was signed in, so a front-desk account could open
+clinical content through the API even though no screen showed it. They now need clinical staff
+(`clinical_only()`, `clinical.care.record`):
+
+- the triage encounter (GET `care/triage/<id>/`), the psychiatry queue;
+- the intake, its draft (read and save) and its signed summaries;
+- the client's allergies and medication history;
+- the care-plan workspace, deciding a care-plan action, and updating a plan task.
+
+Opening the psychiatry queue now writes one VIEW audit entry per client listed; it returns names and
+priorities, and before this it was not audited. Front desk keeps registration, registry search and
+starting an episode (2026-12-03), none of which use these endpoints.
+`test_clinical_permissions.py` pins the refusals.
+
+Not clinical data capture; no FHIR change. Reversibility: cheap — access checks only, no record changes.

@@ -599,6 +599,7 @@ def _recheck_payload(recheck):
 class TriageEncounterView(APIView):
     """Everything the triage / re-check screen needs in one call."""
 
+    @clinical_only()
     def get(self, request, pk):
         te = _triage(pk)
         log_view(te)
@@ -1015,6 +1016,7 @@ class OpenPsychiatryReviewView(APIView):
 
 
 class PsychiatryQueueView(APIView):
+    @clinical_only()
     def get(self, request):
         from django.conf import settings
 
@@ -1024,7 +1026,8 @@ class PsychiatryQueueView(APIView):
         targets = getattr(settings, "SEEN_BY_CLINICIAN_TARGET_MINUTES", None) or {}
         now = timezone.now()
         rows = []
-        for te in services.psychiatry_queue():
+        queue = list(services.psychiatry_queue())
+        for te in queue:
             owner, team = responsible(te)
             waited = (
                 int((now - te.arrival_at).total_seconds() // 60)
@@ -1066,6 +1069,10 @@ class PsychiatryQueueView(APIView):
                     "team": team,
                 }
             )
+        # The queue shows identifiable clinical detail for many clients: each
+        # listed client's record read is audited, as a single-client read is.
+        for patient in {te.patient_id: te.patient for te in queue}.values():
+            log_view(patient)
         return Response({"results": rows})
 
 
@@ -2106,6 +2113,7 @@ class ClientIntakeSummariesView(APIView):
     label / answer (the client report's rendering, restricted fields withheld
     unless the reader may see them). Read-only; audited as a client-record read."""
 
+    @clinical_only()
     def get(self, request, patient_id):
         from . import client_report
         from . import intake as intake_module
@@ -2125,6 +2133,7 @@ class ClientIntakeSummariesView(APIView):
 
 
 class ClientIntakeView(APIView):
+    @clinical_only()
     def get(self, request, patient_id):
         patient = _patient(patient_id)
         intakes = intake_service.episode_intakes(patient).select_related("author")
@@ -2171,12 +2180,14 @@ def _draft_payload(draft, request):
 class ClientIntakeDraftView(APIView):
     """GET opens (or creates) the editable draft; PUT autosaves it."""
 
+    @clinical_only()
     def get(self, request, patient_id):
         patient = _patient(patient_id)
         draft = intake_service.open_draft(patient, request.user)
         log_view(draft)
         return Response(_draft_payload(draft, request))
 
+    @clinical_only()
     def put(self, request, patient_id):
         patient = _patient(patient_id)
         draft = intake_service.current_draft(patient)
@@ -2209,6 +2220,7 @@ class ClientIntakeEditReasonView(APIView):
 class ClientMedicationHistoryView(APIView):
     """The shared structured medication list (one store for intake, MAR, discharge)."""
 
+    @clinical_only()
     def get(self, request, patient_id):
         rows = MedicationHistoryEntry.objects.filter(
             patient_id=patient_id, superseded_at__isnull=True
@@ -2237,6 +2249,7 @@ class ClientAllergyView(APIView):
     GET the record; POST adds a reaction; PUT sets status / source of information,
     or `confirm: true` for "Confirm — unchanged" (INT-06)."""
 
+    @clinical_only()
     def get(self, request, patient_id):
         return Response(_allergy_payload(_patient(patient_id)))
 
