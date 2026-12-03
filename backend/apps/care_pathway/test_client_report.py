@@ -104,3 +104,46 @@ class ClientReportTests(CarePathwayApiTestCase):
         self.assertEqual(missing.status_code, 404)
         unknown = self.client.get(url, {"part": "everything", "item": "x"}, **self.auth)
         self.assertEqual(unknown.status_code, 404)
+
+
+class EpisodeRecordTests(CarePathwayApiTestCase):
+    """An episode stands alone (2026-12-03): its record holds only its own work."""
+
+    def setUp(self):
+        super().setUp()
+        self.make_clinical()
+        self.pid = self.register().data["patient_id"]
+        from django.utils import timezone
+
+        from .models import EpisodeOfCare
+
+        with platform_admin_context():
+            first = EpisodeOfCare.objects.get(patient_id=self.pid)
+            first.status = "finished"
+            first.period_end = timezone.now()
+            first.save()
+        self.first = first
+        self.register(patient_id=self.pid)  # returns: a new episode and triage
+
+    def test_episodes_are_listed_and_each_record_holds_only_its_own_triage(self):
+        listed = self.client.get(
+            reverse("care-client-episodes", args=[self.pid]), **self.auth
+        ).data["results"]
+        self.assertEqual(len(listed), 2)
+        self.assertFalse(listed[1]["open"])
+        self.assertEqual(listed[1]["id"], str(self.first.pk))
+        url = reverse("care-client-report", args=[self.pid])
+        for row in listed:
+            record = self.client.get(url, {"episode": row["id"]}, **self.auth)
+            self.assertEqual(record.status_code, 200, record.data)
+            self.assertEqual(len(record.data["triages"]), 1)
+            self.assertEqual(record.data["episode"]["id"], row["id"])
+        whole = self.client.get(url, **self.auth).data
+        self.assertEqual(len(whole["triages"]), 2)
+
+    def test_another_clients_episode_is_not_found(self):
+        other = self.register(full_name="Brian Otieno Odhiambo").data["patient_id"]
+        url = reverse("care-client-report", args=[other])
+        self.assertEqual(
+            self.client.get(url, {"episode": str(self.first.pk)}, **self.auth).status_code, 404
+        )

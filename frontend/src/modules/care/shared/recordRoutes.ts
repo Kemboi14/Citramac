@@ -7,6 +7,7 @@ export const RECORD_VIEWS = [
   { key: "legal", label: "Legal & consent" },
   { key: "mse", label: "MSE" },
   { key: "attachments", label: "Attachments" },
+  { key: "episodes", label: "Episodes of care" },
   { key: "journey", label: "Journey" },
 ] as const;
 
@@ -28,6 +29,7 @@ export type RecordView =
   | "legal"
   | "mse"
   | "attachments"
+  | "episodes"
   | "triage"
   | "intake"
   | "care-plan"
@@ -52,12 +54,16 @@ export function clientRecordPath(patientId: string, view: RecordView = "triage")
 
 /** The full read-only report of everything recorded for a client, optionally
  * opened on one of its tabs and lists. */
-export function clientReportPath(patientId: string, open?: { tab: string; filter?: string }) {
+export function clientReportPath(
+  patientId: string,
+  open?: { tab?: string; filter?: string; episode?: string },
+) {
   const base = `/clinical/clients/${patientId}/report`;
   if (!open) return base;
   const query = new URLSearchParams({
-    tab: open.tab,
+    ...(open.tab ? { tab: open.tab } : {}),
     ...(open.filter ? { filter: open.filter } : {}),
+    ...(open.episode ? { episode: open.episode } : {}),
   });
   return `${base}?${query}`;
 }

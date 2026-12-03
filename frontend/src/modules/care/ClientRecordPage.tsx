@@ -18,6 +18,7 @@ import { LegalView } from "./record/LegalView";
 import { MseView } from "./record/MseView";
 import { OutcomesStage } from "./record/OutcomesStage";
 import { SnapshotView } from "./record/SnapshotView";
+import { EpisodesView } from "./record/EpisodesView";
 import { TimelineView } from "./record/TimelineView";
 import { TriageStage } from "./record/TriageStage";
 import type { RecordViewProps } from "./record/types";
@@ -30,6 +31,7 @@ const VIEWS = new Set<string>([
   "mse",
   "legal",
   "attachments",
+  "episodes",
   "triage",
   "intake",
   "care-plan",
@@ -53,6 +55,8 @@ function renderView(view: RecordView, props: RecordViewProps) {
       return <LegalView {...props} />;
     case "attachments":
       return <DocumentLibrary patientId={props.patientId} />;
+    case "episodes":
+      return <EpisodesView {...props} />;
     case "triage":
       return <TriageStage {...props} />;
     case "intake":
@@ -129,6 +133,22 @@ export function ClientRecordPage() {
         <Callout role="alert">
           A signed triage record is required before opening the Psychiatry workflow.
         </Callout>
+      );
+    } else if (loadedBanner.episode_open === false && JOURNEY_KEYS.has(active)) {
+      // The episode has ended: its work is read in its episode record, and a
+      // returning client starts a new episode with a new triage.
+      body = (
+        <>
+          <Callout role="status">
+            This client&apos;s last episode of care has ended. Everything done in it is in its
+            episode record —{" "}
+            <Link className="font-semibold underline" to={clientRecordPath(patientId, "episodes")}>
+              Episodes of care
+            </Link>
+            . To see the client again, start a new triage.
+          </Callout>
+          {active === "triage" && <div className="mt-4">{renderView(active, props)}</div>}
+        </>
       );
     } else {
       body = renderView(active, props);

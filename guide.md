@@ -2228,3 +2228,27 @@ client, not the episode.
    for it. The rules that block signing are unchanged.
 
 Reversibility: cheap. No signed record changes; the intake change only scopes reads and new drafts.
+
+**Same day — the episode on every record, and the episode record.**
+
+5. **Every clinical record carries its episode.** Seventeen record types that had none now have
+   `episode` (migration `care_pathway 0077`): outcome scores, assessment attempts and tool
+   decisions, safety plans, co-sign requests, intervention deliveries, observation (level changes,
+   entries, handovers), restrictive practice, risk proposals, capacity assessments, visit consents,
+   therapy courses, OAT enrolments, naloxone supplies and statutory legal forms. New rows are
+   stamped on save with the client's open episode, else their latest (`episode_scope.py`); a row
+   that already carries one is never changed. Existing rows were matched to the episode running
+   when they were created. The v3 `mhp_program.PsychotherapySession` archive is read-only and was
+   not changed.
+6. **Episodes of care** (client record → Episodes of care; GET `care/clients/<id>/episodes/`): each
+   episode with its dates, branch, coordinator and outcome. **Open episode record** opens the
+   client report limited to that episode (`?episode=<id>` on `care/clients/<id>/report/` and
+   `…/report/print/`, Preview and PDF): its triages, intake, care plan, admissions, interventions,
+   group sessions, outcome scores and outcome, discharges, notes, appointments, follow-ups and
+   activity. Allergies and active alerts are the client's and stay. Same access rules as each
+   record's own screen; every opening is a VIEW (an EXPORT for a PDF) naming the episode.
+7. **An ended episode.** When the client's latest episode has ended, the journey screens say so
+   and point to its episode record; the Triage tab stays usable to start a new episode.
+
+Reversibility: cheap. The migration adds a nullable link and fills it; reversing drops the column.
+No signed record's content changes.

@@ -22,12 +22,60 @@ from .views import _patient
 AUDIT_MODEL = "care_pathway.clientreport"
 
 
-def _audit(patient, request, output):
+def _episode(request, patient):
+    """?episode=<id>: the episode record (one episode's work), else None."""
+    episode_id = request.query_params.get("episode") or ""
+    if not episode_id:
+        return None
+    from .models import EpisodeOfCare
+
+    episode = EpisodeOfCare.objects.filter(pk=episode_id, patient=patient).first()
+    if episode is None:
+        raise Http404
+    return episode
+
+
+def _audit(patient, request, output, episode=None):
+    entry = {"report": "full client report", "output": output}
+    if episode is not None:
+        entry = {"report": "episode record", "episode": str(episode.pk), "output": output}
     write_entry(
         patient,
         AuditLogEntry.ACTION_EXPORT if output == "PDF download" else AuditLogEntry.ACTION_VIEW,
-        {"report": "full client report", "output": output},
+        entry,
     )
+
+
+class ClientEpisodesView(APIView):
+    """GET care/clients/<id>/episodes/ — the client's episodes of care, newest
+    first, each openable as its episode record."""
+
+    @clinical_only()
+    def get(self, request, patient_id):
+        from .models import EpisodeOfCare, EpisodeOutcome
+
+        patient = _patient(patient_id)
+        outcomes = dict(EpisodeOutcome.OUTCOME_CHOICES)
+        rows = []
+        for episode in (
+            EpisodeOfCare.objects.filter(patient=patient)
+            .select_related("branch", "care_manager")
+            .order_by("-period_start")
+        ):
+            outcome = EpisodeOutcome.objects.filter(episode=episode).first()
+            rows.append(
+                {
+                    "id": str(episode.id),
+                    "open": episode.status in EpisodeOfCare.OPEN_STATUSES,
+                    "status_label": episode.get_status_display(),
+                    "started_at": episode.period_start.isoformat(),
+                    "ended_at": episode.period_end.isoformat() if episode.period_end else None,
+                    "branch": episode.branch.name if episode.branch_id else "",
+                    "care_coordinator": services.user_display(episode.care_manager),
+                    "outcome": outcomes.get(outcome.outcome, outcome.outcome) if outcome else "",
+                }
+            )
+        return Response({"results": rows})
 
 
 def _branch(patient):
@@ -43,8 +91,9 @@ class ClientReportView(APIView):
     @clinical_only()
     def get(self, request, patient_id):
         patient = _patient(patient_id)
-        report = client_report.compile_report(patient, request.user)
-        _audit(patient, request, "preview")
+        episode = _episode(request, patient)
+        report = client_report.compile_report(patient, request.user, episode)
+        _audit(patient, request, "preview", episode)
         return Response(report)
 
 
@@ -97,20 +146,31 @@ class ClientReportPrintView(APIView):
     @clinical_only()
     def get(self, request, patient_id):
         patient = _patient(patient_id)
-        report = client_report.compile_report(patient, request.user)
+        episode = _episode(request, patient)
+        report = client_report.compile_report(patient, request.user, episode)
         output = "PDF download" if printing.wants_pdf(request) else "preview"
         part = request.query_params.get("part") or ""
         if part:
             return self._one(request, patient, report, part, output)
-        _audit(patient, request, output)
+        _audit(patient, request, output, episode)
         context = {
-            "title": client_report.TITLE,
+            "title": "Episode record" if episode else client_report.TITLE,
             "letterhead": printing.letterhead(patient.organization, _branch(patient)),
             "meta": [
                 ("Reference", report["reference"]),
                 ("Client", report["client"]["citramac_number"] or report["client"]["mrn"]),
                 ("Compiled", report["generated_on"]),
-            ],
+            ]
+            + (
+                [
+                    (
+                        "Episode",
+                        f"{report['episode']['started_on']} – {report['episode']['ended_on'] or 'open'}",
+                    )
+                ]
+                if episode
+                else []
+            ),
             "report": report,
             "printed_by": services.user_display(request.user),
             "printed_at": facility_time.local_format(facility_time.local_now(), "%d %b %Y %H:%M"),

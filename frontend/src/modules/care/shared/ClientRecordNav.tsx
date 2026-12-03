@@ -50,7 +50,7 @@ function persistedStatus(
 
 // The record's main views, in the order clinicians use them; the rest are one
 // click away in the ⋮ menu (an open one also shows as a tab).
-const PRIMARY_KEYS = ["journey", "mse", "legal"];
+const PRIMARY_KEYS = ["journey", "mse", "legal", "episodes"];
 const PRIMARY_VIEWS = PRIMARY_KEYS.map((key) => RECORD_VIEWS.find((item) => item.key === key)!);
 const MORE_VIEWS = RECORD_VIEWS.filter((item) => !PRIMARY_KEYS.includes(item.key));
 const MORE_HINTS: Record<string, string> = {

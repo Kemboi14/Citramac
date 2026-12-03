@@ -1320,6 +1320,7 @@ def banner_for(patient, include_journey=False):
         # BAN-10 / LGL-DATA-01 — legal admission status + notice countdown.
         "legal_status": _legal_banner(patient),
         "episode_id": str(episode.id) if episode else None,
+        "episode_open": bool(episode and episode.status in EpisodeOfCare.OPEN_STATUSES),
         # The visit the dashboard opens for this client: the one waiting in the
         # triage queue, else the latest.
         "latest_triage_encounter_id": (
