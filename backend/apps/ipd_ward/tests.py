@@ -430,6 +430,7 @@ class WardBedEditTests(APITestCase):
                 organization=self.org,
                 is_active=True,
             )
+            self.nurse.roles.add(Role.objects.get(name="Nurse", organization__isnull=True))
             self.patient = Patient.objects.create(
                 organization=self.org,
                 first_name="Faith",
@@ -525,8 +526,7 @@ class AccommodationTests(APITestCase):
                 organization=self.org,
                 is_active=True,
             )
-            from apps.accounts.models import Role
-
+            self.nurse.roles.add(Role.objects.get(name="Nurse", organization__isnull=True))
             self.admin.roles.add(Role.objects.get(name="Org Admin", organization__isnull=True))
             self.patient = Patient.objects.create(
                 organization=self.org,

@@ -14,6 +14,7 @@ import {
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { useAuth } from "../../auth/useAuth";
 import {
+  bringClientIntoBranch,
   checkRegistrationDuplicates,
   getClientBanner,
   getRegistration,
@@ -30,6 +31,7 @@ import {
   type DuplicateMatch,
   type IdentityDetails,
   type IdentityStatus,
+  type RegisteredElsewhere,
   type RegistrationPayload,
   type RegistrationRow,
   type ValueSetConcept,
@@ -542,6 +544,12 @@ export function RegistrationPage() {
   // "different person" confirmation. `mergeTarget` is set when resolving an
   // identity onto an already-registered client.
   const [dupMatches, setDupMatches] = useState<DuplicateMatch[] | null>(null);
+  // Exact identifier matches registered at a branch this user can't see: the
+  // client is brought in with a reason, never registered a second time.
+  const [elsewhere, setElsewhere] = useState<RegisteredElsewhere[]>([]);
+  const [bringReason, setBringReason] = useState("");
+  const [bringError, setBringError] = useState<string | null>(null);
+  const [bringing, setBringing] = useState(false);
   const [confirmedNew, setConfirmedNew] = useState(false);
   const [mergeTarget, setMergeTarget] = useState<{ id: string; label: string } | null>(null);
   const [mergeReason, setMergeReason] = useState("");
@@ -699,6 +707,9 @@ export function RegistrationPage() {
     setConsent(EMPTY_CONSENT);
     setAppointmentMessages(EMPTY_APPOINTMENT_MESSAGES);
     setDupMatches(null);
+    setElsewhere([]);
+    setBringReason("");
+    setBringError(null);
     setConfirmedNew(false);
     setMode("IDENTIFIED");
     setFeedback(null);
@@ -954,6 +965,7 @@ export function RegistrationPage() {
             exclude_patient_id: resolveId,
           });
           if (matches.length) {
+            setElsewhere([]);
             setDupMatches(matches);
             setSubmitting(false);
             return;
@@ -981,18 +993,22 @@ export function RegistrationPage() {
       // already belongs to someone blocks registration, and a probable match
       // must be explicitly dismissed.
       if (!selected && identified && !confirmedNew) {
-        const { matches } = await checkRegistrationDuplicates(accessToken, {
-          first_name: form.firstName.trim(),
-          last_name: form.lastName.trim(),
-          date_of_birth: form.dob || undefined,
-          sex: form.sex || undefined,
-          phone: form.phone.trim() || undefined,
-          id_document_type: form.idType || undefined,
-          id_document_number: documentNumber || undefined,
-          unhcr_number: form.unhcrNumber.trim() || undefined,
-          sha_member_number: form.shaMemberNumber.trim() || undefined,
-        });
-        if (matches.length) {
+        const { matches, elsewhere: atOtherBranch } = await checkRegistrationDuplicates(
+          accessToken,
+          {
+            first_name: form.firstName.trim(),
+            last_name: form.lastName.trim(),
+            date_of_birth: form.dob || undefined,
+            sex: form.sex || undefined,
+            phone: form.phone.trim() || undefined,
+            id_document_type: form.idType || undefined,
+            id_document_number: documentNumber || undefined,
+            unhcr_number: form.unhcrNumber.trim() || undefined,
+            sha_member_number: form.shaMemberNumber.trim() || undefined,
+          },
+        );
+        if (matches.length || atOtherBranch?.length) {
+          setElsewhere(atOtherBranch ?? []);
           setDupMatches(matches);
           setSubmitting(false);
           return;
@@ -1077,8 +1093,37 @@ export function RegistrationPage() {
     }
   }
 
+  async function bringIntoBranch(item: RegisteredElsewhere) {
+    if (!accessToken) return;
+    if (!bringReason.trim()) {
+      setBringError("Say why this client is being seen at this branch.");
+      return;
+    }
+    setBringing(true);
+    setBringError(null);
+    try {
+      const row = await bringClientIntoBranch(accessToken, {
+        kind: item.identifier_kind,
+        value: item.identifier_value,
+        reason: bringReason.trim(),
+      });
+      setDupMatches(null);
+      setElsewhere([]);
+      setBringReason("");
+      selectClient(row);
+      setFeedback(
+        `${row.name} was registered at ${item.branch} and is now also seen here. Their record is shown below.`,
+      );
+    } catch (err) {
+      setBringError(errorText(err, OFFLINE));
+    } finally {
+      setBringing(false);
+    }
+  }
+
   function chooseExistingClient(match: DuplicateMatch) {
     setDupMatches(null);
+    setElsewhere([]);
     if (resolving) {
       // Merge the temporary record into this client on submit.
       const label = `${match.client.name} · ${match.client.citramac_number}`;
@@ -1969,7 +2014,7 @@ export function RegistrationPage() {
               <Callout>
                 <div className="w-full">
                   <strong>
-                    {dupMatches.some((m) => m.match === "exact")
+                    {dupMatches.some((m) => m.match === "exact") || elsewhere.length
                       ? "This person is already registered."
                       : resolving
                         ? "This person may already be registered — merge rather than keep two records."
@@ -1991,7 +2036,45 @@ export function RegistrationPage() {
                       </li>
                     ))}
                   </ul>
-                  {!dupMatches.some((m) => m.match === "exact") && (
+                  {elsewhere.map((item) => (
+                    <div key={item.patient_id} className="mt-2">
+                      <p>
+                        {item.reason}: registered at <strong>{item.branch}</strong>. Bring them into
+                        this branch to use their record — don&apos;t register them again.
+                      </p>
+                      <RegField
+                        id={`reg-bring-reason-${item.patient_id}`}
+                        label={
+                          <>
+                            Why is this client being seen at this branch?
+                            <RequiredMark />
+                          </>
+                        }
+                        error={bringError}
+                        className="mt-2"
+                      >
+                        <AutoResizeTextarea
+                          id={`reg-bring-reason-${item.patient_id}`}
+                          rows={2}
+                          placeholder="e.g. Transferred from the other branch for inpatient care"
+                          value={bringReason}
+                          onChange={(e) => {
+                            setBringReason(e.target.value);
+                            setBringError(null);
+                          }}
+                        />
+                      </RegField>
+                      <button
+                        type="button"
+                        className={`${BTN_SM} mt-2`}
+                        disabled={bringing}
+                        onClick={() => void bringIntoBranch(item)}
+                      >
+                        {bringing ? "Bringing in…" : "Bring into this branch"}
+                      </button>
+                    </div>
+                  ))}
+                  {!dupMatches.some((m) => m.match === "exact") && !elsewhere.length && (
                     <button
                       type="button"
                       className={`${BTN_GHOST} mt-2`}

@@ -1,6 +1,7 @@
 import { useAuth } from "../auth/useAuth";
 import { AppShell } from "./AppShell";
-import { CLINICAL_NAV, navForPermissions } from "./navConfig";
+import { CLINICAL_NAV, holdsAny, navForPermissions } from "./navConfig";
+import { isOrgAdminProfile } from "./profileAccess";
 import { GlobalClientSearch } from "./GlobalClientSearch";
 import { OrgBranchPill } from "./OrgBranchPill";
 import { TopbarActions } from "./TopbarActions";
@@ -59,7 +60,7 @@ export function ClinicalWorkspaceShell() {
     <AppShell
       brandName="CITRAMAC"
       brandSub={brandSub}
-      navGroups={navForPermissions(CLINICAL_NAV, profile?.permissions)}
+      navGroups={navForPermissions(CLINICAL_NAV, profile?.permissions, isOrgAdminProfile(profile))}
       userInitials={initials}
       userName={name}
       userRole={
@@ -69,7 +70,15 @@ export function ClinicalWorkspaceShell() {
         )?.replace(/_/g, " ") || "Clinician"
       }
       searchPlaceholder="Search clients..."
-      searchSlot={<GlobalClientSearch />}
+      // The header search opens the client record: only for those who may read it.
+      searchSlot={
+        holdsAny("clinical.care.record", profile?.permissions, isOrgAdminProfile(profile)) ? (
+          <GlobalClientSearch />
+        ) : (
+          // An empty slot, not the shell's placeholder search box.
+          <></>
+        )
+      }
       profilePath="/clinical/profile"
       feedbackPath="/clinical/feedback"
       variant="brand"

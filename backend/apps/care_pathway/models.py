@@ -344,6 +344,16 @@ class ClinicalAlert(TenantScopedModel):
     STATUS_CHOICES = [("ACTIVE", "Active"), ("RESOLVED", "Resolved")]
 
     patient = models.ForeignKey(Patient, on_delete=models.PROTECT, related_name="clinical_alerts")
+    # The branch the record was written at (apps.tenancy.branch_scope): stamped
+    # with the working branch on create, never edited.
+    branch = models.ForeignKey(
+        "tenancy.Branch",
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="+",
+        editable=False,
+    )
     # Code from the `clinical-alert` LocalValueSet.
     alert_code = models.CharField(max_length=40)
     label = models.CharField(max_length=255)
@@ -386,6 +396,16 @@ class ClinicalFinding(TenantScopedModel):
     ]
 
     patient = models.ForeignKey(Patient, on_delete=models.PROTECT, related_name="clinical_findings")
+    # The branch the record was written at (apps.tenancy.branch_scope): stamped
+    # with the working branch on create, never edited.
+    branch = models.ForeignKey(
+        "tenancy.Branch",
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="+",
+        editable=False,
+    )
     episode = models.ForeignKey(
         EpisodeOfCare, on_delete=models.PROTECT, null=True, blank=True, related_name="+"
     )
@@ -670,6 +690,16 @@ class OutcomeScore(TenantScopedModel):
         EpisodeOfCare, on_delete=models.PROTECT, null=True, blank=True, related_name="+"
     )
     patient = models.ForeignKey(Patient, on_delete=models.PROTECT, related_name="outcome_scores")
+    # The branch the record was written at (apps.tenancy.branch_scope): stamped
+    # with the working branch on create, never edited.
+    branch = models.ForeignKey(
+        "tenancy.Branch",
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="+",
+        editable=False,
+    )
     instrument = models.CharField(max_length=8, choices=INSTRUMENT_CHOICES)
     score = models.PositiveSmallIntegerField()
     # Item-level answers (option points, in item order) when the instrument is
@@ -717,6 +747,16 @@ class AssessmentAttempt(TenantScopedModel):
     patient = models.ForeignKey(
         Patient, on_delete=models.PROTECT, related_name="assessment_attempts"
     )
+    # The branch the record was written at (apps.tenancy.branch_scope): stamped
+    # with the working branch on create, never edited.
+    branch = models.ForeignKey(
+        "tenancy.Branch",
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="+",
+        editable=False,
+    )
     instrument = models.CharField(max_length=8)
     reason = models.CharField(max_length=14, choices=REASON_CHOICES)
     recorded_by = models.ForeignKey(
@@ -745,6 +785,16 @@ class AssessmentToolDecision(TenantScopedModel):
         EpisodeOfCare, on_delete=models.PROTECT, null=True, blank=True, related_name="+"
     )
     patient = models.ForeignKey(Patient, on_delete=models.PROTECT, related_name="tool_decisions")
+    # The branch the record was written at (apps.tenancy.branch_scope): stamped
+    # with the working branch on create, never edited.
+    branch = models.ForeignKey(
+        "tenancy.Branch",
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="+",
+        editable=False,
+    )
     tool = models.CharField(max_length=24)
     status = models.CharField(max_length=14, choices=STATUS_CHOICES)
     reason = models.CharField(max_length=400, blank=True)
@@ -1005,6 +1055,16 @@ class SafetyPlan(TenantScopedModel):
         EpisodeOfCare, on_delete=models.PROTECT, null=True, blank=True, related_name="+"
     )
     patient = models.ForeignKey(Patient, on_delete=models.PROTECT, related_name="safety_plans")
+    # The branch the record was written at (apps.tenancy.branch_scope): stamped
+    # with the working branch on create, never edited.
+    branch = models.ForeignKey(
+        "tenancy.Branch",
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="+",
+        editable=False,
+    )
     version = models.PositiveSmallIntegerField(default=1)
     warning_signs = models.TextField(blank=True)
     coping = models.TextField(blank=True)
@@ -1100,6 +1160,16 @@ class CosignRequest(TenantScopedModel):
         EpisodeOfCare, on_delete=models.PROTECT, null=True, blank=True, related_name="+"
     )
     patient = models.ForeignKey(Patient, on_delete=models.PROTECT, related_name="cosign_requests")
+    # The branch the record was written at (apps.tenancy.branch_scope): stamped
+    # with the working branch on create, never edited.
+    branch = models.ForeignKey(
+        "tenancy.Branch",
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="+",
+        editable=False,
+    )
     kind = models.CharField(max_length=32)
     what = models.CharField(max_length=300)
     subject_type = models.CharField(max_length=40, blank=True)
@@ -1248,6 +1318,16 @@ class InterventionRecord(TenantScopedModel):
         EpisodeOfCare, on_delete=models.PROTECT, null=True, blank=True, related_name="+"
     )
     patient = models.ForeignKey(Patient, on_delete=models.PROTECT, related_name="interventions")
+    # The branch the record was written at (apps.tenancy.branch_scope): stamped
+    # with the working branch on create, never edited.
+    branch = models.ForeignKey(
+        "tenancy.Branch",
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="+",
+        editable=False,
+    )
     # Optional: the v4 drawer allows "Not linked to a care-plan action".
     activity = models.ForeignKey(
         CarePlanActivity,
@@ -1595,6 +1675,16 @@ class ObservationLevelChange(TenantScopedModel):
     patient = models.ForeignKey(
         Patient, on_delete=models.PROTECT, related_name="observation_levels"
     )
+    # The branch the record was written at (apps.tenancy.branch_scope): stamped
+    # with the working branch on create, never edited.
+    branch = models.ForeignKey(
+        "tenancy.Branch",
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="+",
+        editable=False,
+    )
     level = models.CharField(max_length=24)
     reason = models.CharField(max_length=400)
     changed_by = models.ForeignKey(
@@ -1614,6 +1704,16 @@ class ObserverHandover(TenantScopedModel):
     )
     patient = models.ForeignKey(
         Patient, on_delete=models.PROTECT, related_name="observer_handovers"
+    )
+    # The branch the record was written at (apps.tenancy.branch_scope): stamped
+    # with the working branch on create, never edited.
+    branch = models.ForeignKey(
+        "tenancy.Branch",
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="+",
+        editable=False,
     )
     observer_name = models.CharField(max_length=150)
     observer_gender = models.CharField(max_length=10, blank=True)
@@ -1637,6 +1737,16 @@ class ObservationEntry(TenantScopedModel):
     )
     patient = models.ForeignKey(
         Patient, on_delete=models.PROTECT, related_name="observation_entries"
+    )
+    # The branch the record was written at (apps.tenancy.branch_scope): stamped
+    # with the working branch on create, never edited.
+    branch = models.ForeignKey(
+        "tenancy.Branch",
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="+",
+        editable=False,
     )
     location = models.CharField(max_length=100)
     engagement = models.CharField(max_length=100, blank=True)
@@ -1673,6 +1783,16 @@ class RestrictivePracticeEpisode(TenantScopedModel):
     )
     patient = models.ForeignKey(
         Patient, on_delete=models.PROTECT, related_name="restrictive_episodes"
+    )
+    # The branch the record was written at (apps.tenancy.branch_scope): stamped
+    # with the working branch on create, never edited.
+    branch = models.ForeignKey(
+        "tenancy.Branch",
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="+",
+        editable=False,
     )
     kind = models.CharField(max_length=24, choices=KIND_CHOICES)
     de_escalation = models.JSONField(default=list)  # which approaches were tried first
@@ -1726,6 +1846,16 @@ class RiskProposal(TenantScopedModel):
         EpisodeOfCare, on_delete=models.PROTECT, null=True, blank=True, related_name="+"
     )
     patient = models.ForeignKey(Patient, on_delete=models.PROTECT, related_name="risk_proposals")
+    # The branch the record was written at (apps.tenancy.branch_scope): stamped
+    # with the working branch on create, never edited.
+    branch = models.ForeignKey(
+        "tenancy.Branch",
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="+",
+        editable=False,
+    )
     source = models.CharField(max_length=80)
     source_key = models.CharField(max_length=80)  # idempotency: one proposal per source finding
     row = models.CharField(max_length=24)
@@ -1758,6 +1888,16 @@ class CapacityAssessment(TenantScopedModel):
     )
     patient = models.ForeignKey(
         Patient, on_delete=models.PROTECT, related_name="capacity_assessments"
+    )
+    # The branch the record was written at (apps.tenancy.branch_scope): stamped
+    # with the working branch on create, never edited.
+    branch = models.ForeignKey(
+        "tenancy.Branch",
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="+",
+        editable=False,
     )
     decision = models.CharField(max_length=60)
     other_decision = models.CharField(max_length=200, blank=True)
@@ -1793,6 +1933,16 @@ class VisitConsent(TenantScopedModel):
         EpisodeOfCare, on_delete=models.PROTECT, null=True, blank=True, related_name="+"
     )
     patient = models.ForeignKey(Patient, on_delete=models.PROTECT, related_name="visit_consents")
+    # The branch the record was written at (apps.tenancy.branch_scope): stamped
+    # with the working branch on create, never edited.
+    branch = models.ForeignKey(
+        "tenancy.Branch",
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="+",
+        editable=False,
+    )
     # A `capacity-decision` code (the same decisions capacity is assessed for).
     # Rows recorded before 2026-11-13 hold free text here and are shown as is.
     scope = models.CharField(max_length=120)
@@ -1912,6 +2062,16 @@ class TherapyEpisode(TenantScopedModel):
         EpisodeOfCare, on_delete=models.PROTECT, null=True, blank=True, related_name="+"
     )
     patient = models.ForeignKey(Patient, on_delete=models.PROTECT, related_name="therapy_episodes")
+    # The branch the record was written at (apps.tenancy.branch_scope): stamped
+    # with the working branch on create, never edited.
+    branch = models.ForeignKey(
+        "tenancy.Branch",
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="+",
+        editable=False,
+    )
     modality = models.CharField(max_length=60)  # served value set "therapy-modality"
     planned_sessions = models.PositiveSmallIntegerField(null=True, blank=True)
     frequency = models.CharField(max_length=60, blank=True)
@@ -1943,6 +2103,16 @@ class OatEnrolment(TenantScopedModel):
         EpisodeOfCare, on_delete=models.PROTECT, null=True, blank=True, related_name="+"
     )
     patient = models.ForeignKey(Patient, on_delete=models.PROTECT, related_name="oat_enrolments")
+    # The branch the record was written at (apps.tenancy.branch_scope): stamped
+    # with the working branch on create, never edited.
+    branch = models.ForeignKey(
+        "tenancy.Branch",
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="+",
+        editable=False,
+    )
     medicine = models.CharField(max_length=20)  # served value set "oat-medicine"
     clinic = models.CharField(max_length=200)
     status = models.CharField(max_length=10, choices=STATUS_CHOICES, default="REFERRED")
@@ -1969,6 +2139,16 @@ class NaloxoneSupply(TenantScopedModel):
         EpisodeOfCare, on_delete=models.PROTECT, null=True, blank=True, related_name="+"
     )
     patient = models.ForeignKey(Patient, on_delete=models.PROTECT, related_name="naloxone_supplies")
+    # The branch the record was written at (apps.tenancy.branch_scope): stamped
+    # with the working branch on create, never edited.
+    branch = models.ForeignKey(
+        "tenancy.Branch",
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="+",
+        editable=False,
+    )
     outcome = models.CharField(max_length=10, choices=OUTCOME_CHOICES)
     quantity = models.PositiveSmallIntegerField(null=True, blank=True)
     training_given = models.BooleanField(default=False)

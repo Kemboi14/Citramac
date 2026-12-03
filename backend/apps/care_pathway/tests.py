@@ -129,6 +129,9 @@ class CarePathwayApiTestCase(APITestCase):
                 first_name="Jane",
                 last_name="Njoroge",
             )
+            # Registration needs records.registration (2026-12-03): the base user
+            # starts as Front Desk, with no clinical permission.
+            self.nurse.roles.add(Role.objects.get(organization=None, name="Front Desk"))
         self.auth = {"HTTP_AUTHORIZATION": f"Bearer {issue_tokens(self.nurse)[0]}"}
 
     def make_clinical(self, user=None, role_name="Nurse"):

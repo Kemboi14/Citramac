@@ -450,6 +450,7 @@ function AlertsCard({ alerts, onResolved }: { alerts: AlertRecord[]; onResolved:
                 <div className="text-xs text-ink-500">
                   Raised {formatDateTime(alert.raised_at)}
                   {alert.raised_by && ` · ${alert.raised_by}`}
+                  {alert.raised_elsewhere && " · at another branch"}
                 </div>
               </div>
               <button
@@ -477,7 +478,8 @@ function AlertsCard({ alerts, onResolved }: { alerts: AlertRecord[]; onResolved:
               <li key={alert.id} className="text-xs text-ink-400">
                 <span className="line-through">{alert.label}</span> · raised{" "}
                 {formatDateTime(alert.raised_at)}
-                {alert.raised_by && ` by ${alert.raised_by}`} · resolved{" "}
+                {alert.raised_by && ` by ${alert.raised_by}`}
+                {alert.raised_elsewhere && " at another branch"} · resolved{" "}
                 {formatDateTime(alert.resolved_at)}
                 {alert.resolved_by && ` by ${alert.resolved_by}`}
               </li>

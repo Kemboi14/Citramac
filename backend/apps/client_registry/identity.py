@@ -184,7 +184,12 @@ def find_duplicates(
         for row in hit.select_related("patient"):
             found.setdefault(
                 row.patient_id,
-                {"patient": row.patient, "match": "exact", "reason": f"Same {kind.lower()}"},
+                {
+                    "patient": row.patient,
+                    "match": "exact",
+                    "reason": f"Same {kind.lower()}",
+                    "kind": kind,
+                },
             )
 
     if date_of_birth and gender:
@@ -203,7 +208,97 @@ def find_duplicates(
                         "reason": "Same date of birth and sex, matching surname or phone",
                     },
                 )
-    return sorted(found.values(), key=lambda item: item["match"] != "exact")
+    # Branch isolation (2026-12-03): mark the clients this request may see. A
+    # probable match the request may not see is dropped — a name, date of
+    # birth or phone never reveals another branch's client. An exact identifier
+    # match is kept, so the clerk can bring that client in instead of
+    # registering them twice (bring_into_branch).
+    visible = set(Patient.objects.filter(pk__in=list(found)).values_list("pk", flat=True))
+    matches = []
+    for item in found.values():
+        item["visible"] = item["patient"].pk in visible
+        if item["visible"] or item["match"] == "exact":
+            matches.append(item)
+    return sorted(matches, key=lambda item: item["match"] != "exact")
+
+
+def registered_elsewhere(item):
+    """What another branch may be told about a client it can't see: that the
+    identifier is registered, where, and nothing about the person."""
+    branch = item["patient"].registration_branch
+    with platform_admin_context():
+        branch_name = branch.name if branch else ""
+    return {
+        "patient_id": str(item["patient"].pk),
+        "identifier_kind": item.get("kind", ""),
+        "branch": branch_name or "another branch",
+    }
+
+
+@transaction.atomic
+def bring_into_branch(user, kind, value, reason):
+    """
+    Bring a client registered at another branch into the branch the user is
+    working at (2026-12-03). The clerk must quote an identifier the client
+    holds (an exact match is the only way a branch finds another branch's
+    client) and say why. Writes a PatientBranchLink and an audit event, and
+    returns the client, now visible here. A client already visible is returned
+    as they are.
+    """
+    from apps.tenancy.context import get_active_branch_id
+
+    from .models import PatientBranchLink
+
+    reason = (reason or "").strip()
+    value = (value or "").strip()
+    if kind not in dict(PatientIdentifier.KIND_CHOICES):
+        raise ValidationError({"kind": "Unknown identifier type."})
+    if not value:
+        raise ValidationError({"value": "Enter the identifier."})
+    working = get_active_branch_id()
+    if not working:
+        raise ValidationError(
+            {"branch": "Choose the branch you are working at before bringing a client in."}
+        )
+    row = (
+        PatientIdentifier.all_objects.filter(
+            organization_id=user.organization_id,
+            kind=kind,
+            value=value,
+            superseded_at__isnull=True,
+            patient__merged_into__isnull=True,
+        )
+        .select_related("patient")
+        .first()
+    )
+    if row is None:
+        raise ValidationError({"value": "No client holds this identifier."})
+    patient = row.patient
+    if Patient.objects.filter(pk=patient.pk).exists():
+        return patient
+    if not reason:
+        raise ValidationError({"reason": "Say why this client is being seen at this branch."})
+    link = PatientBranchLink.objects.create(
+        organization_id=patient.organization_id,
+        patient=patient,
+        branch_id=working,
+        reason=reason,
+        matched_identifier_kind=kind,
+        linked_by=user,
+    )
+    write_event(
+        patient.organization_id,
+        AuditLogEntry.ACTION_UPDATE,
+        "client_registry.patient",
+        patient.pk,
+        {
+            "event": "PATIENT_BRANCH_LINKED",
+            "link": str(link.pk),
+            "branch": str(working),
+            "identifier_kind": kind,
+        },
+    )
+    return Patient.objects.get(pk=patient.pk)
 
 
 MERGE_PERMISSION = "records.identity.merge"

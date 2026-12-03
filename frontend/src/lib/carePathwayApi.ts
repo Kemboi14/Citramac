@@ -133,6 +133,16 @@ export interface DuplicateMatch {
   client: RegistrationRow;
 }
 
+/** An exact identifier match at a branch this user can't see: where the client
+ * is registered, and nothing about them. They can be brought into this branch. */
+export interface RegisteredElsewhere {
+  patient_id: string;
+  identifier_kind: string;
+  identifier_value: string;
+  branch: string;
+  reason: string;
+}
+
 export function checkRegistrationDuplicates(
   accessToken: string,
   payload: {
@@ -150,7 +160,19 @@ export function checkRegistrationDuplicates(
     exclude_patient_id?: string;
   },
 ) {
-  return apiRequest<{ matches: DuplicateMatch[] }>("/care/registrations/duplicate-check/", {
+  return apiRequest<{ matches: DuplicateMatch[]; elsewhere: RegisteredElsewhere[] }>(
+    "/care/registrations/duplicate-check/",
+    { method: "POST", body: payload, accessToken },
+  );
+}
+
+/** Bring a client registered at another branch into the working branch, by the
+ * identifier they hold and a reason. Returns their registration row. */
+export function bringClientIntoBranch(
+  accessToken: string,
+  payload: { kind: string; value: string; reason: string },
+) {
+  return apiRequest<RegistrationRow>("/care/registrations/bring-to-branch/", {
     method: "POST",
     body: payload,
     accessToken,
@@ -1235,6 +1257,8 @@ export interface AlertRecord {
   raised_by: string;
   resolved_at: string | null;
   resolved_by: string;
+  /** Raised at a branch this user can't see: who raised it is withheld. */
+  raised_elsewhere: boolean;
 }
 
 export interface ClientSnapshot {

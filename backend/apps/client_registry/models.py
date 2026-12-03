@@ -187,6 +187,18 @@ class Patient(TenantScopedModel):
     registered_by = models.ForeignKey(
         "accounts.User", on_delete=models.SET_NULL, null=True, blank=True, related_name="+"
     )
+    # The branch the client was registered at (2026-12-03): the registry shows a
+    # client only at this branch, a branch they were brought into
+    # (PatientBranchLink), or a branch where they have an episode of care
+    # (apps.tenancy.branch_scope). Stamped with the working branch on create.
+    registration_branch = models.ForeignKey(
+        "tenancy.Branch",
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="+",
+        editable=False,
+    )
     referral_source = models.CharField(max_length=255, blank=True)
     referral_mode = models.CharField(max_length=255, blank=True)
     referral_date = models.DateField(null=True, blank=True)
@@ -412,6 +424,31 @@ class _AppendOnly(TenantScopedModel):
 
     def delete(self, *args, **kwargs):
         raise PermissionError(f"{type(self).__name__} rows are append-only.")
+
+
+class PatientBranchLink(_AppendOnly):
+    """
+    A client registered at one branch, brought into another (2026-12-03). The
+    registry is branch-isolated, so a person who turns up at a second branch is
+    found only by an exact identifier and brought in with a reason, never
+    registered twice. One row per bringing-in; never edited or deleted.
+    Identity administration, not clinical content: no FHIR resource.
+    """
+
+    patient = models.ForeignKey(Patient, on_delete=models.PROTECT, related_name="branch_links")
+    branch = models.ForeignKey("tenancy.Branch", on_delete=models.PROTECT, related_name="+")
+    reason = models.TextField()
+    # Which identifier the clerk matched on (kind only, never the number).
+    matched_identifier_kind = models.CharField(max_length=32)
+    linked_by = models.ForeignKey("accounts.User", on_delete=models.PROTECT, related_name="+")
+    linked_at = models.DateTimeField(default=timezone.now)
+
+    class Meta(TenantScopedModel.Meta):
+        ordering = ["-linked_at"]
+        indexes = [models.Index(fields=["patient", "branch"])]
+
+    def __str__(self):
+        return f"{self.patient_id} → {self.branch_id}"
 
 
 class PatientMerge(_AppendOnly):
@@ -677,6 +714,16 @@ class Attachment(TenantScopedModel):
     DOC_STATUS_CHOICES = [("ACTIVE", "Active"), ("ARCHIVED", "Archived")]
 
     patient = models.ForeignKey(Patient, on_delete=models.PROTECT, related_name="attachments")
+    # The branch the record was written at (apps.tenancy.branch_scope): stamped
+    # with the working branch on create, never edited.
+    branch = models.ForeignKey(
+        "tenancy.Branch",
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="+",
+        editable=False,
+    )
     # Optional link to the specific inpatient admission this file was
     # uploaded for (e.g. a signed consent form or legal order attached
     # during the Admission workflow's "Attachments & handover" step) —

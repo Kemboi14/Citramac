@@ -35,6 +35,11 @@ urlpatterns = [
     ),
     path("care/registrations/", views.RegistrationView.as_view(), name="care-registrations"),
     path(
+        "care/registrations/bring-to-branch/",
+        views.BringIntoBranchView.as_view(),
+        name="care-registration-bring-to-branch",
+    ),
+    path(
         "care/registrations/duplicate-check/",
         views.DuplicateCheckView.as_view(),
         name="care-registration-duplicate-check",

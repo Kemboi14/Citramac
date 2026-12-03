@@ -217,6 +217,18 @@ PERMISSIONS = [
         ["Nurse", "Ward Nurse"],
     ),
     (
+        "records.registration",
+        "records",
+        "Register and find clients",
+        "Open the Client Registry and registration: find a client, register a new one, "
+        "edit their registration details, book appointments and bring a client registered "
+        "at another branch into this one. Opening the client record itself needs "
+        "Record clinical care. Without this or another module's permission, a person "
+        "sees only the modules their role opens (a Pharmacist, the pharmacy).",
+        SCOPE_ORG,
+        ["Front Desk", "Records Officer"] + CLINICAL_STAFF,
+    ),
+    (
         "records.identity.merge",
         "records",
         "Merge a temporary record into an identified client",

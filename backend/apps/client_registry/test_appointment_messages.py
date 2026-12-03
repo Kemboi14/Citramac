@@ -7,7 +7,7 @@ from django.urls import reverse
 from django.utils import timezone
 from rest_framework.test import APITestCase
 
-from apps.accounts.models import User
+from apps.accounts.models import Role, User
 from apps.accounts.tokens import issue_tokens
 from apps.care_pathway.models import ConsentTemplate
 from apps.notifications.models import NotificationDelivery
@@ -33,6 +33,7 @@ class AppointmentMessageTests(APITestCase):
             self.clinician = User.objects.create_user(
                 email="desk@cafric-msg.test", organization=self.org, is_active=True
             )
+            self.clinician.roles.add(Role.objects.get(name="Nurse", organization__isnull=True))
             self.patient = Patient.objects.create(
                 organization=self.org,
                 first_name="Grace",

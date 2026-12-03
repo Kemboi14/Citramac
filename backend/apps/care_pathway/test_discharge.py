@@ -34,7 +34,7 @@ class DischargeFixture(APITestCase):
                 name="Org", slug=f"org-{uuid.uuid4().hex[:6]}", facility_type="MENTAL_HEALTH_MHP"
             )
             self.doctor = self._user("doctor", "Org Admin")
-            self.nurse = self._user("nurse", None)
+            self.nurse = self._user("nurse", "Nurse")
             self.patient = Patient.objects.create(
                 organization=self.org,
                 first_name="Faith",

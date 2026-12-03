@@ -43,7 +43,7 @@ const NotificationsPage = lazyNamed(
 );
 
 // docs/15-CLINICAL-WORKSPACE-V3.md — the approved 2026-10-07 clinical workspace.
-const DashboardPage = lazyNamed(() => import("./modules/care/DashboardPage"), "DashboardPage");
+const ClinicalHome = lazyNamed(() => import("./shells/ClinicalHome"), "ClinicalHome");
 const RegistrationPage = lazyNamed(
   () => import("./modules/care/RegistrationPage"),
   "RegistrationPage",
@@ -404,7 +404,7 @@ function App() {
         {/* Everyone else authenticated (Doctor, Nurse, Therapist, etc.) — the frontline Clinical Workspace. */}
         <Route element={<ProtectedRoute />}>
           <Route path="/clinical" element={<ClinicalWorkspaceShell />}>
-            <Route index element={<DashboardPage />} />
+            <Route index element={<ClinicalHome />} />
             <Route path="caseload" element={<CaseloadPage />} />
             <Route path="tasks" element={<MyTasksPage />} />
             <Route path="registration" element={<RegistrationPage />} />

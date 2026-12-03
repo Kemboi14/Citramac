@@ -253,7 +253,11 @@ REST_FRAMEWORK = {
     "DEFAULT_AUTHENTICATION_CLASSES": (
         "apps.accounts.authentication.TenantAwareJWTAuthentication",
     ),
-    "DEFAULT_PERMISSION_CLASSES": ("rest_framework.permissions.IsAuthenticated",),
+    # ModuleAccess: each module opens only to its permission's holders (2026-12-03).
+    "DEFAULT_PERMISSION_CLASSES": (
+        "rest_framework.permissions.IsAuthenticated",
+        "apps.accounts.module_access.ModuleAccess",
+    ),
     # Normalizes every raised exception whose DRF default shape is a bare
     # {"detail": "..."} (AuthenticationFailed, PermissionDenied, Http404,
     # Throttled, ...) into the app's own {"error": {code, message}} shape —

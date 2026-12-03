@@ -336,6 +336,16 @@ class PartySignature(_AppendOnly):
     patient = models.ForeignKey(
         "client_registry.Patient", on_delete=models.PROTECT, related_name="party_signatures"
     )
+    # The branch the record was written at (apps.tenancy.branch_scope): stamped
+    # with the working branch on create, never edited.
+    branch = models.ForeignKey(
+        "tenancy.Branch",
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="+",
+        editable=False,
+    )
     visit_consent = models.ForeignKey(
         "care_pathway.VisitConsent",
         on_delete=models.PROTECT,

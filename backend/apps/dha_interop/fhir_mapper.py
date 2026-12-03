@@ -167,14 +167,18 @@ def build_medication_request_resource(item, patient_ref, prior_ref=None):
     from fhir.resources.R4B.medicationrequest import MedicationRequestDispenseRequest
     from fhir.resources.R4B.quantity import Quantity
 
-    rx = item.prescription
+    # A PrescriptionItem carries its order (status, reason, when, quantity). A
+    # discharge medication line (care_pathway.fhir._discharge_med_request) has
+    # none: its caller sets the status and authoredOn from the discharge.
+    rx = getattr(item, "prescription", None)
+    quantity = getattr(item, "dispense_quantity", None)
     return MedicationRequest(
         id=str(item.id),
-        status=medication_request_status(item),
-        statusReason=_medication_status_reason(item),
+        status=medication_request_status(item) if rx is not None else "active",
+        statusReason=_medication_status_reason(item) if rx is not None else None,
         intent="order",
         subject=Reference(reference=patient_ref),
-        authoredOn=rx.prescribed_at.isoformat() if rx.prescribed_at else None,
+        authoredOn=rx.prescribed_at.isoformat() if rx is not None and rx.prescribed_at else None,
         medicationCodeableConcept=CodeableConcept(
             coding=[drug_coding(item.drug)], text=str(item.drug)
         ),
@@ -188,8 +192,8 @@ def build_medication_request_resource(item, patient_ref, prior_ref=None):
             )
         ],
         dispenseRequest=(
-            MedicationRequestDispenseRequest(quantity=Quantity(value=item.dispense_quantity))
-            if item.dispense_quantity
+            MedicationRequestDispenseRequest(quantity=Quantity(value=quantity))
+            if quantity
             else None
         ),
         priorPrescription=Reference(reference=prior_ref) if prior_ref else None,

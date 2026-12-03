@@ -1,21 +1,24 @@
 import { describe, expect, it } from "vitest";
-import { CLINICAL_NAV, navForPermissions } from "./navConfig";
+import { CLINICAL_NAV, firstAllowedPath, navForPermissions } from "./navConfig";
 
-const labels = (held: string[] | undefined) =>
-  navForPermissions(CLINICAL_NAV, held).flatMap((group) => group.items.map((item) => item.label));
+const labels = (held: string[] | undefined, orgAdmin = false) =>
+  navForPermissions(CLINICAL_NAV, held, orgAdmin).flatMap((group) =>
+    group.items.flatMap((item) => [item.label, ...(item.children ?? []).map((c) => c.label)]),
+  );
 
 describe("clinical nav by permission", () => {
-  it("shows only Group Psychotherapy to people without the deliver permission", () => {
-    for (const held of [["clinical.care.record"], undefined]) {
-      const psy = navForPermissions(CLINICAL_NAV, held)
-        .flatMap((group) => group.items)
-        .find((item) => item.label === "Psychotherapy");
-      expect(psy?.children?.map((child) => child.label)).toEqual(["Group Psychotherapy"]);
-    }
+  it("shows only Group Psychotherapy to clinicians without the deliver permission", () => {
+    const psy = navForPermissions(CLINICAL_NAV, ["clinical.care.record"])
+      .flatMap((group) => group.items)
+      .find((item) => item.label === "Psychotherapy");
+    expect(psy?.children?.map((child) => child.label)).toEqual(["Group Psychotherapy"]);
   });
 
-  it("shows Psychotherapy and its three modules to holders", () => {
-    const nav = navForPermissions(CLINICAL_NAV, ["clinical.psychotherapy.deliver"]);
+  it("shows Psychotherapy and its three modules to clinicians who deliver it", () => {
+    const nav = navForPermissions(CLINICAL_NAV, [
+      "clinical.care.record",
+      "clinical.psychotherapy.deliver",
+    ]);
     const psy = nav.flatMap((group) => group.items).find((item) => item.label === "Psychotherapy");
     expect(psy?.children?.map((child) => child.label)).toEqual([
       "Individual Psychotherapy",
@@ -24,8 +27,31 @@ describe("clinical nav by permission", () => {
     ]);
   });
 
-  it("leaves items without a permission alone", () => {
-    expect(labels([])).toContain("Psychiatry");
-    expect(labels([])).toContain("Laboratory");
+  it("shows a Pharmacist the pharmacy only, and lands them there", () => {
+    const held = ["pharmacy.dispense"];
+    expect(labels(held)).toEqual([
+      "Pharmacy & medication",
+      "Medication orders & review",
+      "Stock & receiving",
+      "Medicine ingredients",
+    ]);
+    expect(firstAllowedPath(navForPermissions(CLINICAL_NAV, held))).toBe("/clinical/pharmacy");
+  });
+
+  it("shows Front Desk the registry, and nothing clinical", () => {
+    expect(labels(["records.registration", "documents.administrative"])).toEqual([
+      "Client Registry",
+      "Documents",
+    ]);
+  });
+
+  it("shows nothing to someone with no permission", () => {
+    expect(labels([])).toEqual([]);
+    expect(labels(undefined)).toEqual([]);
+  });
+
+  it("leaves Org Admin's menu as it was", () => {
+    expect(labels([], true)).toContain("Psychiatry");
+    expect(labels([], true)).toContain("Stock & receiving");
   });
 });
