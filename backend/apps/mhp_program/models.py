@@ -90,6 +90,16 @@ class BiopsychosocialAssessment(TenantScopedModel):
     patient = models.ForeignKey(
         Patient, on_delete=models.PROTECT, related_name="biopsychosocial_assessments"
     )
+    # The branch the record was written at (apps.tenancy.branch_scope): stamped
+    # with the working branch on create, never edited.
+    branch = models.ForeignKey(
+        "tenancy.Branch",
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="+",
+        editable=False,
+    )
     developmental_history = models.TextField(blank=True)
     social_history = models.TextField(blank=True)
     psychological_history = models.TextField(blank=True)
@@ -196,6 +206,16 @@ class PsychotherapySession(TenantScopedModel):
     patient = models.ForeignKey(
         Patient, on_delete=models.PROTECT, related_name="psychotherapy_sessions"
     )
+    # The branch the record was written at (apps.tenancy.branch_scope): stamped
+    # with the working branch on create, never edited.
+    branch = models.ForeignKey(
+        "tenancy.Branch",
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="+",
+        editable=False,
+    )
     session_type = models.CharField(max_length=16, choices=SESSION_TYPE_CHOICES)
     therapist = models.ForeignKey(
         "accounts.User", on_delete=models.SET_NULL, null=True, blank=True, related_name="+"
@@ -232,6 +252,16 @@ class SudRehabPlan(TenantScopedModel):
     ]
 
     patient = models.ForeignKey(Patient, on_delete=models.PROTECT, related_name="sud_rehab_plans")
+    # The branch the record was written at (apps.tenancy.branch_scope): stamped
+    # with the working branch on create, never edited.
+    branch = models.ForeignKey(
+        "tenancy.Branch",
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="+",
+        editable=False,
+    )
     current_phase = models.CharField(max_length=20, choices=PHASE_CHOICES, default="INTAKE")
     substances_of_concern = models.TextField(blank=True)
     treatment_goals = models.TextField(blank=True)
@@ -289,6 +319,16 @@ class ClinicalReview(TenantScopedModel):
     ]
 
     patient = models.ForeignKey(Patient, on_delete=models.PROTECT, related_name="clinical_reviews")
+    # The branch the record was written at (apps.tenancy.branch_scope): stamped
+    # with the working branch on create, never edited.
+    branch = models.ForeignKey(
+        "tenancy.Branch",
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="+",
+        editable=False,
+    )
     requested_by = models.ForeignKey(
         "accounts.User", on_delete=models.SET_NULL, null=True, blank=True, related_name="+"
     )
@@ -312,6 +352,16 @@ class SupervisionRequest(TenantScopedModel):
 
     patient = models.ForeignKey(
         Patient, on_delete=models.PROTECT, related_name="supervision_requests"
+    )
+    # The branch the record was written at (apps.tenancy.branch_scope): stamped
+    # with the working branch on create, never edited.
+    branch = models.ForeignKey(
+        "tenancy.Branch",
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="+",
+        editable=False,
     )
     requested_by = models.ForeignKey(
         "accounts.User", on_delete=models.SET_NULL, null=True, blank=True, related_name="+"

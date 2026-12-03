@@ -56,8 +56,9 @@ export interface NavItem {
   matchPrefix?: boolean;
   /** Other route prefixes that should highlight this item. */
   alsoActiveFor?: string[];
-  /** Shown only to people holding this permission (backend apps/accounts/catalogue.py). */
-  permission?: string;
+  /** Shown only to people holding this permission, or any one of these
+   * (backend apps/accounts/catalogue.py; enforced by apps/accounts/module_access.py). */
+  permission?: string | readonly string[];
 }
 
 export interface NavGroup {
@@ -164,18 +165,43 @@ export const AUDITOR_NAV: NavGroup[] = [
 // inside it. Client History, Clinical Review, Attachments,
 // and MHP sessions keep their routes without sidebar entries. The Audit log is
 // deliberately absent here: it is an Org Admin / Auditor screen (ORG_ADMIN_NAV).
+// Module permissions (owner's decision of 2026-12-03): each item opens only to
+// the people whose roles carry its permission — a Pharmacist sees the pharmacy only.
+const CLINICAL = "clinical.care.record";
+const REGISTRATION = "records.registration";
+const PHARMACY = "pharmacy.dispense";
+const LAB = ["laboratory.results.validate", "laboratory.results.unvalidated.view"];
+const FINANCE = "finance.manage";
+const DOCUMENTS = [
+  CLINICAL,
+  "documents.administrative",
+  "documents.financial",
+  "documents.release",
+];
+
 export const CLINICAL_NAV: NavGroup[] = [
   {
     label: "",
     items: [
-      { label: "Dashboard", to: "/clinical", icon: LayoutDashboard },
-      { label: "My Caseload", to: "/clinical/caseload", icon: UserRoundCheck },
-      { label: "Client Registry", to: "/clinical/registry", icon: BookUser },
+      { label: "Dashboard", to: "/clinical", icon: LayoutDashboard, permission: CLINICAL },
+      {
+        label: "My Caseload",
+        to: "/clinical/caseload",
+        icon: UserRoundCheck,
+        permission: CLINICAL,
+      },
+      {
+        label: "Client Registry",
+        to: "/clinical/registry",
+        icon: BookUser,
+        permission: [REGISTRATION, CLINICAL],
+      },
       {
         label: "Psychiatry",
         to: "/clinical/psychiatry",
         icon: Brain,
         matchPrefix: true,
+        permission: CLINICAL,
       },
       {
         label: "Psychotherapy",
@@ -196,51 +222,94 @@ export const CLINICAL_NAV: NavGroup[] = [
           },
           // Every clinical member of staff runs group sessions; only the "Group
           // psychotherapy" category needs the deliver permission (server-checked).
-          { label: "Group Psychotherapy", to: "/clinical/psychotherapy/group", icon: UsersRound },
+          {
+            label: "Group Psychotherapy",
+            to: "/clinical/psychotherapy/group",
+            icon: UsersRound,
+            permission: CLINICAL,
+          },
         ],
       },
       {
         label: "Pharmacy & medication",
         icon: Pill,
         children: [
-          { label: "Medication orders & review", to: "/clinical/pharmacy", icon: Pill },
+          {
+            label: "Medication orders & review",
+            to: "/clinical/pharmacy",
+            icon: Pill,
+            permission: [CLINICAL, PHARMACY],
+          },
           {
             label: "Stock & receiving",
             to: "/clinical/pharmacy/stock",
             icon: PackagePlus,
-            permission: "pharmacy.dispense",
+            permission: PHARMACY,
           },
           {
             label: "Medicine ingredients",
             to: "/clinical/pharmacy/ingredients",
             icon: Layers,
-            permission: "pharmacy.dispense",
+            permission: PHARMACY,
           },
           {
             label: "Medication administration",
             to: "/clinical/ipd/nursing",
             icon: ClipboardCheck,
+            permission: CLINICAL,
           },
         ],
       },
-      { label: "Laboratory", to: "/clinical/lims", icon: FlaskConical },
-      { label: "Referrals", to: "/clinical/referrals", icon: Share2 },
+      {
+        label: "Laboratory",
+        to: "/clinical/lims",
+        icon: FlaskConical,
+        permission: [CLINICAL, ...LAB],
+      },
+      { label: "Referrals", to: "/clinical/referrals", icon: Share2, permission: CLINICAL },
       {
         label: "Supervision requests",
         to: "/clinical/mhp/supervision",
         icon: ShieldCheck,
+        permission: CLINICAL,
       },
       {
         label: "Reports & analytics",
         icon: BarChart3,
         children: [
-          { label: "Clinical Report", to: "/clinical/reports/clinical", icon: FileBarChart },
-          { label: "Operational overview", to: "/clinical/reports", icon: FileBarChart },
-          { label: "NACADA report", to: "/clinical/mhp/nacada", icon: FileBarChart },
+          {
+            label: "Clinical Report",
+            to: "/clinical/reports/clinical",
+            icon: FileBarChart,
+            permission: CLINICAL,
+          },
+          {
+            label: "Operational overview",
+            to: "/clinical/reports",
+            icon: FileBarChart,
+            permission: CLINICAL,
+          },
+          {
+            label: "NACADA report",
+            to: "/clinical/mhp/nacada",
+            icon: FileBarChart,
+            permission: [CLINICAL, "reports.nacada.send"],
+          },
         ],
       },
-      { label: "Documents", to: "/clinical/documents", icon: FileText, matchPrefix: true },
-      { label: "Billing", to: "/clinical/billing", icon: CreditCard },
+      {
+        label: "Documents",
+        to: "/clinical/documents",
+        icon: FileText,
+        matchPrefix: true,
+        permission: DOCUMENTS,
+      },
+      {
+        label: "Billing",
+        to: "/clinical/billing",
+        icon: CreditCard,
+        permission: [FINANCE, CLINICAL],
+      },
     ],
   },
 ];
@@ -249,12 +318,42 @@ export const CLINICAL_NAV: NavGroup[] = [
  * The nav without the items the person's permissions don't open. Hiding a menu
  * is convenience only — the server refuses the action either way.
  */
-export function navForPermissions(groups: NavGroup[], held: readonly string[] | undefined) {
-  const allowed = (item: NavItem) => !item.permission || (held ?? []).includes(item.permission);
+export function holdsAny(
+  permission: string | readonly string[] | undefined,
+  held: readonly string[] | undefined,
+  orgAdmin = false,
+) {
+  if (!permission || orgAdmin) return true;
+  const wanted: readonly string[] = typeof permission === "string" ? [permission] : permission;
+  return wanted.some((codename) => (held ?? []).includes(codename));
+}
+
+/** Org Admin keeps the access it has always had; the server never refuses it a module. */
+export function navForPermissions(
+  groups: NavGroup[],
+  held: readonly string[] | undefined,
+  orgAdmin = false,
+) {
+  const allowed = (item: NavItem) => holdsAny(item.permission, held, orgAdmin);
   return groups.map((group) => ({
     ...group,
     items: group.items
       .filter(allowed)
-      .map((item) => (item.children ? { ...item, children: item.children.filter(allowed) } : item)),
+      .map((item) => (item.children ? { ...item, children: item.children.filter(allowed) } : item))
+      // A group whose every child is hidden is hidden too.
+      .filter((item) => !item.children || item.children.length > 0),
   }));
+}
+
+/** The first page in the nav the person may open: where the workspace lands
+ * when the Dashboard isn't theirs (a Pharmacist lands on the pharmacy). */
+export function firstAllowedPath(groups: NavGroup[]): string | null {
+  for (const group of groups) {
+    for (const item of group.items) {
+      if (item.to) return item.to;
+      const child = item.children?.find((c) => c.to);
+      if (child?.to) return child.to;
+    }
+  }
+  return null;
 }

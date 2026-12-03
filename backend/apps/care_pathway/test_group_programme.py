@@ -341,6 +341,8 @@ class TenancyTests(GroupProgrammeTestCase):
                 organization=other_org,
                 is_active=True,
             )
+            # A clinician of the other organisation (clinical.care.record).
+            outsider.roles.add(Role.objects.get(name="Nurse", organization__isnull=True))
         auth = {"HTTP_AUTHORIZATION": f"Bearer {issue_tokens(outsider)[0]}"}
         detail = self.client.get(reverse("care-group-session", args=[session["id"]]), **auth)
         self.assertEqual(detail.status_code, 404)

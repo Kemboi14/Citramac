@@ -31,6 +31,7 @@ PATIENT_PATHS = {
     "client_registry.PatientIdentifier": "patient",
     "client_registry.PatientMerge": "surviving",
     "client_registry.PatientMergeReversal": "merge__surviving",
+    "client_registry.PatientBranchLink": "patient",
     "clinical_encounter.Encounter": "patient",
     "clinical_encounter.SoapNote": "encounter__patient",
     "clinical_encounter.DiagnosisCode": "encounter__patient",
@@ -256,6 +257,7 @@ ADMINISTRATIVE_MODELS = {
     "client_registry.AttachmentDownloadRequest",
     "client_registry.PatientMerge",
     "client_registry.PatientMergeReversal",
+    "client_registry.PatientBranchLink",
     "mhp_program.CareTeamMembership",
 }
 

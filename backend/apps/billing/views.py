@@ -4,6 +4,8 @@ from rest_framework.exceptions import NotFound, PermissionDenied
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from apps.accounts.module_access import ModuleAccess
+
 from .models import CostCenter, InvoiceLine
 from .permissions import IsFinanceOrReadOnly
 from .serializers import CostCenterSerializer
@@ -12,7 +14,7 @@ from .serializers import CostCenterSerializer
 class CostCenterViewSet(viewsets.ModelViewSet):
     serializer_class = CostCenterSerializer
     # Everyone reads; only finance creates or changes a cost centre.
-    permission_classes = [IsFinanceOrReadOnly]
+    permission_classes = [IsFinanceOrReadOnly, ModuleAccess]
 
     def get_queryset(self):
         return CostCenter.objects.all()

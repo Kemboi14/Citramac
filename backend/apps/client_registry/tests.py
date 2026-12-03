@@ -30,12 +30,14 @@ class ClientRegistryTests(APITestCase):
                 organization=self.org_a,
                 is_active=True,
             )
+            self.clinician_a.roles.add(Role.objects.get(name="Nurse", organization__isnull=True))
             self.clinician_b = User.objects.create_user(
                 email="clinician-b@orgb.test",
                 password="Password123!",
                 organization=self.org_b,
                 is_active=True,
             )
+            self.clinician_b.roles.add(Role.objects.get(name="Nurse", organization__isnull=True))
         self.access_a, _ = issue_tokens(self.clinician_a)
         self.access_b, _ = issue_tokens(self.clinician_b)
 
@@ -294,6 +296,9 @@ class RightToErasureTests(APITestCase):
                 password="Password123!",
                 organization=self.org,
                 is_active=True,
+            )
+            self.records_officer.roles.add(
+                Role.objects.get(name="Records Officer", organization__isnull=True)
             )
             self.org_admin = User.objects.create_user(
                 email="orgadmin@org.test",
@@ -603,6 +608,7 @@ class AttachmentAppointmentDashboardTests(APITestCase):
                 organization=self.org,
                 is_active=True,
             )
+            self.clinician.roles.add(Role.objects.get(name="Nurse", organization__isnull=True))
             self.patient = Patient.objects.create(
                 organization=self.org,
                 first_name="Grace",
@@ -1000,12 +1006,14 @@ class CaseloadTests(APITestCase):
                 organization=self.org,
                 is_active=True,
             )
+            self.clinician.roles.add(Role.objects.get(name="Nurse", organization__isnull=True))
             self.colleague = User.objects.create_user(
                 email="colleague@org-caseload.test",
                 password="Password123!",
                 organization=self.org,
                 is_active=True,
             )
+            self.colleague.roles.add(Role.objects.get(name="Nurse", organization__isnull=True))
         self.access, _ = issue_tokens(self.clinician)
         self.auth = {"HTTP_AUTHORIZATION": f"Bearer {self.access}"}
 

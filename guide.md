@@ -2313,3 +2313,61 @@ HIE log and audit rows written before today that hold ID numbers (append-only, n
 
 Reversibility: cheap. Additive (`clinical_encounter 0014`, `care_pathway 0078`, `pharmacy 0009`).
 No signed prescription changes; orders placed earlier are active with no quantity.
+
+### 2026-12-03 — clients seen only at their branches; each module only with its permission
+
+On the owner's decisions of 2026-12-03 ("clinicians should only see the clients in their branches;
+a pharmacist must only see pharmacy; everything else only if they have that permission"; a new
+registration permission, enforced on the server and in the menus):
+
+1. **Clients belong to branches** (`tenancy/branch_scope.patient_scope_q`). A branch sees a client
+   who was registered there (`Patient.registration_branch`, stamped with the working branch), who
+   was brought in there (`PatientBranchLink`), or who has an episode of care there. This replaces
+   the organisation-wide registry of 2026-10-26. A client registered before branches were recorded,
+   with no branched episode or link, stays visible across the organisation. Identifiers, contacts,
+   allergies, consents and the care team follow the client.
+2. **Client-level records keep their branch.** Safety plans, outcome scores, findings,
+   observations, consents, OAT, naloxone, co-sign requests, attachments and the other records with
+   no encounter now carry the branch they were written at, plus their episode (`care_pathway 0077`),
+   and are seen there. Active risk alerts and allergies follow the client, so a risk is never
+   hidden from the clinician in front of them. Another branch sees an alert's title, status and
+   dates, but not who raised or resolved it. Migration `client_registry 0032` backfills the
+   registration branch from the client's first episode, encounter or appointment (or the only
+   branch). It backfills each record's branch from its own episode, else the episode running when
+   it was written, else the registration branch.
+3. **Another branch's client.** Registration's duplicate check shows a probable match (name, date
+   of birth, phone) only when the clerk can already see that client. An exact identifier match at
+   another branch says where the client is registered and nothing about them. **Bring into this
+   branch** (POST `care/registrations/bring-to-branch/`) takes that identifier and a required
+   reason. It writes an append-only `PatientBranchLink` (identifier kind only, never the number)
+   and a `PATIENT_BRANCH_LINKED` audit entry. The client is never registered twice. Identity
+   administration, not clinical content: no FHIR resource.
+4. **Module permissions** (`apps/accounts/module_access.py`, a default DRF permission class).
+   Each API route group opens only to holders of its permissions (any one is enough):
+   - registry and registration: the new `records.registration` (`accounts 0031`). It was given to
+     Front Desk, Records Officer and every role that records clinical care, merges records or
+     prepares administrative documents, so nobody who used the registry loses it;
+   - the client record and clinical modules: `clinical.care.record`;
+   - laboratory: clinical staff or `laboratory.*`;
+   - pharmacy: clinical staff or `pharmacy.dispense`. A Pharmacist reads the orders it dispenses
+     against (`care/clients/<id>/prescribing/`, read only) and the client's banner;
+   - billing and claims: `finance.manage` (clinicians keep read access, as before);
+   - the admitting officer: the legal routes and decisions;
+   - finding a client by name or number: anyone whose work starts from a client.
+
+   Org Admin keeps the access it had. Routes no module owns (sign-in, my profile, notifications,
+   My Tasks, value sets, platform and governance) keep their own checks. A refused request gets
+   "You don't have access to this part of the system. Ask your Org Admin."
+5. **Menus follow.** Every clinical menu item names its permission. A Pharmacist sees Pharmacy &
+   medication only and lands there. Front Desk sees the Client Registry and Documents. Someone
+   with none is told to ask their Org Admin. The header client search is shown only to those who
+   may open the record.
+
+**Fixed, same day.** The discharge summary's FHIR bundle failed after the 2026-12-03 medication-order
+change: a discharge medication line has no order, and the MedicationRequest builder read one.
+
+Behaviour change: anyone whose role holds none of a module's permissions loses that module. An Org
+Admin restores it by giving the role the permission. Not clinical data capture; no FHIR change.
+Reversibility: cheap. Additive columns and a link table (`client_registry 0031–0032`,
+`care_pathway 0079`, `documents 0007`, `mhp_program 0012`, `accounts 0031`). No record changes;
+removing the permission class restores the old access.

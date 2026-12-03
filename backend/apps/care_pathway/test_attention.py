@@ -70,6 +70,7 @@ class MyWorkTests(CarePlanTestCase):
                 organization=self.org,
                 is_active=True,
             )
+            self.other.roles.add(Role.objects.get(name="Nurse", organization__isnull=True))
             role, _ = Role.objects.get_or_create(
                 organization=None, name="Psychiatrist", defaults={"scope": Role.SCOPE_ORG_TEMPLATE}
             )

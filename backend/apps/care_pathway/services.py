@@ -464,6 +464,22 @@ def _apply_next_of_kin(patient, data):
         patient.save(update_fields=["next_of_kin", "updated_at"])
 
 
+def _raise_registered_elsewhere(item):
+    """An identifier held by a client registered at a branch this request
+    can't see (2026-12-03): say where, nothing about the person, and offer to
+    bring them in rather than register them twice."""
+    from apps.client_registry import identity as identity_service
+
+    elsewhere = identity_service.registered_elsewhere(item)
+    raise ValidationError(
+        {
+            "registered_elsewhere": elsewhere,
+            "identifier": f"{item['reason']}: this client is registered at "
+            f"{elsewhere['branch']}. Bring them into this branch to use their record.",
+        }
+    )
+
+
 @transaction.atomic
 def register_arrival(user, data):
     """Create or update the client, then open a NEW triage encounter — it never
@@ -510,6 +526,8 @@ def register_arrival(user, data):
         # An identifier that already belongs to someone is a duplicate, not a
         # new person: block, and point at the existing record.
         exact = identity_service.find_duplicates(user.organization_id, identifiers=claimed)
+        if exact and not exact[0]["visible"]:
+            _raise_registered_elsewhere(exact[0])
         if exact:
             raise ValidationError(
                 {
@@ -721,6 +739,8 @@ def resolve_identity(user, patient, data):
     duplicates = identity_service.find_duplicates(
         patient.organization_id, identifiers=claimed, exclude_patient_id=patient.pk
     )
+    if duplicates and not duplicates[0]["visible"]:
+        _raise_registered_elsewhere(duplicates[0])
     if duplicates:
         target = duplicates[0]["patient"]
         if str(data.get("merge_into_patient_id") or "") != str(target.pk):
@@ -780,6 +800,8 @@ def update_registration(user, patient, data):
     duplicates = identity_service.find_duplicates(
         patient.organization_id, identifiers=claimed, exclude_patient_id=patient.pk
     )
+    if duplicates and not duplicates[0]["visible"]:
+        _raise_registered_elsewhere(duplicates[0])
     if duplicates:
         target = duplicates[0]["patient"]
         raise ValidationError(

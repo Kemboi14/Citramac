@@ -4,7 +4,7 @@ import uuid
 
 from django.urls import reverse
 
-from apps.accounts.models import Role, User
+from apps.accounts.models import Permission, Role, User
 from apps.accounts.tokens import issue_tokens
 from apps.client_registry.models import AllergyRecord, Patient
 from apps.clinical_encounter.models import DiagnosisCode
@@ -284,9 +284,10 @@ class RestrictedContentTests(IntakeTestCase):
                 organization=self.org,
                 is_active=True,
             )
-            role, _ = Role.objects.get_or_create(
-                organization=None, name="Front Desk", defaults={"scope": Role.SCOPE_ORG_TEMPLATE}
-            )
+            # A clinician who records care but may not see restricted content
+            # (Front Desk no longer opens the client record at all, 2026-12-03).
+            role = Role.objects.create(organization=self.org, name="Care only")
+            role.permissions.add(Permission.objects.get(codename="clinical.care.record"))
             self.front_desk.roles.add(role)
         self.fd_auth = {"HTTP_AUTHORIZATION": f"Bearer {issue_tokens(self.front_desk)[0]}"}
 

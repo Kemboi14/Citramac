@@ -8,6 +8,7 @@ from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from apps.accounts.module_access import ModuleAccess
 from apps.accounts.permissions import _has_org_admin_role
 from apps.billing.permissions import IsFinanceOrReadOnly, is_finance
 from apps.client_registry.models import Patient
@@ -43,7 +44,7 @@ class PreAuthorizationViewSet(viewsets.ReadOnlyModelViewSet):
     (workspace.request_preauth), never created or edited here."""
 
     serializer_class = PreAuthorizationSerializer
-    permission_classes = [IsFinanceOrReadOnly]
+    permission_classes = [IsFinanceOrReadOnly, ModuleAccess]
 
     def get_queryset(self):
         return PreAuthorization.objects.select_related("patient").order_by("-id")
@@ -55,7 +56,7 @@ class InsuranceClaimViewSet(viewsets.ReadOnlyModelViewSet):
     empty or have its client, encounter or invoice rewritten after submission."""
 
     serializer_class = InsuranceClaimSerializer
-    permission_classes = [IsFinanceOrReadOnly]
+    permission_classes = [IsFinanceOrReadOnly, ModuleAccess]
 
     def get_queryset(self):
         return InsuranceClaim.objects.select_related("patient").order_by("-id")
@@ -113,7 +114,7 @@ def _require_finance(user):
 
 
 class _FinanceView(APIView):
-    permission_classes = [IsFinanceOrReadOnly]
+    permission_classes = [IsFinanceOrReadOnly, ModuleAccess]
 
     def _claim(self, pk):
         return get_object_or_404(InsuranceClaim.objects.select_related("patient"), pk=pk)
@@ -294,7 +295,7 @@ class ServicePayerCodeViewSet(NoHardDeleteMixin, viewsets.ModelViewSet):
     published tariff — VERIFY each value against it)."""
 
     serializer_class = ServicePayerCodeSerializer
-    permission_classes = [IsOrgAdminOrReadOnly]
+    permission_classes = [IsOrgAdminOrReadOnly, ModuleAccess]
 
     def get_queryset(self):
         return ServicePayerCode.objects.select_related("service").order_by("service__name", "payer")
@@ -309,7 +310,7 @@ class InsurerViewSet(NoHardDeleteMixin, viewsets.ModelViewSet):
     retires one. Never deleted: retired with active=false."""
 
     serializer_class = InsurerSerializer
-    permission_classes = [IsOrgAdminOrReadOnly]
+    permission_classes = [IsOrgAdminOrReadOnly, ModuleAccess]
     http_method_names = ["get", "post", "patch", "head", "options"]
     pagination_class = None  # a short list; registration offers all of it
 

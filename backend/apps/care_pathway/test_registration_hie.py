@@ -256,6 +256,10 @@ class IdentityMergeLedgerTests(CarePathwayApiTestCase):
             return Patient.objects.get(pk=self.temp.data["patient_id"])
 
     def test_merging_needs_the_permission(self):
+        # Registration without records.identity.merge (Front Desk holds both).
+        with platform_admin_context():
+            self.nurse.roles.clear()
+        give_role(self.org, self.nurse, "Registration only", "records.registration")
         response = self.merge()
         self.assertEqual(response.status_code, 403)
         self.assertIsNone(self.temp_patient().merged_into_id)

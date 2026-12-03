@@ -62,6 +62,7 @@ class SubscriptionLifecycleTests(APITestCase):
                 primary_branch=self.branch,
                 is_active=True,
             )
+            self.clinician.roles.add(Role.objects.get(name="Nurse", organization__isnull=True))
             self.clinician.branch_access.add(self.branch)
             self.super_admin = User.objects.create_superuser(
                 email="root-sub@platform.test", password="Password123!"

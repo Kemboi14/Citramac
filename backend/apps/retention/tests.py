@@ -68,6 +68,7 @@ class RetentionFixtureMixin:
                 organization=self.org,
                 is_active=True,
             )
+            self.clinician.roles.add(Role.objects.get(name="Doctor", organization__isnull=True))
             self.super_admin = User.objects.create_superuser(
                 email="root@platform.test", password="Password123!"
             )

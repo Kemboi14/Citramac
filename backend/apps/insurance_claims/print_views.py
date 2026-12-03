@@ -14,6 +14,7 @@ from django.utils.dateparse import parse_datetime
 from rest_framework.exceptions import NotFound
 from rest_framework.views import APIView
 
+from apps.accounts.module_access import ModuleAccess
 from apps.billing.permissions import IsFinanceOrReadOnly
 from apps.care_pathway import facility_time
 from apps.client_registry.models import Patient
@@ -74,7 +75,7 @@ def _audit(request, patient, kind):
 
 
 class InvoicePrintView(APIView):
-    permission_classes = [IsFinanceOrReadOnly]
+    permission_classes = [IsFinanceOrReadOnly, ModuleAccess]
 
     def get(self, request, patient_id):
         patient = get_object_or_404(Patient, pk=patient_id)
@@ -130,7 +131,7 @@ class InvoicePrintView(APIView):
 
 
 class StatementPrintView(APIView):
-    permission_classes = [IsFinanceOrReadOnly]
+    permission_classes = [IsFinanceOrReadOnly, ModuleAccess]
 
     def get(self, request, patient_id):
         patient = get_object_or_404(Patient, pk=patient_id)

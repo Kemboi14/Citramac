@@ -9,7 +9,7 @@ from django.test import override_settings
 from django.urls import reverse
 from django.utils import timezone
 
-from apps.accounts.models import Role, User
+from apps.accounts.models import Permission, Role, User
 from apps.accounts.tokens import issue_tokens
 from apps.client_registry.models import AllergyRecord, InsuranceCoverage, Patient
 from apps.clinical_encounter.models import Encounter, Prescription, PrescriptionItem
@@ -580,6 +580,12 @@ class TherapyV4Tests(ModulesTestCase):
         eid = self.start().data["id"]
         self.post("care-therapy-confidentiality", {}, eid)
         self.session(eid, process_notes="Restricted reflection")
+        with platform_admin_context():
+            # A clinician who records care, without restricted-content access or the
+            # deliver permission (Front Desk no longer opens the record, 2026-12-03).
+            role = Role.objects.create(organization=self.org, name="Care only")
+            role.permissions.add(Permission.objects.get(codename="clinical.care.record"))
+            self.clerk.roles.add(role)
         data = self.as_(self.clerk_auth, "care-client-therapy").data
         self.assertFalse(data["can_view_process_notes"])
         row = data["results"][0]["sessions"][0]

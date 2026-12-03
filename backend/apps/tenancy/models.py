@@ -62,6 +62,8 @@ class TenantScopedModel(TimestampedModel):
 
     # Set per model by apps.tenancy.branch_scope at startup.
     branch_scope_path = None
+    # The client field a row is scoped through when it reaches no branch.
+    branch_scope_patient = None
     stamps_working_branch = False
 
     class Meta:
@@ -69,11 +71,13 @@ class TenantScopedModel(TimestampedModel):
         base_manager_name = "all_objects"
 
     def save(self, *args, **kwargs):
-        if self.stamps_working_branch and self._state.adding and self.branch_id is None:
+        # stamps_working_branch: the name of the branch field to stamp, or False.
+        field = self.stamps_working_branch
+        if field and self._state.adding and getattr(self, f"{field}_id") is None:
             from .context import get_active_branch_id
 
             working = get_active_branch_id()
-            self.branch_id = uuid.UUID(working) if working else None
+            setattr(self, f"{field}_id", uuid.UUID(working) if working else None)
         super().save(*args, **kwargs)
 
 

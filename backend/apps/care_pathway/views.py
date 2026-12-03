@@ -354,9 +354,40 @@ class DuplicateCheckView(APIView):
                         "client": _registration_row(item["patient"]),
                     }
                     for item in matches
-                ]
+                    if item["visible"]
+                ],
+                # Exact identifier matches at a branch this user can't see:
+                # where, and nothing about the person (2026-12-03).
+                # The identifier the clerk typed is echoed back so they can
+                # quote it to bring the client in (bring-to-branch).
+                "elsewhere": [
+                    {
+                        **identity_service.registered_elsewhere(item),
+                        "reason": item["reason"],
+                        "identifier_value": identifiers.get(item.get("kind"), ""),
+                    }
+                    for item in matches
+                    if not item["visible"]
+                ],
             }
         )
+
+
+class BringIntoBranchView(APIView):
+    """Bring a client registered at another branch into the working branch,
+    by an exact identifier and a reason (2026-12-03). Returns their
+    registration row, now visible here."""
+
+    def post(self, request):
+        from apps.client_registry import identity as identity_service
+
+        patient = identity_service.bring_into_branch(
+            request.user,
+            request.data.get("kind") or "",
+            request.data.get("value") or "",
+            request.data.get("reason") or "",
+        )
+        return Response(_registration_row(patient), status=status.HTTP_200_OK)
 
 
 class RegistrationView(APIView):
@@ -1822,22 +1853,37 @@ class ClientSnapshotView(APIView):
                 "latest_scores": latest_scores,
                 "episode": services.episode_summary(patient),
                 "alerts": [
-                    {
-                        "id": str(a.id),
-                        "code": a.alert_code,
-                        "label": a.label,
-                        "status": a.status,
-                        "raised_at": _iso(a.raised_at),
-                        "raised_by": user_display(a.raised_by),
-                        "resolved_at": _iso(a.resolved_at),
-                        "resolved_by": user_display(a.resolved_by),
-                    }
+                    _alert_row(a)
                     for a in ClinicalAlert.objects.filter(patient=patient).select_related(
                         "raised_by", "resolved_by"
                     )
                 ],
             }
         )
+
+
+def _alert_row(alert):
+    """An alert follows the client to every branch, so a risk is never hidden
+    from the clinician in front of them (2026-12-03). An alert raised at a
+    branch this request can't see shows its title, status and dates only:
+    not who raised or resolved it."""
+    from apps.tenancy.context import get_branch_scope
+
+    scope = get_branch_scope()
+    elsewhere = (
+        scope is not None and alert.branch_id is not None and str(alert.branch_id) not in scope
+    )
+    return {
+        "id": str(alert.id),
+        "code": alert.alert_code,
+        "label": alert.label,
+        "status": alert.status,
+        "raised_at": _iso(alert.raised_at),
+        "raised_by": "" if elsewhere else user_display(alert.raised_by),
+        "resolved_at": _iso(alert.resolved_at),
+        "resolved_by": "" if elsewhere else user_display(alert.resolved_by),
+        "raised_elsewhere": elsewhere,
+    }
 
 
 class ClientAttentionView(APIView):

@@ -32,11 +32,17 @@ class MhpCareTeamRestrictionTests(APITestCase):
                 organization=self.org,
                 is_active=True,
             )
+            self.assigned_therapist.roles.add(
+                Role.objects.get(name="Clinical Psychologist/Therapist", organization__isnull=True)
+            )
             self.other_clinician = User.objects.create_user(
                 email="other-clinician@org.test",
                 password="Password123!",
                 organization=self.org,
                 is_active=True,
+            )
+            self.other_clinician.roles.add(
+                Role.objects.get(name="Nurse", organization__isnull=True)
             )
             self.org_admin = User.objects.create_user(
                 email="orgadmin@org.test",
@@ -447,6 +453,9 @@ class ClientHistoryIntakeTests(APITestCase):
                 organization=self.org,
                 is_active=True,
             )
+            self.therapist.roles.add(
+                Role.objects.get(name="Clinical Psychologist/Therapist", organization__isnull=True)
+            )
             CareTeamMembership.objects.create(
                 organization=self.org,
                 patient=self.patient,
@@ -525,6 +534,7 @@ class ClientHistoryIntakeTests(APITestCase):
                 organization=self.org,
                 is_active=True,
             )
+            outsider.roles.add(Role.objects.get(name="Nurse", organization__isnull=True))
         access, _ = issue_tokens(outsider)
 
         response = self.client.get(
