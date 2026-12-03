@@ -6,6 +6,7 @@ from rest_framework.exceptions import PermissionDenied, ValidationError
 
 from apps.accounts.access import has_permission
 
+from . import episode_scope
 from .models import CosignRequest, MdtReview, NursingCarePlanEntry, SafetyPlan
 
 SAFETY_FIELDS = [
@@ -30,15 +31,17 @@ def open_safety_plan(patient, user):
     """The editable plan: the open draft, else a clone of the signed one as the
     next version (a signed plan is never edited), else a blank v1."""
     plans = SafetyPlan.objects.filter(patient=patient)
-    draft = plans.filter(signed_at__isnull=True).first()
+    current_plans = episode_scope.in_current_episode(plans, patient)
+    draft = current_plans.filter(signed_at__isnull=True).first()
     if draft:
         return draft
-    latest = plans.first()
+    latest = current_plans.first()
     values = {f: getattr(latest, f) for f in SAFETY_FIELDS} if latest else {}
+    version = (plans.order_by("-version").values_list("version", flat=True).first() or 0) + 1
     return SafetyPlan.objects.create(
         organization_id=patient.organization_id,
         patient=patient,
-        version=(latest.version + 1) if latest else 1,
+        version=version,
         **values,
     )
 

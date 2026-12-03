@@ -115,6 +115,14 @@ export function ClientRecordPage() {
   }
   const active = view as RecordView;
   const loadedBanner = banner && banner.patient_id === patientId ? banner : null;
+  // The client's last episode has ended: the record opens on Episodes of care,
+  // where each episode's record is read. Triage stays open, for a new arrival.
+  if (
+    loadedBanner?.episode_open === false &&
+    (active === "snapshot" || (JOURNEY_KEYS.has(active) && active !== "triage"))
+  ) {
+    return <Navigate to={clientRecordPath(patientId, "episodes")} replace />;
+  }
 
   let body = null;
   if (loadedBanner) {
@@ -133,22 +141,6 @@ export function ClientRecordPage() {
         <Callout role="alert">
           A signed triage record is required before opening the Psychiatry workflow.
         </Callout>
-      );
-    } else if (loadedBanner.episode_open === false && JOURNEY_KEYS.has(active)) {
-      // The episode has ended: its work is read in its episode record, and a
-      // returning client starts a new episode with a new triage.
-      body = (
-        <>
-          <Callout role="status">
-            This client&apos;s last episode of care has ended. Everything done in it is in its
-            episode record —{" "}
-            <Link className="font-semibold underline" to={clientRecordPath(patientId, "episodes")}>
-              Episodes of care
-            </Link>
-            . To see the client again, start a new triage.
-          </Callout>
-          {active === "triage" && <div className="mt-4">{renderView(active, props)}</div>}
-        </>
       );
     } else {
       body = renderView(active, props);

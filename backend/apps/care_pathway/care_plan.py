@@ -22,6 +22,7 @@ from django.db import transaction
 from django.utils import timezone
 from rest_framework.exceptions import ValidationError
 
+from . import episode_scope
 from . import ews as ews_module
 from . import facility_time, mental_state
 from .intake_schema import _code
@@ -246,7 +247,9 @@ def _has(sections, row, option):
 
 def _last_score(patient, code):
     return (
-        OutcomeScore.objects.filter(patient=patient, instrument=code)
+        episode_scope.in_current_episode(
+            OutcomeScore.objects.filter(patient=patient, instrument=code), patient
+        )
         .order_by("-recorded_at")
         .first()
     )
@@ -255,7 +258,15 @@ def _last_score(patient, code):
 def _latest_ews(patient):
     from apps.triage.models import VitalSigns
 
-    vital = VitalSigns.objects.filter(encounter__patient=patient).order_by("-recorded_at").first()
+    vital = (
+        episode_scope.in_current_episode(
+            VitalSigns.objects.filter(encounter__patient=patient),
+            patient,
+            "encounter__episode",
+        )
+        .order_by("-recorded_at")
+        .first()
+    )
     return (ews_module.from_vital(vital), vital) if vital else (None, None)
 
 
@@ -263,7 +274,13 @@ def _withdrawal(patient, sections):
     from .models import TriageAssessment
 
     signed = (
-        TriageAssessment.objects.filter(triage_encounter__patient=patient, status="COMPLETED")
+        episode_scope.in_current_episode(
+            TriageAssessment.objects.filter(
+                triage_encounter__patient=patient, status="COMPLETED"
+            ),
+            patient,
+            "triage_encounter__episode",
+        )
         .order_by("-signed_at")
         .first()
     )

@@ -42,7 +42,7 @@ from apps.accounts.models import User
 from apps.client_registry.models import Appointment, Patient
 from apps.ipd_ward.models import Admission
 
-from . import facility_time, services
+from . import episode_scope, facility_time, services
 from .models import (
     CareProgramme,
     CareTask,
@@ -565,7 +565,7 @@ def client_entries(patient):
     """One client's own group entries, newest session first, with the shared facts."""
     labels = services.concept_labels()
     entries = list(
-        GroupSessionEntry.objects.filter(patient=patient)
+        episode_scope.in_current_episode(GroupSessionEntry.objects.filter(patient=patient), patient)
         .select_related(
             "session__category",
             "session__facilitator",
@@ -745,10 +745,11 @@ def _record_intervention(user, session, entry):
     )
 
 
-def _create_follow_up(user, session, patient):
+def _create_follow_up(user, session, patient, episode):
     return CareTask.objects.create(
         organization_id=patient.organization_id,
         patient=patient,
+        episode=episode,
         action_code=FOLLOW_UP_CODE,
         action_label=FOLLOW_UP_LABEL,
         owner=facilitator_label(session),
@@ -904,7 +905,7 @@ def confirm_session(user, data):
             risk_override_reason=row["risk_override_reason"],
         )
         if row["follow_up"]:
-            entry.follow_up_task = _create_follow_up(user, session, patient)
+            entry.follow_up_task = _create_follow_up(user, session, patient, entry.episode)
         if entry.risk_disclosure:
             _raise_risk_alert(user, entry)
         if entry.attendance == PRESENT:
@@ -1041,7 +1042,7 @@ def correct_entry(user, entry, data):
     before = _entry_snapshot(entry)
     task = entry.follow_up_task
     if changes["follow_up"] and not task:
-        entry.follow_up_task = _create_follow_up(user, session, entry.patient)
+        entry.follow_up_task = _create_follow_up(user, session, entry.patient, entry.episode)
     elif not changes["follow_up"] and task:
         if task.status != "COMPLETED":
             raise ValidationError(

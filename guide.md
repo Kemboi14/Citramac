@@ -2252,3 +2252,12 @@ Reversibility: cheap. No signed record changes; the intake change only scopes re
 
 Reversibility: cheap. The migration adds a nullable link and fills it; reversing drops the column.
 No signed record's content changes.
+8. **Every client-record screen shows the current episode only** (`episode_scope.in_current_episode`:
+   the open episode, else the latest; rows with no episode count as the first one's). Triage list,
+   timeline, snapshot, vitals, diagnoses and encounters, prescriptions, labs, notes, psychiatry
+   assessments, psychotherapy notes and courses, group entries, outcome scores and tools,
+   withdrawal scores, interventions, safety plan, co-sign requests, observation, restrictive
+   practice, risk proposals, capacity, visit consents, legal forms, OAT and naloxone, follow-ups,
+   the needs-attention list and the banner's open-task count. A new episode's safety plan,
+   psychiatric assessment and withdrawal scoring start afresh. Allergies, active alerts, clinical
+   findings and the medication list follow the client.

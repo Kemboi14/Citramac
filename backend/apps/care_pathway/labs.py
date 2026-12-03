@@ -21,7 +21,7 @@ from apps.dha_interop.models import LoincCodeIndex
 from apps.lims import workflow
 from apps.lims.models import LabOrder, LabResult
 
-from . import intake, services
+from . import episode_scope, intake, services
 from .interventions import can_prescribe
 from .models import LabResultAcknowledgement
 
@@ -34,7 +34,11 @@ def _results(patient):
     """Validated results, each once: a result whose correction is validated is
     shown through the correction (which names the value it replaced)."""
     return (
-        LabResult.objects.filter(lab_order__encounter__patient=patient, is_validated=True)
+        episode_scope.in_current_episode(
+            LabResult.objects.filter(lab_order__encounter__patient=patient, is_validated=True),
+            patient,
+            "lab_order__encounter__episode",
+        )
         .exclude(superseded_by__is_validated=True)
         .select_related(
             "lab_order__loinc_code",
@@ -101,7 +105,9 @@ def _specimen_row(sp):
 
 def lab_overview(patient, user=None):
     orders = (
-        LabOrder.objects.filter(encounter__patient=patient)
+        episode_scope.in_current_episode(
+            LabOrder.objects.filter(encounter__patient=patient), patient, "encounter__episode"
+        )
         .select_related("loinc_code", "ordered_by", "cancelled_by")
         .prefetch_related("specimens")
         .order_by("-ordered_at")

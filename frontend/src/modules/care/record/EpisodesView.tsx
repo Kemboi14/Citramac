@@ -39,8 +39,8 @@ export function EpisodesView({ patientId }: RecordViewProps) {
           >
             <div className="mr-auto min-w-0">
               <p className="flex flex-wrap items-center gap-2 text-[15px] font-semibold text-ink-900">
-                Episode {rows.length - index}
-                {row.open ? <Tag tone="ok">Current</Tag> : <Tag>Ended</Tag>}
+                Episode {(rows ?? []).length - index}
+                {row.open ? <Tag tone="brand">Current</Tag> : <Tag>Ended</Tag>}
                 {row.outcome && <Tag tone="brand">{row.outcome}</Tag>}
               </p>
               <p className="text-[12.5px] text-ink-500">

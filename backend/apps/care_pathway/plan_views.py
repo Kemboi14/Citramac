@@ -12,7 +12,15 @@ from apps.accounts.access import users_with_permission
 from apps.accounts.models import User
 from apps.accounts.practitioner_profile import require_current_licence
 
-from . import care_plan, care_plan_delivery, care_plan_review, plan_extras, services, task_assignees
+from . import (
+    care_plan,
+    care_plan_delivery,
+    care_plan_review,
+    episode_scope,
+    plan_extras,
+    services,
+    task_assignees,
+)
 from .access import clinical_only
 from .models import (
     CarePlanTask,
@@ -563,7 +571,9 @@ class SafetyPlanView(APIView):
         the client has none — so viewing never starts a revision."""
         patient = _patient(patient_id)
         if request.query_params.get("peek") == "1":
-            latest = SafetyPlan.objects.filter(patient=patient).first()
+            latest = episode_scope.in_current_episode(
+                SafetyPlan.objects.filter(patient=patient), patient
+            ).first()
             return Response(_safety_row(latest) if latest else None)
         plan = plan_extras.open_safety_plan(patient, request.user)
         return Response(_safety_row(plan))
@@ -571,7 +581,9 @@ class SafetyPlanView(APIView):
     @clinical_only()
     def put(self, request, patient_id):
         patient = _patient(patient_id)
-        plan = SafetyPlan.objects.filter(patient=patient, signed_at__isnull=True).first()
+        plan = episode_scope.in_current_episode(
+            SafetyPlan.objects.filter(patient=patient, signed_at__isnull=True), patient
+        ).first()
         if plan is None:
             raise ValidationError({"detail": "Open the safety plan first."})
         return Response(_safety_row(plan_extras.save_safety_plan(plan, request.data)))
@@ -581,7 +593,9 @@ class SafetyPlanSignView(APIView):
     @clinical_only()
     def post(self, request, patient_id):
         patient = _patient(patient_id)
-        plan = SafetyPlan.objects.filter(patient=patient, signed_at__isnull=True).first()
+        plan = episode_scope.in_current_episode(
+            SafetyPlan.objects.filter(patient=patient, signed_at__isnull=True), patient
+        ).first()
         if plan is None:
             raise ValidationError({"detail": "There is no draft safety plan to sign."})
         return Response(
@@ -595,7 +609,9 @@ class SafetyPlanCopyView(APIView):
     @clinical_only()
     def post(self, request, patient_id):
         patient = _patient(patient_id)
-        plan = SafetyPlan.objects.filter(patient=patient, signed_at__isnull=False).first()
+        plan = episode_scope.in_current_episode(
+            SafetyPlan.objects.filter(patient=patient, signed_at__isnull=False), patient
+        ).first()
         if plan is None:
             raise ValidationError({"detail": "There is no signed safety plan."})
         return Response(_safety_row(plan_extras.give_copy(plan)))
@@ -698,9 +714,9 @@ def _cosign_row(r, kind=""):
 
 class ClientCosignView(APIView):
     def get(self, request, patient_id):
-        rows = CosignRequest.objects.filter(patient_id=patient_id).select_related(
-            "patient", "requested_by", "decided_by"
-        )
+        rows = episode_scope.in_current_episode(
+            CosignRequest.objects.filter(patient_id=patient_id), patient_id
+        ).select_related("patient", "requested_by", "decided_by")
         return Response({"results": [_cosign_row(r) for r in rows]})
 
     def post(self, request, patient_id):

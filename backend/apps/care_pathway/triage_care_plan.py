@@ -27,6 +27,7 @@ from django.utils import timezone
 from apps.sysadmin_audit.audit import write_event
 from apps.sysadmin_audit.models import AuditLogEntry
 
+from . import episode_scope
 from .models import CarePlan, CareTask
 
 # Section N `triage-action` code → care-plan catalogue key (care_plan.CATALOGUE).
@@ -228,12 +229,16 @@ def _unlinked_tasks(activity):
     if not codes:
         return []
     return list(
-        CareTask.objects.filter(
-            patient_id=activity.care_plan.patient_id,
-            action_code__in=codes,
-            care_plan_activity__isnull=True,
-            focus_type="",
-            status__in=CareTask.OPEN_STATUSES,
+        episode_scope.in_current_episode(
+            CareTask.objects.filter(
+                patient_id=activity.care_plan.patient_id,
+                action_code__in=codes,
+                care_plan_activity__isnull=True,
+                focus_type="",
+                status__in=CareTask.OPEN_STATUSES,
+            ),
+            activity.care_plan.patient,
+            episode=activity.care_plan.episode,
         )
     )
 
@@ -264,7 +269,7 @@ def work_recorded(activity, user, completes):
 
 def safety_plan_signed(patient, user):
     """Signing the client's safety plan is the work a Safety Plan task asks for."""
-    tasks = CareTask.objects.filter(patient=patient, action_code="safety_plan").exclude(
-        status="COMPLETED"
-    )
+    tasks = episode_scope.in_current_episode(
+        CareTask.objects.filter(patient=patient, action_code="safety_plan"), patient
+    ).exclude(status="COMPLETED")
     return _complete(list(tasks), user)

@@ -22,6 +22,7 @@ import {
   registerArrival,
   resolveIdentity,
   searchRegistrations,
+  startEpisodeFromRegistration,
   updateRegistration,
   type ClientBanner,
   type ConsentDecision,
@@ -498,6 +499,7 @@ export function RegistrationPage() {
   // One id per form instance: a retry after a network failure reuses it so the
   // server dedupes; a new one is issued after success, Clear or a new selection.
   const [requestId, setRequestId] = useState(() => newRequestId());
+  const [startingEpisode, setStartingEpisode] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<string | null>(null);
   const [firstNameError, setFirstNameError] = useState<string | null>(null);
   const [lastNameError, setLastNameError] = useState<string | null>(null);
@@ -663,6 +665,32 @@ export function RegistrationPage() {
   const showOccupation = form.employment === "EMPLOYED" || form.employment === "SELF_EMPLOYED";
   const display = (valueSet: string, code: string) =>
     vs.options(valueSet).find((o) => o.code === code)?.display || undefined;
+
+  // A returning client found by search: open a new episode and its triage at
+  // once, without loading or editing their details (owner, 2026-12-03).
+  async function startEpisode(row: RegistrationRow) {
+    if (!accessToken) return;
+    setStartingEpisode(row.id);
+    setSearchError(null);
+    try {
+      const result = await startEpisodeFromRegistration(accessToken, row.id, requestId);
+      setRequestId(newRequestId());
+      navigate("/clinical/registry", {
+        state: {
+          registered: {
+            id: result.patient_id,
+            name: row.name,
+            returning: true,
+            queuedForTriage: result.open_triage,
+          },
+        },
+      });
+    } catch (err) {
+      setSearchError(errorText(err, "Couldn't start an episode of care. Try again."));
+    } finally {
+      setStartingEpisode(null);
+    }
+  }
 
   function clearSelection() {
     setSelected(null);
@@ -1295,29 +1323,50 @@ export function RegistrationPage() {
                     >
                       {results.length ? (
                         results.map((row) => (
-                          <button
+                          <div
                             key={row.id}
-                            type="button"
-                            onClick={() =>
-                              row.is_temporary ? beginResolution(row) : selectClient(row)
-                            }
-                            className="flex w-full items-center justify-between gap-2.5 border-b border-surface-border bg-surface-card px-2.5 py-[9px] text-left text-ink-900 last:border-b-0 hover:bg-surface-bg"
+                            className="flex items-center gap-2 border-b border-surface-border last:border-b-0"
                           >
-                            <span className="min-w-0">
-                              <strong className="block text-[13px]">{row.name}</strong>
-                              <span className="mt-1 block break-words text-xs text-ink-500">
-                                {[
-                                  row.citramac_number,
-                                  row.phone || "Phone not recorded",
-                                  row.date_of_birth || "DOB not recorded",
-                                  row.identity_label,
-                                ]
-                                  .filter(Boolean)
-                                  .join(" · ")}
+                            <button
+                              type="button"
+                              onClick={() =>
+                                row.is_temporary ? beginResolution(row) : selectClient(row)
+                              }
+                              className="flex min-w-0 flex-1 items-center justify-between gap-2.5 bg-surface-card px-2.5 py-[9px] text-left text-ink-900 hover:bg-surface-bg"
+                            >
+                              <span className="min-w-0">
+                                <strong className="block text-[13px]">{row.name}</strong>
+                                <span className="mt-1 block break-words text-xs text-ink-500">
+                                  {[
+                                    row.citramac_number,
+                                    row.phone || "Phone not recorded",
+                                    row.date_of_birth || "DOB not recorded",
+                                    row.identity_label,
+                                  ]
+                                    .filter(Boolean)
+                                    .join(" · ")}
+                                </span>
                               </span>
-                            </span>
-                            <Tag>{row.is_temporary ? "Resolve identity" : "Load details"}</Tag>
-                          </button>
+                              <Tag>{row.is_temporary ? "Resolve identity" : "Load details"}</Tag>
+                            </button>
+                            {!row.is_temporary &&
+                              (row.in_care ? (
+                                <span className="shrink-0 px-2.5 text-xs text-ink-500">
+                                  In care
+                                </span>
+                              ) : (
+                                <button
+                                  type="button"
+                                  className={`${BTN} ${BTN_SM} mr-2 shrink-0`}
+                                  disabled={startingEpisode !== null}
+                                  onClick={() => void startEpisode(row)}
+                                >
+                                  {startingEpisode === row.id
+                                    ? "Starting…"
+                                    : "Start episode of care"}
+                                </button>
+                              ))}
+                          </div>
                         ))
                       ) : (
                         <p className="p-2.5 text-xs text-ink-500">

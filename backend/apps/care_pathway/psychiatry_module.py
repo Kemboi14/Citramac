@@ -32,6 +32,7 @@ from apps.clinical_encounter.models import Encounter
 from apps.sysadmin_audit.audit import log_view
 from apps.triage.models import MentalStatusExam
 
+from . import episode_scope
 from . import intake as intake_service
 from . import intake_schema, mental_state, psychiatric_review, records, services
 from .models import (
@@ -72,22 +73,28 @@ def _iso(value):
 
 
 def _latest_note(patient, status=None):
-    notes = ProgressNote.objects.filter(patient=patient, note_type=NOTE_TYPE)
+    notes = episode_scope.in_current_episode(
+        ProgressNote.objects.filter(patient=patient, note_type=NOTE_TYPE), patient
+    )
     if status:
         notes = notes.filter(status=status)
     return notes.order_by("-created_at").first()
 
 
 def _open_review(patient):
-    return (
-        CareTask.objects.filter(
+    tasks = CareTask.objects.filter(
             patient=patient,
             focus_type__in=REVIEW_FOCUS_TYPES,
             status__in=OPEN_TASK_STATUSES,
         )
-        .order_by("-created_at")
-        .first()
-    )
+    episode = services.current_or_latest_episode(patient)
+    if episode is not None:
+        tasks = tasks.filter(
+            Q(episode=episode)
+            | Q(episode__isnull=True, triage_encounter__episode=episode)
+            | Q(episode__isnull=True, patient__episodes__isnull=True)
+        )
+    return tasks.order_by("-created_at").first()
 
 
 def ensure_psychiatry_encounter(patient, user):
@@ -348,8 +355,9 @@ def _workspace_state(patient, encounter, note, user):
         # the module opens on. An amendment is its own entry pointing at the original.
         "history": [
             _completed_summary(n)
-            for n in ProgressNote.objects.filter(
-                patient=patient, note_type=NOTE_TYPE, status="SIGNED"
+            for n in episode_scope.in_current_episode(
+                ProgressNote.objects.filter(patient=patient, note_type=NOTE_TYPE, status="SIGNED"),
+                patient,
             )
             .select_related("author", "amends", "amends__author")
             .order_by("-signed_at")[:20]
@@ -862,8 +870,13 @@ def save_workspace(patient, user, data):
 
 
 def _open_withdrawal_review(patient):
+    episode = services.current_or_latest_episode(patient)
+    if episode is None:
+        return None
     return (
         CareTask.objects.filter(
+            Q(episode=episode)
+            | Q(episode__isnull=True, triage_encounter__episode=episode),
             patient=patient,
             focus_type=psychiatric_review.FOCUS,
             status__in=OPEN_TASK_STATUSES,
@@ -921,7 +934,11 @@ def complete_triage_reviews(patient, user, signed_at=None):
         return 0
     # Only requests raised before the assessment it answers; a later triage's
     # request waits for the next assessment.
+    episode = services.current_or_latest_episode(patient)
+    if episode is None:
+        return 0
     for task in CareTask.objects.filter(
+        Q(episode=episode) | Q(episode__isnull=True, triage_encounter__episode=episode),
         patient=patient,
         focus_type=triage_psychiatric_review.FOCUS,
         status__in=OPEN_TASK_STATUSES,
@@ -1036,6 +1053,7 @@ def candidates():
     for appointment in (
         Appointment.objects.filter(
             status__in=("SCHEDULED", "CHECKED_IN"),
+            episode__status__in=EpisodeOfCare.OPEN_STATUSES,
             patient__archived_at__isnull=True,
         )
         .filter(
@@ -1060,7 +1078,17 @@ def candidates():
     asked_episode_ids = {}
     review_codes = [code for code, key in TRIAGE_TO_PLAN.items() if key == "psych_review"]
     for task in (
-        CareTask.objects.filter(status__in=OPEN_TASK_STATUSES, patient__archived_at__isnull=True)
+        CareTask.objects.filter(
+            status__in=OPEN_TASK_STATUSES,
+            patient__archived_at__isnull=True,
+        )
+        .filter(
+            Q(episode__status__in=EpisodeOfCare.OPEN_STATUSES)
+            | Q(
+                episode__isnull=True,
+                triage_encounter__episode__status__in=EpisodeOfCare.OPEN_STATUSES,
+            )
+        )
         .filter(Q(focus_type__in=REVIEW_FOCUS_TYPES) | Q(action_code__in=review_codes))
         .select_related("patient", "triage_encounter")
     ):
@@ -1100,9 +1128,11 @@ def candidates():
     if not patient_ids:
         return []
 
-    notes = ProgressNote.objects.filter(patient_id__in=patient_ids, note_type=NOTE_TYPE).order_by(
-        "-created_at"
-    )
+    notes = ProgressNote.objects.filter(
+        patient_id__in=patient_ids,
+        note_type=NOTE_TYPE,
+        episode__status__in=EpisodeOfCare.OPEN_STATUSES,
+    ).order_by("-created_at")
     latest_note = {}
     signed_note = {}
     for note in notes:
@@ -1115,6 +1145,12 @@ def candidates():
         patient_id__in=patient_ids,
         focus_type__in=REVIEW_FOCUS_TYPES,
         status__in=OPEN_TASK_STATUSES,
+    ).filter(
+        Q(episode__status__in=EpisodeOfCare.OPEN_STATUSES)
+        | Q(
+            episode__isnull=True,
+            triage_encounter__episode__status__in=EpisodeOfCare.OPEN_STATUSES,
+        )
     ).order_by("created_at"):
         reviews[task.patient_id] = task
 

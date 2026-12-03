@@ -23,7 +23,7 @@ from apps.sysadmin_audit.audit import write_event
 from apps.sysadmin_audit.models import AuditLogEntry
 from apps.triage.models import VitalSigns
 
-from . import facility_time, pricing, triage_rules
+from . import episode_scope, facility_time, pricing, triage_rules
 from .models import (
     PRIORITY_ORDER,
     BillingService,
@@ -147,9 +147,13 @@ def current_admission(patient):
     )
 
 
-def latest_signed_triage(patient):
+def latest_signed_triage(patient, episode=None):
     return (
-        TriageEncounter.objects.filter(patient=patient, triage_version__gt=0)
+        episode_scope.in_current_episode(
+            TriageEncounter.objects.filter(patient=patient, triage_version__gt=0),
+            patient,
+            episode=episode,
+        )
         .order_by("-last_triaged_at")
         .first()
     )
@@ -643,21 +647,24 @@ def end_unsigned_triage(user, triage_encounter, reason):
     return te
 
 
+@transaction.atomic
 def start_new_triage(user, patient, request_id):
     """A new arrival for a client already registered: opens a new triage
     encounter straight away, without re-registering (their details are not
     touched). Never reopens a signed triage. If one is already waiting or in
-    progress, that one is returned instead of opening a second. Idempotent on
-    `request_id`."""
+    progress in the current episode, that one is returned instead of opening a
+    second. Idempotent on `request_id`."""
     request_id = (request_id or "").strip()
     if not request_id:
         raise ValidationError({"client_request_id": "Required."})
     existing = TriageEncounter.objects.filter(client_request_id=request_id).first()
     if existing:
         return existing
+    episode = get_or_open_episode(patient, user)
     open_one = (
         TriageEncounter.objects.filter(
             patient=patient,
+            episode=episode,
             status__in=(TriageEncounter.STATUS_AWAITING, TriageEncounter.STATUS_IN_TRIAGE),
         )
         .order_by("-arrival_at")
@@ -666,7 +673,6 @@ def start_new_triage(user, patient, request_id):
     if open_one:
         return open_one
     now = timezone.now()
-    episode = get_or_open_episode(patient, user)
     encounter = Encounter.objects.create(
         organization_id=patient.organization_id,
         patient=patient,
@@ -1127,7 +1133,7 @@ def open_psychiatry_review(triage_encounter, user):
 def clinical_encounter_for(patient, episode, user):
     """The encounter intake/MSE work hangs off: the psychiatry review encounter
     when one is open, otherwise a new INTAKE encounter in the same episode."""
-    signed = latest_signed_triage(patient)
+    signed = latest_signed_triage(patient, episode)
     if signed and signed.psychiatry_encounter_id:
         return signed.psychiatry_encounter
     return Encounter.objects.create(
@@ -1283,9 +1289,15 @@ def _legal_banner(patient):
 
 def banner_for(patient, include_journey=False):
     admission = current_admission(patient)
-    latest_te = TriageEncounter.objects.filter(patient=patient).order_by("-arrival_at").first()
-    signed = latest_signed_triage(patient)
     episode = current_or_latest_episode(patient)
+    latest_te = (
+        episode_scope.in_current_episode(
+            TriageEncounter.objects.filter(patient=patient), patient, episode=episode
+        )
+        .order_by("-arrival_at")
+        .first()
+    )
+    signed = latest_signed_triage(patient, episode)
     from .care_team import banner_summary
 
     banner = {
@@ -1373,8 +1385,10 @@ def journey_status_for(patient, episode, latest_triage, signed_triage):
         if plan
         else CarePlanActivity.objects.none()
     )
-    intervention_exists = InterventionRecord.objects.filter(
-        patient=patient, voided_at__isnull=True
+    intervention_exists = episode_scope.in_current_episode(
+        InterventionRecord.objects.filter(patient=patient, voided_at__isnull=True),
+        patient,
+        episode=episode,
     ).exists()
     status["interventions"] = (
         "complete"
@@ -1382,14 +1396,19 @@ def journey_status_for(patient, episode, latest_triage, signed_triage):
         else ("in_progress" if actions.exists() or intervention_exists else "incomplete")
     )
 
-    discharge_summaries = DischargeSummary.objects.filter(patient=patient)
+    discharge_summaries = episode_scope.in_current_episode(
+        DischargeSummary.objects.filter(patient=patient), patient, episode=episode
+    )
     status["outcomes"] = (
         "complete"
         if (episode and EpisodeOutcome.objects.filter(episode=episode).exists())
         or discharge_summaries.filter(status="COMPLETED").exists()
         else (
             "in_progress"
-            if OutcomeScore.objects.filter(patient=patient).exists() or discharge_summaries.exists()
+            if episode_scope.in_current_episode(
+                OutcomeScore.objects.filter(patient=patient), patient, episode=episode
+            ).exists()
+            or discharge_summaries.exists()
             else "incomplete"
         )
     )
@@ -1409,7 +1428,11 @@ def journey_status_for(patient, episode, latest_triage, signed_triage):
         else ("in_progress" if invoices.exists() or unbilled_charges.exists() else "incomplete")
     )
 
-    follow_ups = Appointment.objects.filter(patient=patient, origin__in=("DISCHARGE", "CARE_PLAN"))
+    follow_ups = episode_scope.in_current_episode(
+        Appointment.objects.filter(patient=patient, origin__in=("DISCHARGE", "CARE_PLAN")),
+        patient,
+        episode=episode,
+    )
     status["follow-up"] = (
         "complete"
         if follow_ups.filter(status="COMPLETED").exists()
