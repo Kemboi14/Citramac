@@ -417,13 +417,15 @@ def _assessment_time(value):
     return moment
 
 
-def outcome_summary(patient):
-    """Per instrument: series, baseline, latest, band, change in words."""
+def outcome_summary(patient, episode=None):
+    """Per instrument: series, baseline, latest, band, change in words — within
+    one episode when `episode` is given."""
     summary = []
     for code in instruments.CODES:
-        rows = list(
-            OutcomeScore.objects.filter(patient=patient, instrument=code).order_by("recorded_at")
-        )
+        scores = OutcomeScore.objects.filter(patient=patient, instrument=code)
+        if episode is not None:
+            scores = scores.filter(episode=episode)
+        rows = list(scores.order_by("recorded_at"))
         if not rows:
             continue
         spec = instruments.INSTRUMENTS[code]

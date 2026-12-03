@@ -15,12 +15,13 @@ for `clinical.restricted_content.view`, a discharge summary in full only for
 never silently dropped, so the reader knows it exists.
 """
 
+import contextvars
 from django.utils import timezone
 
 from apps.mhp_program.models import PsychotherapySession
 from apps.triage.models import MentalStatusExam
 
-from . import facility_time, intake_schema, outcomes, records, services
+from . import facility_time, intake_schema, outcomes, records, services, tools
 from .models import (
     PRIORITY_CHOICES,
     CarePlan,
@@ -229,11 +230,42 @@ def _episode(episode):
     }
 
 
+# The episode an episode record covers (None: the whole client report).
+_EPISODE = contextvars.ContextVar("client_report_episode", default=None)
+
+
+def _in_episode(model, path="episode"):
+    """`model`'s rows, limited to the episode being reported on, if any."""
+    episode = _EPISODE.get()
+    if episode is None:
+        return model.objects.all()
+    return model.objects.filter(**{path: episode})
+
+
+def _within_episode(rows, key="at"):
+    """Rows (dicts with an ISO time under `key`) inside the episode's period."""
+    episode = _EPISODE.get()
+    if episode is None:
+        return rows
+    from django.utils.dateparse import parse_datetime
+
+    def inside(value):
+        at = parse_datetime(value) if isinstance(value, str) else value
+        if at is None:
+            return False
+        return at >= episode.period_start and (
+            episode.period_end is None or at <= episode.period_end
+        )
+
+    return [row for row in rows if inside(row.get(key))]
+
+
 def _diagnoses(patient):
     from apps.clinical_encounter.models import DiagnosisCode
 
     rows = (
-        DiagnosisCode.objects.filter(encounter__patient=patient)
+        _in_episode(DiagnosisCode, "encounter__episode")
+        .filter(encounter__patient=patient)
         .exclude(verification_status__in=DiagnosisCode.NOT_ASSERTED)
         .select_related("icd11_code")
         .order_by("-noted_at")
@@ -276,7 +308,8 @@ def _medicines(patient):
     from apps.clinical_encounter.models import PrescriptionItem
 
     rows = (
-        PrescriptionItem.objects.filter(prescription__encounter__patient=patient)
+        _in_episode(PrescriptionItem, "prescription__encounter__episode")
+        .filter(prescription__encounter__patient=patient)
         .select_related("drug", "prescription__prescribed_by")
         .order_by("-prescription__prescribed_at")[:30]
     )
@@ -370,7 +403,8 @@ def _triage_one(encounter, labels):
 def _triages(patient, labels):
     """Every triage, first to latest: each arrival, its signed assessment and rechecks."""
     encounters = (
-        TriageEncounter.objects.filter(patient=patient)
+        _in_episode(TriageEncounter)
+        .filter(patient=patient)
         .prefetch_related("assessments__signed_by", "rechecks__signed_by")
         .order_by("arrival_at")
     )
@@ -380,7 +414,8 @@ def _triages(patient, labels):
 def _intakes(patient, labels, can_view_restricted):
     """Every intake, first to latest, each with what was recorded and decided."""
     intakes = (
-        IntakeAssessment.objects.filter(patient=patient)
+        _in_episode(IntakeAssessment)
+        .filter(patient=patient)
         .select_related("author", "signed_by")
         .order_by("created_at", "version")
     )
@@ -413,7 +448,8 @@ def _intake_one(intake, labels, can_view_restricted):
 
 def _mse(patient):
     exam = (
-        MentalStatusExam.objects.filter(encounter__patient=patient)
+        _in_episode(MentalStatusExam, "encounter__episode")
+        .filter(encounter__patient=patient)
         .select_related("recorded_by")
         .order_by("-recorded_at")
         .first()
@@ -478,13 +514,15 @@ def _delivery(row):
 
 def _interventions(patient, labels, user):
     activities = list(
-        CarePlanActivity.objects.filter(care_plan__patient=patient)
+        _in_episode(CarePlanActivity, "care_plan__episode")
+        .filter(care_plan__patient=patient)
         .exclude(decision="DECLINED")
         .select_related("care_plan", "created_by")
         .order_by("created_at")
     )
     deliveries = list(
-        InterventionRecord.objects.filter(patient=patient, voided_at__isnull=True)
+        _in_episode(InterventionRecord)
+        .filter(patient=patient, voided_at__isnull=True)
         .select_related("provider", "activity")
         .order_by("-performed_at")
     )
@@ -648,6 +686,28 @@ def _psy_sections():
 
 def _outcomes(patient):
     overview = outcomes.overview(patient)
+    scoped = _EPISODE.get()
+    if scoped is not None:
+        from .models import EpisodeOutcome
+
+        overview = dict(overview)
+        overview["summary"] = tools.outcome_summary(patient, scoped)
+        row = EpisodeOutcome.objects.filter(episode=scoped).first()
+        overview["episode"] = {
+            "outcome": (
+                {
+                    "outcome": row.outcome,
+                    "destination": row.destination,
+                    "reason": row.reason,
+                    "recorded_at": _iso(row.recorded_at),
+                    "recorded_by": _name(row.recorded_by),
+                }
+                if row
+                else None
+            )
+        }
+        overview["previous_episodes"] = []
+        overview["discharge_measures_due"] = []
     summary = []
     for row in overview["summary"]:
         latest = row["latest"]
@@ -709,7 +769,8 @@ def _discharges(patient, user):
 
     labels = services.concept_labels()
     rows = (
-        DischargeSummary.objects.filter(patient=patient)
+        _in_episode(DischargeSummary)
+        .filter(patient=patient)
         .select_related("signed_by", "admission__bed__ward")
         .prefetch_related("diagnoses", "medications")
         .order_by("-version")
@@ -790,7 +851,8 @@ def _admissions(patient):
     from apps.ipd_ward.models import Admission
 
     rows = (
-        Admission.objects.filter(patient=patient)
+        _in_episode(Admission)
+        .filter(patient=patient)
         .select_related("bed__ward", "consultant", "admitted_by")
         .order_by("admitted_at")
     )
@@ -830,7 +892,8 @@ def _group_sessions(patient, labels):
     from .models import GroupSessionEntry
 
     rows = (
-        GroupSessionEntry.objects.filter(patient=patient)
+        _in_episode(GroupSessionEntry)
+        .filter(patient=patient)
         .select_related("session__category", "session__facilitator")
         .order_by("session__session_date")
     )
@@ -942,11 +1005,13 @@ def _activity(patient):
             }
         )
     rows.sort(key=lambda row: row["at"], reverse=True)
-    return rows
+    return _within_episode(rows)
 
 
 def _follow_ups(patient):
     rows = records.client_follow_ups(patient)["results"]
+    if _EPISODE.get() is not None:
+        rows = _within_episode(rows, "scheduled_for")
     return [
         {
             "id": row["id"],
@@ -967,7 +1032,8 @@ def _appointments(patient, labels):
     from apps.client_registry.models import Appointment
 
     rows = (
-        Appointment.objects.filter(patient=patient)
+        _in_episode(Appointment)
+        .filter(patient=patient)
         .select_related("provider", "branch")
         .order_by("-scheduled_for")[:100]
     )
@@ -990,7 +1056,8 @@ def _appointments(patient, labels):
 
 def _notes(patient, labels):
     rows = (
-        ProgressNote.objects.filter(patient=patient, status="SIGNED")
+        _in_episode(ProgressNote)
+        .filter(patient=patient, status="SIGNED")
         .exclude(note_type="CARE_PLAN")
         .select_related("author", "appointment")
         .order_by("-signed_at", "-created_at")
@@ -1009,18 +1076,28 @@ def _notes(patient, labels):
     ]
 
 
-def compile_report(patient, user=None):
+def compile_report(patient, user=None, episode=None):
     """The whole client report as plain, render-ready data, shaped by what
-    `user` may read."""
+    `user` may read. With `episode`, the episode record: only what was done in
+    that episode (owner, 2026-12-03); allergies and active alerts are the
+    client's and stay."""
+    token = _EPISODE.set(episode)
+    try:
+        return _compile(patient, user, episode)
+    finally:
+        _EPISODE.reset(token)
+
+
+def _compile(patient, user, scoped):
     from . import intake as intake_module
 
     labels = services.concept_labels()
     can_view_restricted = user is not None and intake_module.can_view_restricted(user)
     banner = services.banner_for(patient, include_journey=True)
-    episode = services.current_or_latest_episode(patient)
+    episode = scoped or services.current_or_latest_episode(patient)
     generated_at = timezone.now()
 
-    plan = CarePlan.objects.filter(patient=patient).order_by("-created_at").first()
+    plan = _in_episode(CarePlan).filter(patient=patient).order_by("-created_at").first()
     care_plan = None
     if plan is not None:
         care_plan = {

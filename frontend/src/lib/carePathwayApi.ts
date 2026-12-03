@@ -1029,6 +1029,8 @@ export interface ClientBanner {
   /** BAN-10 / LGL-DATA-01 — legal admission status + notice countdown (master prompt §7A). */
   legal_status?: LegalBanner | null;
   episode_id: string | null;
+  /** False once the client's latest episode has ended (its work is read as an episode record). */
+  episode_open?: boolean;
   latest_triage_encounter_id: string | null;
   latest_signed_triage_encounter_id: string | null;
   journey_status?: Partial<Record<JourneyStageKey, JourneyStageStatus>>;
@@ -3894,6 +3896,26 @@ export interface ClientReport {
   notes: { id: string; on: string; type: string; by: string; text: string }[];
 }
 
-export function getClientReport(accessToken: string, patientId: string) {
-  return apiRequest<ClientReport>(`/care/clients/${patientId}/report/`, { accessToken });
+/** The client report; with `episodeId`, the episode record (that episode's work only). */
+export function getClientReport(accessToken: string, patientId: string, episodeId?: string) {
+  const query = episodeId ? `?episode=${encodeURIComponent(episodeId)}` : "";
+  return apiRequest<ClientReport>(`/care/clients/${patientId}/report/${query}`, { accessToken });
+}
+
+export interface ClientEpisodeRow {
+  id: string;
+  open: boolean;
+  status_label: string;
+  started_at: string;
+  ended_at: string | null;
+  branch: string;
+  care_coordinator: string;
+  outcome: string;
+}
+
+/** The client's episodes of care, newest first. */
+export function listClientEpisodes(accessToken: string, patientId: string) {
+  return apiRequest<{ results: ClientEpisodeRow[] }>(`/care/clients/${patientId}/episodes/`, {
+    accessToken,
+  });
 }

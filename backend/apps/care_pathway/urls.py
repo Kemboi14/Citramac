@@ -180,6 +180,11 @@ urlpatterns = [
         name="care-client-report",
     ),
     path(
+        "care/clients/<uuid:patient_id>/episodes/",
+        clrview.ClientEpisodesView.as_view(),
+        name="care-client-episodes",
+    ),
+    path(
         "care/clients/<uuid:patient_id>/report/print/",
         clrview.ClientReportPrintView.as_view(),
         name="care-client-report-print",

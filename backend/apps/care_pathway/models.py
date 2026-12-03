@@ -664,6 +664,11 @@ class OutcomeScore(TenantScopedModel):
         ("CRI", "CRI (experimental)"),
     ]
 
+    # The episode this belongs to (owner, 2026-12-03: an episode stands alone).
+    # Stamped on save from the client's open episode (episode_scope.py).
+    episode = models.ForeignKey(
+        EpisodeOfCare, on_delete=models.PROTECT, null=True, blank=True, related_name="+"
+    )
     patient = models.ForeignKey(Patient, on_delete=models.PROTECT, related_name="outcome_scores")
     instrument = models.CharField(max_length=8, choices=INSTRUMENT_CHOICES)
     score = models.PositiveSmallIntegerField()
@@ -704,6 +709,11 @@ class AssessmentAttempt(TenantScopedModel):
         ("COMMUNICATION", "Language / communication barrier"),
         ("CONFUSED", "Confused — possible delirium"),
     ]
+    # The episode this belongs to (owner, 2026-12-03: an episode stands alone).
+    # Stamped on save from the client's open episode (episode_scope.py).
+    episode = models.ForeignKey(
+        EpisodeOfCare, on_delete=models.PROTECT, null=True, blank=True, related_name="+"
+    )
     patient = models.ForeignKey(
         Patient, on_delete=models.PROTECT, related_name="assessment_attempts"
     )
@@ -729,6 +739,11 @@ class AssessmentToolDecision(TenantScopedModel):
         ("RECONSIDERED", "Reconsidered"),
     ]
 
+    # The episode this belongs to (owner, 2026-12-03: an episode stands alone).
+    # Stamped on save from the client's open episode (episode_scope.py).
+    episode = models.ForeignKey(
+        EpisodeOfCare, on_delete=models.PROTECT, null=True, blank=True, related_name="+"
+    )
     patient = models.ForeignKey(Patient, on_delete=models.PROTECT, related_name="tool_decisions")
     tool = models.CharField(max_length=24)
     status = models.CharField(max_length=14, choices=STATUS_CHOICES)
@@ -984,6 +999,11 @@ class SafetyPlan(TenantScopedModel):
     the mockup). Versioned: a signed plan is never edited — a revision is a new
     row. Content is the client's own words."""
 
+    # The episode this belongs to (owner, 2026-12-03: an episode stands alone).
+    # Stamped on save from the client's open episode (episode_scope.py).
+    episode = models.ForeignKey(
+        EpisodeOfCare, on_delete=models.PROTECT, null=True, blank=True, related_name="+"
+    )
     patient = models.ForeignKey(Patient, on_delete=models.PROTECT, related_name="safety_plans")
     version = models.PositiveSmallIntegerField(default=1)
     warning_signs = models.TextField(blank=True)
@@ -1072,6 +1092,11 @@ class CosignRequest(TenantScopedModel):
         ("DECLINED", "Declined"),
         ("ACKNOWLEDGED", "Decline acknowledged"),
     ]
+    # The episode this belongs to (owner, 2026-12-03: an episode stands alone).
+    # Stamped on save from the client's open episode (episode_scope.py).
+    episode = models.ForeignKey(
+        EpisodeOfCare, on_delete=models.PROTECT, null=True, blank=True, related_name="+"
+    )
     patient = models.ForeignKey(Patient, on_delete=models.PROTECT, related_name="cosign_requests")
     kind = models.CharField(max_length=32)
     what = models.CharField(max_length=300)
@@ -1215,6 +1240,11 @@ class InterventionRecord(TenantScopedModel):
     A billable record creates a ChargeItem. Records are never deleted: a
     correction voids the record and keeps the before/after in `corrections`."""
 
+    # The episode this belongs to (owner, 2026-12-03: an episode stands alone).
+    # Stamped on save from the client's open episode (episode_scope.py).
+    episode = models.ForeignKey(
+        EpisodeOfCare, on_delete=models.PROTECT, null=True, blank=True, related_name="+"
+    )
     patient = models.ForeignKey(Patient, on_delete=models.PROTECT, related_name="interventions")
     # Optional: the v4 drawer allows "Not linked to a care-plan action".
     activity = models.ForeignKey(
@@ -1555,6 +1585,11 @@ class ObservationLevelChange(TenantScopedModel):
     """Append-only history of the client's observation level; the latest row is
     current. A change always carries a reason."""
 
+    # The episode this belongs to (owner, 2026-12-03: an episode stands alone).
+    # Stamped on save from the client's open episode (episode_scope.py).
+    episode = models.ForeignKey(
+        EpisodeOfCare, on_delete=models.PROTECT, null=True, blank=True, related_name="+"
+    )
     patient = models.ForeignKey(
         Patient, on_delete=models.PROTECT, related_name="observation_levels"
     )
@@ -1570,6 +1605,11 @@ class ObservationLevelChange(TenantScopedModel):
 
 
 class ObserverHandover(TenantScopedModel):
+    # The episode this belongs to (owner, 2026-12-03: an episode stands alone).
+    # Stamped on save from the client's open episode (episode_scope.py).
+    episode = models.ForeignKey(
+        EpisodeOfCare, on_delete=models.PROTECT, null=True, blank=True, related_name="+"
+    )
     patient = models.ForeignKey(
         Patient, on_delete=models.PROTECT, related_name="observer_handovers"
     )
@@ -1588,6 +1628,11 @@ class ObservationEntry(TenantScopedModel):
     """A signed observation: where the client was, how they were engaging, and
     what the observer saw."""
 
+    # The episode this belongs to (owner, 2026-12-03: an episode stands alone).
+    # Stamped on save from the client's open episode (episode_scope.py).
+    episode = models.ForeignKey(
+        EpisodeOfCare, on_delete=models.PROTECT, null=True, blank=True, related_name="+"
+    )
     patient = models.ForeignKey(
         Patient, on_delete=models.PROTECT, related_name="observation_entries"
     )
@@ -1619,6 +1664,11 @@ class RestrictivePracticeEpisode(TenantScopedModel):
         ("MINOR", "Minor injury — treated"),
         ("REVIEW", "Injury — medical review requested"),
     ]
+    # The episode this belongs to (owner, 2026-12-03: an episode stands alone).
+    # Stamped on save from the client's open episode (episode_scope.py).
+    episode = models.ForeignKey(
+        EpisodeOfCare, on_delete=models.PROTECT, null=True, blank=True, related_name="+"
+    )
     patient = models.ForeignKey(
         Patient, on_delete=models.PROTECT, related_name="restrictive_episodes"
     )
@@ -1668,6 +1718,11 @@ class RiskProposal(TenantScopedModel):
         ("DEFERRED", "Not now"),
         ("DISMISSED", "Dismissed"),
     ]
+    # The episode this belongs to (owner, 2026-12-03: an episode stands alone).
+    # Stamped on save from the client's open episode (episode_scope.py).
+    episode = models.ForeignKey(
+        EpisodeOfCare, on_delete=models.PROTECT, null=True, blank=True, related_name="+"
+    )
     patient = models.ForeignKey(Patient, on_delete=models.PROTECT, related_name="risk_proposals")
     source = models.CharField(max_length=80)
     source_key = models.CharField(max_length=80)  # idempotency: one proposal per source finding
@@ -1694,6 +1749,11 @@ class CapacityAssessment(TenantScopedModel):
     assessment supersedes it, so capacity history is preserved."""
 
     ANSWER_CHOICES = [("Yes", "Yes"), ("No", "No"), ("Unsure", "Unsure")]
+    # The episode this belongs to (owner, 2026-12-03: an episode stands alone).
+    # Stamped on save from the client's open episode (episode_scope.py).
+    episode = models.ForeignKey(
+        EpisodeOfCare, on_delete=models.PROTECT, null=True, blank=True, related_name="+"
+    )
     patient = models.ForeignKey(
         Patient, on_delete=models.PROTECT, related_name="capacity_assessments"
     )
@@ -1725,6 +1785,11 @@ class VisitConsent(TenantScopedModel):
         ("SUBSTITUTE", "Substitute decision-maker"),
         ("DEFERRED", "Deferred — emergency"),
     ]
+    # The episode this belongs to (owner, 2026-12-03: an episode stands alone).
+    # Stamped on save from the client's open episode (episode_scope.py).
+    episode = models.ForeignKey(
+        EpisodeOfCare, on_delete=models.PROTECT, null=True, blank=True, related_name="+"
+    )
     patient = models.ForeignKey(Patient, on_delete=models.PROTECT, related_name="visit_consents")
     # A `capacity-decision` code (the same decisions capacity is assessed for).
     # Rows recorded before 2026-11-13 hold free text here and are shown as is.
@@ -1839,6 +1904,11 @@ class TherapyEpisode(TenantScopedModel):
     confidentiality are recorded as agreed. Sessions are stored in the existing
     PsychotherapySession table — one store, one row per client per session."""
 
+    # The episode this belongs to (owner, 2026-12-03: an episode stands alone).
+    # Stamped on save from the client's open episode (episode_scope.py).
+    episode = models.ForeignKey(
+        EpisodeOfCare, on_delete=models.PROTECT, null=True, blank=True, related_name="+"
+    )
     patient = models.ForeignKey(Patient, on_delete=models.PROTECT, related_name="therapy_episodes")
     modality = models.CharField(max_length=60)  # served value set "therapy-modality"
     planned_sessions = models.PositiveSmallIntegerField(null=True, blank=True)
@@ -1865,6 +1935,11 @@ class OatEnrolment(TenantScopedModel):
     FHIR: MedicationRequest (category outpatient) with the OAT clinic as performer."""
 
     STATUS_CHOICES = [("REFERRED", "Referred"), ("ENROLLED", "Enrolled"), ("STOPPED", "Stopped")]
+    # The episode this belongs to (owner, 2026-12-03: an episode stands alone).
+    # Stamped on save from the client's open episode (episode_scope.py).
+    episode = models.ForeignKey(
+        EpisodeOfCare, on_delete=models.PROTECT, null=True, blank=True, related_name="+"
+    )
     patient = models.ForeignKey(Patient, on_delete=models.PROTECT, related_name="oat_enrolments")
     medicine = models.CharField(max_length=20)  # served value set "oat-medicine"
     clinic = models.CharField(max_length=200)
@@ -1886,6 +1961,11 @@ class NaloxoneSupply(TenantScopedModel):
     """Naloxone offered or supplied. FHIR: MedicationDispense when supplied."""
 
     OUTCOME_CHOICES = [("SUPPLIED", "Supplied"), ("DECLINED", "Offered and declined")]
+    # The episode this belongs to (owner, 2026-12-03: an episode stands alone).
+    # Stamped on save from the client's open episode (episode_scope.py).
+    episode = models.ForeignKey(
+        EpisodeOfCare, on_delete=models.PROTECT, null=True, blank=True, related_name="+"
+    )
     patient = models.ForeignKey(Patient, on_delete=models.PROTECT, related_name="naloxone_supplies")
     outcome = models.CharField(max_length=10, choices=OUTCOME_CHOICES)
     quantity = models.PositiveSmallIntegerField(null=True, blank=True)
@@ -1922,6 +2002,11 @@ class LegalForm(TenantScopedModel):
         ("COSIGN_REQUESTED", "Awaiting co-signature"),
         ("SIGNED", "Signed"),
     ]
+    # The episode this belongs to (owner, 2026-12-03: an episode stands alone).
+    # Stamped on save from the client's open episode (episode_scope.py).
+    episode = models.ForeignKey(
+        EpisodeOfCare, on_delete=models.PROTECT, null=True, blank=True, related_name="+"
+    )
     patient = models.ForeignKey(Patient, on_delete=models.PROTECT, related_name="legal_forms")
     admission = models.ForeignKey(
         "ipd_ward.Admission", on_delete=models.PROTECT, null=True, blank=True, related_name="+"

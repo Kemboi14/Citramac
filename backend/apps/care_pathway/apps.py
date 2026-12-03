@@ -8,4 +8,6 @@ class CarePathwayConfig(AppConfig):
     verbose_name = "Care pathway (Registration → Triage → Journey)"
 
     def ready(self):
-        from . import signals  # noqa: F401
+        from . import episode_scope, signals  # noqa: F401
+
+        episode_scope.connect()

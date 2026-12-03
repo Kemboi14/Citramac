@@ -26,15 +26,19 @@ import { ErrorNote, PageHeader, PriorityPill, Tag } from "./shared/ui";
 export function ClientReportPage() {
   const { patientId = "" } = useParams();
   const { accessToken } = useAuth();
+  // ?episode=<id>: the episode record — only what was done in that episode.
+  const [query] = useSearchParams();
+  const episodeId = query.get("episode") ?? "";
+  const scope = `${patientId}:${episodeId}`;
   const [loaded, setLoaded] = useState<{ id: string; report: ClientReport } | null>(null);
   const [error, setError] = useState<{ id: string; message: string } | null>(null);
 
   useEffect(() => {
     if (!accessToken || !patientId) return;
     let cancelled = false;
-    getClientReport(accessToken, patientId)
+    getClientReport(accessToken, patientId, episodeId || undefined)
       .then((report) => {
-        if (!cancelled) setLoaded({ id: patientId, report });
+        if (!cancelled) setLoaded({ id: scope, report });
       })
       .catch((err: unknown) => {
         if (cancelled) return;
@@ -44,15 +48,15 @@ export function ClientReportPage() {
             : err instanceof ApiError
               ? err.message
               : "Couldn't load the client report.";
-        setError({ id: patientId, message });
+        setError({ id: scope, message });
       });
     return () => {
       cancelled = true;
     };
-  }, [accessToken, patientId]);
+  }, [accessToken, patientId, episodeId, scope]);
 
-  const report = loaded?.id === patientId ? loaded.report : null;
-  const failed = error?.id === patientId ? error.message : null;
+  const report = loaded?.id === scope ? loaded.report : null;
+  const failed = error?.id === scope ? error.message : null;
 
   if (failed) {
     return (
@@ -78,7 +82,7 @@ export function ClientReportPage() {
 
   return (
     <PatientContext.Provider value={report.client.id}>
-      <ClientFiles report={report} />
+      <ClientFiles report={report} episodeId={episodeId} />
     </PatientContext.Provider>
   );
 }
@@ -127,12 +131,12 @@ const isFamily = (title: string) => /family|couple/i.test(title);
 /** The client's files in one flat, professional layout: patient card, tabs
  * over the record areas, tables that open into detail, and an overview panel
  * with the actions on the right. */
-function ClientFiles({ report }: { report: ClientReport }) {
+function ClientFiles({ report, episodeId }: { report: ClientReport; episodeId: string }) {
   const c = report.client;
-  const trail = useTrail(
-    [{ label: "Clients", to: "/clinical/registry" }],
-    `Client report — ${c.name}`,
-  );
+  const reportTitle = episodeId
+    ? `Episode record — ${c.name} (${report.episode?.started_on ?? ""} – ${report.episode?.ended_on || "open"})`
+    : `Client report — ${c.name}`;
+  const trail = useTrail([{ label: "Clients", to: "/clinical/registry" }], reportTitle);
   // A link can open the report on a tab and list (?tab=interventions&filter=family).
   const [params] = useSearchParams();
   const [tab, setTab] = useState<TabKey>(() =>
@@ -496,9 +500,9 @@ function ClientFiles({ report }: { report: ClientReport }) {
               Full report
             </div>
             <DocumentActions
-              path={`/care/clients/${c.id}/report/print/`}
-              filename={`client-report-${c.citramac_number || c.id.slice(0, 8)}`}
-              label={`Client report — ${c.name}`}
+              path={`/care/clients/${c.id}/report/print/${episodeId ? `?episode=${encodeURIComponent(episodeId)}` : ""}`}
+              filename={`${episodeId ? "episode-record" : "client-report"}-${c.citramac_number || c.id.slice(0, 8)}`}
+              label={reportTitle}
             />
           </section>
 
