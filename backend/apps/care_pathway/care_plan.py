@@ -275,9 +275,7 @@ def _withdrawal(patient, sections):
 
     signed = (
         episode_scope.in_current_episode(
-            TriageAssessment.objects.filter(
-                triage_encounter__patient=patient, status="COMPLETED"
-            ),
+            TriageAssessment.objects.filter(triage_encounter__patient=patient, status="COMPLETED"),
             patient,
             "triage_encounter__episode",
         )

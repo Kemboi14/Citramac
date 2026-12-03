@@ -476,10 +476,7 @@ function DischargeDetail({ admissionId, onBack }: { admissionId: string; onBack:
               )}
             </Callout>
           ) : (
-            <DischargeForm
-              payload={payload}
-              onSigned={(next) => setPayload(next)}
-            />
+            <DischargeForm payload={payload} onSigned={(next) => setPayload(next)} />
           )}
           {payload.against_advice?.applies && (
             <div className="mt-4">
