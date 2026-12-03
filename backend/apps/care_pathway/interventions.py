@@ -20,6 +20,7 @@ from rest_framework.exceptions import PermissionDenied, ValidationError
 
 from apps.accounts.access import has_permission, users_with_permission
 
+from . import episode_scope
 from . import ews as ews_module
 from . import facility_time, mental_state
 from .models import (
@@ -75,9 +76,15 @@ def served_observation():
 
 def observation_state(patient):
     now = timezone.now()
-    level = ObservationLevelChange.objects.filter(patient=patient).first()
-    last_entry = ObservationEntry.objects.filter(patient=patient).first()
-    observer = ObserverHandover.objects.filter(patient=patient).first()
+    level = episode_scope.in_current_episode(
+        ObservationLevelChange.objects.filter(patient=patient), patient
+    ).first()
+    last_entry = episode_scope.in_current_episode(
+        ObservationEntry.objects.filter(patient=patient), patient
+    ).first()
+    observer = episode_scope.in_current_episode(
+        ObserverHandover.objects.filter(patient=patient), patient
+    ).first()
     due = None
     if level:
         interval = OBS_LEVELS[level.level][1]
@@ -124,7 +131,9 @@ def observation_state(patient):
                 "note": e.note,
                 "by": _name(e.observed_by),
             }
-            for e in ObservationEntry.objects.filter(patient=patient)[:20]
+            for e in episode_scope.in_current_episode(
+                ObservationEntry.objects.filter(patient=patient), patient
+            )[:20]
         ],
     }
 
@@ -136,7 +145,9 @@ def _name(user):
 def set_observation_level(patient, user, code, reason):
     if code not in OBS_LEVELS:
         raise ValidationError({"level": "Unknown observation level."})
-    current = ObservationLevelChange.objects.filter(patient=patient).first()
+    current = episode_scope.in_current_episode(
+        ObservationLevelChange.objects.filter(patient=patient), patient
+    ).first()
     if current and current.level == code:
         raise ValidationError({"level": "Level unchanged."})
     if not (reason or "").strip():
@@ -423,7 +434,11 @@ def prescribing_state(patient, user):
     from . import plan_extras
 
     orders = list(
-        PrescriptionItem.objects.filter(prescription__encounter__patient=patient)
+        episode_scope.in_current_episode(
+            PrescriptionItem.objects.filter(prescription__encounter__patient=patient),
+            patient,
+            "prescription__encounter__episode",
+        )
         .select_related(
             "drug",
             "prescription__prescribed_by",
@@ -1230,7 +1245,13 @@ def build_sbar(patient, user):
     meds_text = (
         "; ".join(f"{m.name} {m.dose} {m.frequency}".strip() for m in meds) or "none recorded"
     )
-    vital = VitalSigns.objects.filter(encounter__patient=patient).order_by("-recorded_at").first()
+    vital = (
+        episode_scope.in_current_episode(
+            VitalSigns.objects.filter(encounter__patient=patient), patient, "encounter__episode"
+        )
+        .order_by("-recorded_at")
+        .first()
+    )
     vitals_text = "—"
     if vital:
         score = ews_module.from_vital(vital)
@@ -1245,7 +1266,9 @@ def build_sbar(patient, user):
     scores = []
     for code in ("PHQ9", "GAD7", "PAWSS", "PCL5", "EPDS"):
         s = (
-            OutcomeScore.objects.filter(patient=patient, instrument=code)
+            episode_scope.in_current_episode(
+                OutcomeScore.objects.filter(patient=patient, instrument=code), patient
+            )
             .order_by("-recorded_at")
             .first()
         )
@@ -1256,7 +1279,11 @@ def build_sbar(patient, user):
     dx = (
         "; ".join(
             d.code_and_label
-            for d in DiagnosisCode.objects.filter(encounter__patient=patient, status="ACTIVE")
+            for d in episode_scope.in_current_episode(
+                DiagnosisCode.objects.filter(encounter__patient=patient, status="ACTIVE"),
+                patient,
+                "encounter__episode",
+            )
             .exclude(verification_status__in=DiagnosisCode.NOT_ASSERTED)
             .select_related("icd11_code")
         )

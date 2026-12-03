@@ -22,6 +22,7 @@ import re
 
 from django.utils import timezone
 
+from . import episode_scope
 from .intake_schema import _code
 
 VALUESET_ID = "intervention-module"
@@ -381,16 +382,28 @@ def _facts(patient, actions, register, diagnoses, medicines):
         "substance": withdrawal.main_substance(patient),
         "opioid": withdrawal.is_opioid(patient),
         "drug_level": any(DRUG_LEVEL_MEDICINES.search(m["name"]) for m in medicines),
-        "next_appointment": Appointment.objects.filter(
-            patient=patient, status="SCHEDULED", scheduled_for__gte=timezone.now()
+        "next_appointment": episode_scope.in_current_episode(
+            Appointment.objects.filter(
+                patient=patient, status="SCHEDULED", scheduled_for__gte=timezone.now()
+            ),
+            patient,
         ).exists(),
-        "group": PsychotherapySession.objects.filter(patient=patient, session_type="GROUP").exists()
-        or InterventionRecord.objects.filter(
-            patient=patient, module="group_psychotherapy", voided_at__isnull=True
+        "group": episode_scope.in_current_episode(
+            PsychotherapySession.objects.filter(patient=patient, session_type="GROUP"),
+            patient,
+            "psy_note__episode",
+        ).exists()
+        or episode_scope.in_current_episode(
+            InterventionRecord.objects.filter(
+                patient=patient, module="group_psychotherapy", voided_at__isnull=True
+            ),
+            patient,
         ).exists(),
         "action_keys": {a.action_key for a in actions},
-        "family": PsychotherapySession.objects.filter(
-            patient=patient, session_type="FAMILY"
+        "family": episode_scope.in_current_episode(
+            PsychotherapySession.objects.filter(patient=patient, session_type="FAMILY"),
+            patient,
+            "psy_note__episode",
         ).exists(),
     }
 
@@ -517,15 +530,17 @@ def workspace(patient):
         else []
     )
     records = list(
-        InterventionRecord.objects.filter(patient=patient, voided_at__isnull=True).select_related(
-            "provider"
-        )
+        episode_scope.in_current_episode(
+            InterventionRecord.objects.filter(patient=patient, voided_at__isnull=True), patient
+        ).select_related("provider")
     )
     register = attention.active_alerts(patient)
     diagnoses = [
         {"code": d.shown_code, "description": d.icd11_display}
-        for d in DiagnosisCode.objects.filter(
-            encounter__patient=patient, status="ACTIVE"
+        for d in episode_scope.in_current_episode(
+            DiagnosisCode.objects.filter(encounter__patient=patient, status="ACTIVE"),
+            patient,
+            "encounter__episode",
         ).select_related("icd11_code")
     ]
     medicines = list(
@@ -544,11 +559,14 @@ def workspace(patient):
             "notes": appointment.notes,
             "provider_name": services.user_display(appointment.provider),
         }
-        for appointment in Appointment.objects.filter(
-            patient=patient,
-            care_plan_activity__in=actions,
-            status="SCHEDULED",
-            scheduled_for__gte=timezone.now(),
+        for appointment in episode_scope.in_current_episode(
+            Appointment.objects.filter(
+                patient=patient,
+                care_plan_activity__in=actions,
+                status="SCHEDULED",
+                scheduled_for__gte=timezone.now(),
+            ),
+            patient,
         )
         .select_related("care_plan_activity", "provider")
         .order_by("scheduled_for")

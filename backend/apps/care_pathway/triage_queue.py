@@ -21,7 +21,7 @@ from django.utils import timezone
 from apps.client_registry.models import Appointment, Patient
 from apps.triage.models import VitalSigns
 
-from . import ews, triage_rules
+from . import episode_scope, ews, triage_rules
 from . import triage_v4 as v4
 from . import triage_v5 as v5
 from .models import (
@@ -261,8 +261,10 @@ def _row(te, lane, now, labels):
             "label", flat=True
         )
     )
-    proposals = RiskProposal.objects.filter(
-        patient=patient, status__in=("PROPOSED", "DEFERRED")
+    proposals = episode_scope.in_current_episode(
+        RiskProposal.objects.filter(patient=patient, status__in=("PROPOSED", "DEFERRED")),
+        patient,
+        episode=te.episode,
     ).exists()
     admission = current_admission(patient) if lane == "in_care" else None
     owner, team = responsible(te, admission)
@@ -270,7 +272,13 @@ def _row(te, lane, now, labels):
     next_follow_up = None
     if lane == "discharged":
         appt = (
-            Appointment.objects.filter(patient=patient, status="SCHEDULED", scheduled_for__gte=now)
+            episode_scope.in_current_episode(
+                Appointment.objects.filter(
+                    patient=patient, status="SCHEDULED", scheduled_for__gte=now
+                ),
+                patient,
+                episode=te.episode,
+            )
             .order_by("scheduled_for")
             .first()
         )
@@ -372,7 +380,9 @@ def patient_items(patient, now):
     vital-sign completion, re-check / re-triage, timed triage tasks, the minor
     prompt. Queue-only items (triage, to be seen) stay on the queue."""
     te = (
-        TriageEncounter.objects.filter(patient=patient, triage_version__gt=0)
+        episode_scope.in_current_episode(
+            TriageEncounter.objects.filter(patient=patient, triage_version__gt=0), patient
+        )
         .select_related("encounter")
         .order_by("-arrival_at")
         .first()

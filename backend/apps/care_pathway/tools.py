@@ -13,7 +13,7 @@ from django.db import transaction
 from django.utils import timezone
 from rest_framework.exceptions import ValidationError
 
-from . import approved_assessments, facility_time, instruments, mental_state
+from . import approved_assessments, episode_scope, facility_time, instruments, mental_state
 from .intake import latest_signed
 from .intake_schema import RISK_ROWS, _code
 from .models import AssessmentToolDecision, LocalConcept, OutcomeScore
@@ -209,7 +209,9 @@ def triggers(patient):
 
 
 def _decision(patient, key):
-    return AssessmentToolDecision.objects.filter(patient=patient, tool=key).first()
+    return episode_scope.in_current_episode(
+        AssessmentToolDecision.objects.filter(patient=patient, tool=key), patient
+    ).first()
 
 
 def status_of(patient, key, why, sections):
@@ -224,7 +226,9 @@ def status_of(patient, key, why, sections):
         return "Completed"
     if (
         key in instruments.INSTRUMENTS
-        and OutcomeScore.objects.filter(patient=patient, instrument=key).exists()
+        and episode_scope.in_current_episode(
+            OutcomeScore.objects.filter(patient=patient, instrument=key), patient
+        ).exists()
     ):
         return "Completed"
     # Spec 6.1: a tool that needs the organisation's approval is shown, never
@@ -243,7 +247,9 @@ def overview(patient):
     for key in TOOL_ORDER:
         status = status_of(patient, key, why, sections)
         last = (
-            OutcomeScore.objects.filter(patient=patient, instrument=key)
+            episode_scope.in_current_episode(
+                OutcomeScore.objects.filter(patient=patient, instrument=key), patient
+            )
             .order_by("-recorded_at")
             .first()
             if key in instruments.INSTRUMENTS
@@ -422,7 +428,11 @@ def outcome_summary(patient, episode=None):
     one episode when `episode` is given."""
     summary = []
     for code in instruments.CODES:
-        scores = OutcomeScore.objects.filter(patient=patient, instrument=code)
+        scores = episode_scope.in_current_episode(
+            OutcomeScore.objects.filter(patient=patient, instrument=code),
+            patient,
+            episode=episode,
+        )
         if episode is not None:
             scores = scores.filter(episode=episode)
         rows = list(scores.order_by("recorded_at"))

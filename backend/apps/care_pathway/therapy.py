@@ -16,7 +16,7 @@ from rest_framework.exceptions import PermissionDenied, ValidationError
 
 from apps.mhp_program.models import PsychotherapySession
 
-from . import instruments, intake, tools
+from . import episode_scope, instruments, intake, tools
 from .models import CarePlanActivity, LocalConcept, OutcomeScore, TherapyEpisode
 
 # Who may deliver psychotherapy (2026-11-24): start a course of therapy, write,
@@ -89,9 +89,17 @@ def overview(patient, user):
     sent to roles that may see restricted content (intake.can_view_restricted)."""
     show_process = intake.can_view_restricted(user)
     episodes = []
-    for e in TherapyEpisode.objects.filter(patient=patient).select_related("activity"):
+    for e in episode_scope.in_current_episode(
+        TherapyEpisode.objects.filter(patient=patient), patient
+    ).select_related("activity"):
         sessions = (
-            PsychotherapySession.objects.filter(patient=patient, extra__therapy_episode=str(e.pk))
+            episode_scope.in_current_episode(
+                PsychotherapySession.objects.filter(
+                    patient=patient, extra__therapy_episode=str(e.pk)
+                ),
+                patient,
+                "psy_note__episode",
+            )
             .exclude(psy_note__status="DRAFT")
             .select_related("therapist")
             .order_by("session_date")

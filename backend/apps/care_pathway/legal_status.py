@@ -52,7 +52,7 @@ from apps.accounts.access import active_roles
 from apps.client_registry.models import Attachment, EmergencyContact, PatientIdentifier
 from apps.clinical_encounter.models import DiagnosisCode, Encounter
 
-from . import facility_time, legal_config, legal_copies
+from . import episode_scope, facility_time, legal_config, legal_copies
 from .legal_config import LEGAL_ALERT_LABELS
 from .legal_models import (
     INVOLUNTARY_APPLICATION_TEMPLATE,
@@ -281,6 +281,7 @@ def _task(ls, code, label, user, *, due_at=None, priority="routine", assignee=No
     return CareTask.objects.create(
         organization_id=ls.organization_id,
         patient=ls.patient,
+        episode=ls.episode,
         action_code=code,
         action_label=label,
         owner=owner or (_name(assignee) if assignee else "Responsible clinician"),
@@ -383,7 +384,13 @@ def facility_profile(patient, episode=None):
 
 def _latest_signed_triage(patient):
     return (
-        TriageAssessment.objects.filter(triage_encounter__patient=patient, status="COMPLETED")
+        episode_scope.in_current_episode(
+            TriageAssessment.objects.filter(
+                triage_encounter__patient=patient, status="COMPLETED"
+            ),
+            patient,
+            "triage_encounter__episode",
+        )
         .select_related("signed_by")
         .order_by("-signed_at")
         .first()

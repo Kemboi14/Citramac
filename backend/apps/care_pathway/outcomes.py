@@ -7,7 +7,7 @@ Nothing here scores or interprets: bands and change text come from the
 instrument registry (care_pathway.instruments), labelled with its approval.
 """
 
-from . import instruments, tools, withdrawal
+from . import episode_scope, instruments, tools, withdrawal
 from .intake_schema import _code
 from .models import CarePlan, EpisodeOfCare, EpisodeOutcome, OutcomeScore
 
@@ -45,7 +45,7 @@ def _name(user):
 
 def score_rows(patient):
     rows = (
-        OutcomeScore.objects.filter(patient=patient)
+        episode_scope.in_current_episode(OutcomeScore.objects.filter(patient=patient), patient)
         .select_related("recorded_by")
         .order_by("-recorded_at")
     )

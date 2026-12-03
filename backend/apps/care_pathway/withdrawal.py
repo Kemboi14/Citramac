@@ -15,7 +15,7 @@ from django.conf import settings
 from django.utils import timezone
 from rest_framework.exceptions import ValidationError
 
-from . import instruments
+from . import episode_scope, instruments
 from .intake_schema import _code
 from .models import AssessmentAttempt, OutcomeScore
 
@@ -55,12 +55,16 @@ def status(patient, code, now=None):
     now = now or timezone.now()
     cfg = protocol(code)
     last = (
-        OutcomeScore.objects.filter(patient=patient, instrument=code)
+        episode_scope.in_current_episode(
+            OutcomeScore.objects.filter(patient=patient, instrument=code), patient
+        )
         .order_by("-recorded_at")
         .first()
     )
     attempt = (
-        AssessmentAttempt.objects.filter(patient=patient, instrument=code)
+        episode_scope.in_current_episode(
+            AssessmentAttempt.objects.filter(patient=patient, instrument=code), patient
+        )
         .order_by("-recorded_at")
         .first()
     )
@@ -109,20 +113,20 @@ def _by(user):
 
 
 def _series(patient, code):
-    rows = OutcomeScore.objects.filter(patient=patient, instrument=code).order_by("-recorded_at")[
-        :SERIES_LENGTH
-    ]
+    rows = episode_scope.in_current_episode(
+        OutcomeScore.objects.filter(patient=patient, instrument=code), patient
+    ).order_by("-recorded_at")[:SERIES_LENGTH]
     return [{"score": r.score, "at": r.recorded_at} for r in reversed(rows)]
 
 
 def _history(patient, code):
     """The latest scores and unable-to-score attempts, newest first."""
-    scores = OutcomeScore.objects.filter(patient=patient, instrument=code).select_related(
-        "recorded_by"
-    )
-    attempts = AssessmentAttempt.objects.filter(patient=patient, instrument=code).select_related(
-        "recorded_by"
-    )
+    scores = episode_scope.in_current_episode(
+        OutcomeScore.objects.filter(patient=patient, instrument=code), patient
+    ).select_related("recorded_by")
+    attempts = episode_scope.in_current_episode(
+        AssessmentAttempt.objects.filter(patient=patient, instrument=code), patient
+    ).select_related("recorded_by")
     rows = [
         {
             "at": s.recorded_at,
@@ -149,8 +153,12 @@ def overview(patient):  # scales with any chart activity
     return [
         status(patient, code)
         for code in CODES
-        if OutcomeScore.objects.filter(patient=patient, instrument=code).exists()
-        or AssessmentAttempt.objects.filter(patient=patient, instrument=code).exists()
+        if episode_scope.in_current_episode(
+            OutcomeScore.objects.filter(patient=patient, instrument=code), patient
+        ).exists()
+        or episode_scope.in_current_episode(
+            AssessmentAttempt.objects.filter(patient=patient, instrument=code), patient
+        ).exists()
     ]
 
 
@@ -209,19 +217,25 @@ def score_recorded(patient, user, instrument):
     if code:
         _complete(
             list(
-                CareTask.objects.filter(patient=patient, action_code=code, focus_type="").exclude(
-                    status="COMPLETED"
-                )
+                episode_scope.in_current_episode(
+                    CareTask.objects.filter(
+                        patient=patient, action_code=code, focus_type=""
+                    ),
+                    patient,
+                ).exclude(status="COMPLETED")
             ),
             user,
         )
     _start(
         list(
-            CareTask.objects.filter(
-                patient=patient,
-                action_code="withdrawal_monitoring",
-                focus_type="",
-                status__in=CareTask.OPEN_STATUSES,
+            episode_scope.in_current_episode(
+                CareTask.objects.filter(
+                    patient=patient,
+                    action_code="withdrawal_monitoring",
+                    focus_type="",
+                    status__in=CareTask.OPEN_STATUSES,
+                ),
+                patient,
             )
         )
     )

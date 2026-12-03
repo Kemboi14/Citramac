@@ -93,9 +93,7 @@ HISTORY_SECTIONS = (
 
 
 def _latest_signed_triage(patient, episode=None):
-    triages = TriageAssessment.objects.filter(
-        triage_encounter__patient=patient, status="COMPLETED"
-    )
+    triages = TriageAssessment.objects.filter(triage_encounter__patient=patient, status="COMPLETED")
     if episode is not None:
         triages = triages.filter(triage_encounter__episode=episode)
     return triages.order_by("-signed_at").first()

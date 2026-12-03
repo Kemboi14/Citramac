@@ -8,7 +8,7 @@ from django.db import transaction
 from django.utils import timezone
 from rest_framework.exceptions import PermissionDenied, ValidationError
 
-from . import instruments, services
+from . import episode_scope, instruments, services
 from .models import (
     CapacityAssessment,
     EpisodeOutcome,
@@ -120,7 +120,9 @@ def record_capacity(patient, user, data):
 def current_capacity(patient):
     """Latest assessment per decision — the one in force."""
     latest = {}
-    for a in CapacityAssessment.objects.filter(patient=patient).order_by("-assessed_at"):
+    for a in episode_scope.in_current_episode(
+        CapacityAssessment.objects.filter(patient=patient), patient
+    ).order_by("-assessed_at"):
         latest.setdefault(a.decision, a)
     return list(latest.values())
 
@@ -479,7 +481,7 @@ def client_follow_ups(patient, now=None):
 
     now = now or timezone.now()
     rows = list(
-        Appointment.objects.filter(patient=patient)
+        episode_scope.in_current_episode(Appointment.objects.filter(patient=patient), patient)
         .filter(Q(origin__in=("DISCHARGE", "CARE_PLAN")) | ~Q(reason=""))
         .select_related("patient", "provider")
         .order_by("scheduled_for")

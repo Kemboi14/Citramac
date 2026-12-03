@@ -26,6 +26,7 @@ from config.errors import error_response
 
 from . import (
     against_advice,
+    episode_scope,
     ews,
     facility_time,
     findings,
@@ -189,6 +190,11 @@ def _registration_row(patient):
         "age": patient.age_years,
         "sex": patient.gender,
         "phone": patient.contact_phone,
+        # Whether the client is in care now (an open episode) — administrative,
+        # so Front Desk can start a new episode for a returning client.
+        "in_care": EpisodeOfCare.objects.filter(
+            patient=patient, status__in=EpisodeOfCare.OPEN_STATUSES
+        ).exists(),
         "next_of_kin": next_of_kin.name if next_of_kin else "",
         "next_of_kin_relationship": next_of_kin.relationship if next_of_kin else "",
         "next_of_kin_phone": next_of_kin.phone if next_of_kin else "",
@@ -282,6 +288,30 @@ class RegistrationSearchView(APIView):
             .order_by("-registered_at")[:6]
         )
         return Response({"results": [_registration_row(p) for p in patients]})
+
+
+class RegistrationNewEpisodeView(APIView):
+    """POST {client_request_id}: a returning client arrives — open a new episode
+    of care and its triage straight from Registration search, without editing
+    their details (owner, 2026-12-03). Front Desk may do it; the answer carries
+    no clinical content. If the client is already in care, their open triage is
+    returned (or a new arrival opened in that episode)."""
+
+    def post(self, request, patient_id):
+        patient = _patient(patient_id)
+        had_open = EpisodeOfCare.objects.filter(
+            patient=patient, status__in=EpisodeOfCare.OPEN_STATUSES
+        ).exists()
+        te = services.start_new_triage(request.user, patient, request.data.get("client_request_id"))
+        return Response(
+            {
+                "triage_encounter_id": str(te.id),
+                "patient_id": str(patient.id),
+                "episode_started": not had_open,
+                "open_triage": is_clinical_staff(request.user),
+            },
+            status=status.HTTP_201_CREATED,
+        )
 
 
 class DuplicateCheckView(APIView):
@@ -1550,7 +1580,9 @@ class ClientTriagesView(APIView):
         patient = _patient(patient_id)
         rows = []
         encounters = (
-            TriageEncounter.objects.filter(patient=patient)
+            episode_scope.in_current_episode(
+                TriageEncounter.objects.filter(patient=patient), patient
+            )
             .prefetch_related("assessments", "rechecks")
             .order_by("-arrival_at")
         )
@@ -1675,7 +1707,25 @@ class ClientCareTeamView(APIView):
 
 class ClientTimelineView(APIView):
     def get(self, request, patient_id):
-        return Response({"results": services.client_timeline(_patient(patient_id))})
+        from django.utils.dateparse import parse_datetime
+
+        patient = _patient(patient_id)
+        events = services.client_timeline(patient)
+        # The current episode only (an episode stands alone, 2026-12-03); an
+        # ended one is read in its episode record.
+        episode = episode_scope.current_episode(patient)
+        if episode is not None:
+
+            def inside(value):
+                at = parse_datetime(value) if isinstance(value, str) else value
+                return (
+                    at is not None
+                    and at >= episode.period_start
+                    and (episode.period_end is None or at <= episode.period_end)
+                )
+
+            events = [e for e in events if inside(e.get("at"))]
+        return Response({"results": events})
 
 
 def _vital_row(v):
@@ -1700,7 +1750,10 @@ def _vital_row(v):
 
 class ClientVitalsView(APIView):
     def get(self, request, patient_id):
-        vitals = VitalSigns.objects.filter(encounter__patient_id=patient_id).order_by("recorded_at")
+        patient = _patient(patient_id)
+        vitals = episode_scope.in_current_episode(
+            VitalSigns.objects.filter(encounter__patient=patient), patient, "encounter__episode"
+        ).order_by("recorded_at")
         return Response({"results": [_vital_row(v) for v in vitals]})
 
 
@@ -1710,11 +1763,18 @@ class ClientSnapshotView(APIView):
         signed = services.latest_signed_triage(patient)
         assessment = signed.assessments.filter(status="COMPLETED").first() if signed else None
         latest_vitals = (
-            VitalSigns.objects.filter(encounter__patient=patient).order_by("-recorded_at").first()
+            episode_scope.in_current_episode(
+                VitalSigns.objects.filter(encounter__patient=patient), patient, "encounter__episode"
+            )
+            .order_by("-recorded_at")
+            .first()
         )
         next_appointment = (
-            Appointment.objects.filter(
-                patient=patient, scheduled_for__gte=timezone.now(), status="SCHEDULED"
+            episode_scope.in_current_episode(
+                Appointment.objects.filter(
+                    patient=patient, scheduled_for__gte=timezone.now(), status="SCHEDULED"
+                ),
+                patient,
             )
             .order_by("scheduled_for")
             .first()
@@ -1725,10 +1785,14 @@ class ClientSnapshotView(APIView):
             activities = CarePlanActivitySerializer(
                 plan.care_plan.activities.exclude(decision="DECLINED"), many=True
             ).data
-        diagnoses = DiagnosisCode.objects.filter(
-            encounter__patient=patient, status="ACTIVE"
+        diagnoses = episode_scope.in_current_episode(
+            DiagnosisCode.objects.filter(encounter__patient=patient, status="ACTIVE"),
+            patient,
+            "encounter__episode",
         ).select_related("icd11_code")
-        scores = OutcomeScore.objects.filter(patient=patient).order_by("-recorded_at")
+        scores = episode_scope.in_current_episode(
+            OutcomeScore.objects.filter(patient=patient), patient
+        ).order_by("-recorded_at")
         latest_scores = {}
         for score in scores:
             latest_scores.setdefault(score.instrument, OutcomeScoreSerializer(score).data)
@@ -1932,7 +1996,9 @@ class ClientLegalView(APIView):
     def get(self, request, patient_id):
         patient = _patient(patient_id)
         consents = ConsentRecord.objects.filter(patient=patient).order_by("-captured_at")
-        admissions = Admission.objects.filter(patient=patient).order_by("-admitted_at")
+        admissions = episode_scope.in_current_episode(
+            Admission.objects.filter(patient=patient), patient
+        ).order_by("-admitted_at")
         template = ConsentTemplate.objects.filter(
             consent_type="DATA_SHARING_HIE", active=True
         ).first()
@@ -2203,11 +2269,14 @@ class MedicationHistoryEntryView(APIView):
 class ClientOutcomesView(APIView):
     def get(self, request, patient_id):
         patient = _patient(patient_id)
-        scores = OutcomeScore.objects.filter(patient=patient)
+        episode = services.current_or_latest_episode(patient)
+        scores = episode_scope.in_current_episode(
+            OutcomeScore.objects.filter(patient=patient), patient, episode=episode
+        )
         return Response(
             {
                 "results": OutcomeScoreSerializer(scores, many=True).data,
-                "summary": tools.outcome_summary(patient),
+                "summary": tools.outcome_summary(patient, episode),
             }
         )
 
@@ -2403,11 +2472,10 @@ class CarePlanActivityView(APIView):
 
 class ClientInterventionsView(APIView):
     def get(self, request, patient_id):
-        records = (
-            _patient(patient_id)
-            .interventions.select_related("activity", "provider", "billing_service")
-            .all()
-        )
+        patient = _patient(patient_id)
+        records = episode_scope.in_current_episode(
+            patient.interventions.all(), patient
+        ).select_related("activity", "provider", "billing_service")
         return Response({"results": InterventionRecordSerializer(records, many=True).data})
 
     def post(self, request, patient_id):
@@ -2499,18 +2567,15 @@ class TariffCatalogueView(APIView):
 
 def _red_orange_count():
     count = 0
-    for patient_id in (
-        EpisodeOfCare.objects.filter(status__in=EpisodeOfCare.OPEN_STATUSES)
-        .values_list("patient_id", flat=True)
-        .distinct()
-    ):
-        latest = (
-            TriageEncounter.objects.filter(patient_id=patient_id, triage_version__gt=0)
-            .order_by("-last_triaged_at")
-            .values_list("priority", flat=True)
-            .first()
-        )
-        if latest in ("RED", "ORANGE"):
+    seen = set()
+    for episode in EpisodeOfCare.objects.filter(
+        status__in=EpisodeOfCare.OPEN_STATUSES
+    ).select_related("patient").order_by("-period_start"):
+        if episode.patient_id in seen:
+            continue
+        seen.add(episode.patient_id)
+        triage = services.latest_signed_triage(episode.patient, episode)
+        if triage and triage.priority in ("RED", "ORANGE"):
             count += 1
     return count
 
@@ -2527,15 +2592,14 @@ def _my_work(user, bounds):
     tasks = attention.my_tasks(user)
     at_risk = []
     for patient in clients:
-        latest = (
-            TriageEncounter.objects.filter(patient_id=patient.id, triage_version__gt=0)
-            .order_by("-last_triaged_at")
-            .values_list("priority", flat=True)
-            .first()
-        )
-        if latest in ("RED", "ORANGE"):
+        triage = services.latest_signed_triage(patient)
+        if triage and triage.priority in ("RED", "ORANGE"):
             at_risk.append(
-                {"patient_id": str(patient.id), "name": patient.get_full_name(), "priority": latest}
+                {
+                    "patient_id": str(patient.id),
+                    "name": patient.get_full_name(),
+                    "priority": triage.priority,
+                }
             )
     at_risk.sort(key=lambda r: (r["priority"] != "RED", r["name"]))
     return {
@@ -2668,21 +2732,34 @@ class OutpatientsView(APIView):
                 continue
             seen.add(patient.id)
             diagnosis = (
-                DiagnosisCode.objects.filter(encounter__patient=patient, status="ACTIVE")
+                episode_scope.in_current_episode(
+                    DiagnosisCode.objects.filter(encounter__patient=patient, status="ACTIVE"),
+                    patient,
+                    "encounter__episode",
+                    episode=episode,
+                )
                 .select_related("icd11_code")
                 .order_by("-is_primary", "-noted_at")
                 .first()
             )
-            signed = services.latest_signed_triage(patient)
+            signed = services.latest_signed_triage(patient, episode)
             last_visit = (
-                Appointment.objects.filter(patient=patient, scheduled_for__lt=now)
+                episode_scope.in_current_episode(
+                    Appointment.objects.filter(patient=patient, scheduled_for__lt=now),
+                    patient,
+                    episode=episode,
+                )
                 .exclude(status__in=("CANCELLED", "NO_SHOW"))
                 .order_by("-scheduled_for")
                 .first()
             )
             next_visit = (
-                Appointment.objects.filter(
-                    patient=patient, scheduled_for__gte=now, status="SCHEDULED"
+                episode_scope.in_current_episode(
+                    Appointment.objects.filter(
+                        patient=patient, scheduled_for__gte=now, status="SCHEDULED"
+                    ),
+                    patient,
+                    episode=episode,
                 )
                 .order_by("scheduled_for")
                 .first()
@@ -2725,12 +2802,15 @@ def operational_overview():
         ).values_list("patient_id", flat=True)
     )
     latest_priority = {}
-    for patient_id, priority in (
-        TriageEncounter.objects.filter(triage_version__gt=0, patient_id__in=in_care)
-        .order_by("last_triaged_at")
-        .values_list("patient_id", "priority")
-    ):
-        latest_priority[patient_id] = priority  # ascending: the last one wins
+    for episode in EpisodeOfCare.objects.filter(
+        status__in=EpisodeOfCare.OPEN_STATUSES,
+        patient_id__in=in_care,
+    ).select_related("patient").order_by("-period_start"):
+        if episode.patient_id in latest_priority:
+            continue
+        triage = services.latest_signed_triage(episode.patient, episode)
+        if triage:
+            latest_priority[episode.patient_id] = triage.priority
     priorities = list(latest_priority.values())
     beds = Bed.objects.all()
     return {
@@ -2741,6 +2821,7 @@ def operational_overview():
             status="COMPLETED",
             signed_at__gte=today_bounds[0],
             signed_at__lt=today_bounds[1],
+            triage_encounter__episode__status__in=EpisodeOfCare.OPEN_STATUSES,
         ).count(),
         "inpatients": Admission.objects.filter(
             status__in=services.CURRENT_ADMISSION_STATUSES
@@ -3185,7 +3266,10 @@ class ClientProposalsView(APIView):
     def get(self, request, patient_id):
         from .models import RiskProposal
 
-        rows = RiskProposal.objects.filter(patient=_patient(patient_id))
+        patient = _patient(patient_id)
+        rows = episode_scope.in_current_episode(
+            RiskProposal.objects.filter(patient=patient), patient
+        )
         return Response({"results": [_proposal_row(p) for p in rows]})
 
 
@@ -3229,7 +3313,10 @@ class ClientCapacityView(APIView):
             {
                 "current": [_capacity_row(a) for a in records.current_capacity(patient)],
                 "history": [
-                    _capacity_row(a) for a in CapacityAssessment.objects.filter(patient=patient)
+                    _capacity_row(a)
+                    for a in episode_scope.in_current_episode(
+                        CapacityAssessment.objects.filter(patient=patient), patient
+                    )
                 ],
             }
         )
@@ -3279,8 +3366,9 @@ class ClientVisitConsentView(APIView):
             {
                 "results": [
                     _consent_row(c)
-                    for c in VisitConsent.objects.filter(
-                        patient=_patient(patient_id)
+                    for c in episode_scope.in_current_episode(
+                        VisitConsent.objects.filter(patient=_patient(patient_id)),
+                        _patient(patient_id),
                     ).prefetch_related("signatures")
                 ]
             }
@@ -3361,7 +3449,11 @@ class ClientNotesView(APIView):
         return Response(
             {
                 "results": [
-                    _note_row(n) for n in ProgressNote.objects.filter(patient=_patient(patient_id))
+                    _note_row(n)
+                    for n in episode_scope.in_current_episode(
+                        ProgressNote.objects.filter(patient=_patient(patient_id)),
+                        _patient(patient_id),
+                    )
                 ]
             }
         )
@@ -3530,7 +3622,9 @@ class ClientOatView(APIView):
                         "supervised_dispensing": o.supervised_dispensing,
                         "status_reason": o.status_reason,
                     }
-                    for o in OatEnrolment.objects.filter(patient=patient)
+                    for o in episode_scope.in_current_episode(
+                        OatEnrolment.objects.filter(patient=patient), patient
+                    )
                 ],
                 "naloxone": [
                     {
@@ -3540,7 +3634,9 @@ class ClientOatView(APIView):
                         "training_given": n.training_given,
                         "at": _iso(n.given_at),
                     }
-                    for n in NaloxoneSupply.objects.filter(patient=patient)
+                    for n in episode_scope.in_current_episode(
+                        NaloxoneSupply.objects.filter(patient=patient), patient
+                    )
                 ],
             }
         )
@@ -3641,7 +3737,8 @@ class ClientLegalFormsView(APIView):
         from . import legal_forms
         from .models import LegalForm
 
-        rows = LegalForm.objects.filter(patient=_patient(patient_id))
+        patient = _patient(patient_id)
+        rows = episode_scope.in_current_episode(LegalForm.objects.filter(patient=patient), patient)
         return Response(
             {
                 "catalogue": [

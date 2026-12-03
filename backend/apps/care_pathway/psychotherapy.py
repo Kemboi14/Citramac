@@ -34,7 +34,7 @@ from apps.mhp_program.permissions import has_full_mhp_access
 from apps.sysadmin_audit.audit import log_view, write_event
 from apps.tenancy.context import platform_admin_context
 
-from . import facility_time, instruments, intake_schema, psy_ai
+from . import episode_scope, facility_time, instruments, intake_schema, psy_ai
 from . import psy_organizer as org
 from . import psy_seed, records, services, therapy
 from .models import (
@@ -1409,7 +1409,9 @@ def context_goals(patient):
 
 def _active_safety_plan(patient):
     return (
-        SafetyPlan.objects.filter(patient=patient, signed_at__isnull=False)
+        episode_scope.in_current_episode(
+            SafetyPlan.objects.filter(patient=patient, signed_at__isnull=False), patient
+        )
         .order_by("-version")
         .first()
     )
@@ -1450,7 +1452,11 @@ def _diagnoses(patient):
     from apps.clinical_encounter.models import DiagnosisCode
 
     rows = (
-        DiagnosisCode.objects.filter(encounter__patient=patient, status="ACTIVE")
+        episode_scope.in_current_episode(
+            DiagnosisCode.objects.filter(encounter__patient=patient, status="ACTIVE"),
+            patient,
+            "encounter__episode",
+        )
         .select_related("icd11_code")
         .order_by("-is_primary", "-noted_at")
     )
@@ -2383,7 +2389,9 @@ def detail(note, user):
 
 
 def patient_notes(patient, user):
-    rows = PsychotherapyNote.objects.filter(patient=patient).select_related("session", "author")
+    rows = episode_scope.in_current_episode(
+        PsychotherapyNote.objects.filter(patient=patient), patient
+    ).select_related("session", "author")
     notes = list(rows)
     write_event(
         user.organization_id,

@@ -25,7 +25,7 @@ from rest_framework.exceptions import ValidationError
 from apps.sysadmin_audit.audit import write_event
 from apps.sysadmin_audit.models import AuditLogEntry
 
-from . import plan_extras, triage_rules
+from . import episode_scope, plan_extras, triage_rules
 from . import triage_v4 as v4
 from .models import (
     PRIORITY_ORDER,
@@ -258,7 +258,9 @@ def _record_vitals(encounter, user, answers, now):
 def _record_observation(patient, user, answers, version, labels):
     level = answers.get("safety_obs") or ""
     if level:
-        current = ObservationLevelChange.objects.filter(patient=patient).first()
+        current = episode_scope.in_current_episode(
+            ObservationLevelChange.objects.filter(patient=patient), patient
+        ).first()
         if not current or current.level != level:
             where = answers.get("safety_location") or ""
             reason = f"Set at triage v{version}"

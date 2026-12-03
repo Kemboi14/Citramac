@@ -1136,7 +1136,7 @@ function DischargeForm({
               {applies("safety") && (
                 <p id="dc-ready-safety" className="flex flex-wrap items-center gap-2">
                   {context?.safety_plan_signed ? (
-                    <Tag tone="ok">Safety plan signed</Tag>
+                    <Tag tone="brand">Safety plan signed</Tag>
                   ) : (
                     <>
                       <Tag tone="warn">Safety plan not signed</Tag>

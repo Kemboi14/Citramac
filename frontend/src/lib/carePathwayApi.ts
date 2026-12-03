@@ -10,7 +10,7 @@ import type { NacadaSummary } from "./mhpExtrasApi";
 export type Priority = "RED" | "ORANGE" | "YELLOW" | "GREEN";
 export type PriorityOrBlank = Priority | "";
 export type TriageStatus =
-  "AWAITING" | "IN_TRIAGE" | "COMPLETED" | "RECHECK_COMPLETED" | "RECHECK_DUE";
+  "AWAITING" | "IN_TRIAGE" | "COMPLETED" | "RECHECK_COMPLETED" | "RECHECK_DUE" | "ENDED_UNSIGNED";
 export type IdentityStatus = "IDENTIFIED" | "UNIDENTIFIED" | "UNKNOWN";
 
 export const PRIORITY_LABEL: Record<Priority, string> = {
@@ -42,6 +42,8 @@ export function getValueSets(accessToken: string, ids: string[]) {
 export interface RegistrationRow {
   id: string;
   name: string;
+  /** The client has an open episode of care (administrative, not clinical). */
+  in_care?: boolean;
   identity_status: IdentityStatus;
   identity_label: string;
   identity_description: string;
@@ -150,6 +152,25 @@ export function checkRegistrationDuplicates(
   return apiRequest<{ matches: DuplicateMatch[] }>("/care/registrations/duplicate-check/", {
     method: "POST",
     body: payload,
+    accessToken,
+  });
+}
+
+/** A returning client arrives: open a new episode of care and its triage from
+ * Registration search (Front Desk may), without editing their details. */
+export function startEpisodeFromRegistration(
+  accessToken: string,
+  patientId: string,
+  clientRequestId: string,
+) {
+  return apiRequest<{
+    triage_encounter_id: string;
+    patient_id: string;
+    episode_started: boolean;
+    open_triage: boolean;
+  }>(`/care/registration/${patientId}/new-episode/`, {
+    method: "POST",
+    body: { client_request_id: clientRequestId },
     accessToken,
   });
 }

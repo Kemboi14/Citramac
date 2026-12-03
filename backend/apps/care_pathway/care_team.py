@@ -33,7 +33,7 @@ from apps.mhp_program.models import CareTeamMembership
 from apps.sysadmin_audit.audit import write_event
 from apps.sysadmin_audit.models import AuditLogEntry
 
-from . import services, task_assignees
+from . import episode_scope, services, task_assignees
 from .services import StateConflict, user_display
 
 CARE = "clinical.care.record"
@@ -225,7 +225,7 @@ def banner_summary(patient, episode, admission):
         "clinician_role": clinician_role,
         "team": team,
         "care_team": members,
-        "open_tasks": CareTask.objects.filter(
-            patient=patient, status__in=OPEN_TASK_STATUSES
+        "open_tasks": episode_scope.in_current_episode(
+            CareTask.objects.filter(patient=patient, status__in=OPEN_TASK_STATUSES), patient
         ).count(),
     }

@@ -28,6 +28,11 @@ urlpatterns = [
         views.RegistrationSearchView.as_view(),
         name="care-registration-search",
     ),
+    path(
+        "care/registration/<uuid:patient_id>/new-episode/",
+        views.RegistrationNewEpisodeView.as_view(),
+        name="care-registration-new-episode",
+    ),
     path("care/registrations/", views.RegistrationView.as_view(), name="care-registrations"),
     path(
         "care/registrations/duplicate-check/",

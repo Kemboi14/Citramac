@@ -11,17 +11,19 @@ Intervals and thresholds are owned by the modules that already define them
 
 from datetime import timedelta
 
+from django.db.models import Q
 from django.utils import timezone
 
 from apps.client_registry.models import Appointment
 from apps.triage.models import VitalSigns
 
-from . import ews, facility_time, instruments, intake
+from . import episode_scope, ews, facility_time, instruments, intake
 from . import interventions as iv
 from . import mental_state, tools, withdrawal
 from .models import (
     CarePlanTask,
     ClinicalAlert,
+    EpisodeOfCare,
     MdtReview,
     OutcomeScore,
     RestrictiveCheck,
@@ -73,7 +75,9 @@ def active_alerts(patient):
         if spec.get("safety_item") is None and not spec.get("safety_detail"):
             continue
         last = (
-            OutcomeScore.objects.filter(patient=patient, instrument=code)
+            episode_scope.in_current_episode(
+                OutcomeScore.objects.filter(patient=patient, instrument=code), patient
+            )
             .order_by("-recorded_at")
             .first()
         )
@@ -94,7 +98,13 @@ def active_alerts(patient):
                 "Withdrawal chart",
             )
 
-    vitals = VitalSigns.objects.filter(encounter__patient=patient).order_by("-recorded_at").first()
+    vitals = (
+        episode_scope.in_current_episode(
+            VitalSigns.objects.filter(encounter__patient=patient), patient, "encounter__episode"
+        )
+        .order_by("-recorded_at")
+        .first()
+    )
     if vitals:
         result = ews.from_vital(vitals)
         if result["response"]["tone"] == "bad":
@@ -203,7 +213,9 @@ def patient_items(patient, now=None):
             row["administered_at"],
         )
 
-    for ep in RestrictivePracticeEpisode.objects.filter(patient=patient):
+    for ep in episode_scope.in_current_episode(
+        RestrictivePracticeEpisode.objects.filter(patient=patient), patient
+    ):
         if iv.seclusion_review_due(ep):
             add(
                 f"seclusion:{ep.id}",
@@ -232,8 +244,12 @@ def patient_items(patient, now=None):
             add("intake:carried", "Intake", "Confirm carried-forward triage risk findings")
         add("intake:draft", "Intake", "Intake is an unsigned draft")
 
-    for task in CarePlanTask.objects.filter(
-        activity__care_plan__patient=patient, done_at__isnull=True
+    for task in episode_scope.in_current_episode(
+        CarePlanTask.objects.filter(
+            activity__care_plan__patient=patient, done_at__isnull=True
+        ),
+        patient,
+        "activity__care_plan__episode",
     ).select_related("activity"):
         action = task.activity.action_key
         add(
@@ -247,18 +263,28 @@ def patient_items(patient, now=None):
     from .models import CareTask
 
     # Legal admission status tasks (master prompt LGL-V-WF-3, LGL-WF-02/03/05).
-    for task in CareTask.objects.filter(
-        patient=patient, focus_type="LegalStatus", completed_at__isnull=True
+    for task in episode_scope.in_current_episode(
+        CareTask.objects.filter(
+            patient=patient, focus_type="LegalStatus", completed_at__isnull=True
+        ),
+        patient,
     ):
         add(f"legal:{task.id}", "Legal status", task.action_label, task.due_at)
 
-    for mdt in MdtReview.objects.filter(patient=patient, held_at__isnull=True):
+    for mdt in episode_scope.in_current_episode(
+        MdtReview.objects.filter(patient=patient, held_at__isnull=True),
+        patient,
+        "care_plan__episode",
+    ):
         due = facility_time.combine_local(mdt.scheduled_for)
         add(f"mdt:{mdt.id}", "Care plan", "MDT review", due)
 
     risky = any(a["severity"] == "high" for a in active_alerts(patient))
-    for appt in Appointment.objects.filter(
-        patient=patient, status="NO_SHOW", dna_actioned_at__isnull=True
+    for appt in episode_scope.in_current_episode(
+        Appointment.objects.filter(
+            patient=patient, status="NO_SHOW", dna_actioned_at__isnull=True
+        ),
+        patient,
     ):
         text = (
             "Missed appointment with active risk — contact the client and next of kin today"
@@ -273,7 +299,9 @@ def patient_items(patient, now=None):
     if repeat_days:
         for code in ("PHQ9", "GAD7"):
             last = (
-                OutcomeScore.objects.filter(patient=patient, instrument=code)
+                episode_scope.in_current_episode(
+                    OutcomeScore.objects.filter(patient=patient, instrument=code), patient
+                )
                 .order_by("-recorded_at")
                 .first()
             )
@@ -366,7 +394,15 @@ def my_tasks(user):
         )
 
     open_tasks = CareTask.objects.filter(
-        completed_at__isnull=True, status__in=CareTask.OPEN_STATUSES
+        completed_at__isnull=True,
+        status__in=CareTask.OPEN_STATUSES,
+    ).filter(
+        Q(episode__status__in=EpisodeOfCare.OPEN_STATUSES)
+        | Q(
+            episode__isnull=True,
+            triage_encounter__episode__status__in=EpisodeOfCare.OPEN_STATUSES,
+        )
+        | Q(episode__isnull=True, patient__episodes__isnull=True)
     ).select_related("patient")
     role_names = list(user.roles.filter(is_active=True).values_list("name", flat=True))
     assigned = [(t, "Assigned to you") for t in open_tasks.filter(assignee=user)]
@@ -458,7 +494,9 @@ def ward_board():
     for adm in admissions:
         patient = adm.patient
         vitals = list(
-            VitalSigns.objects.filter(encounter__patient=patient).order_by("-recorded_at")[:2]
+            episode_scope.in_current_episode(
+                VitalSigns.objects.filter(encounter__patient=patient), patient, "encounter__episode"
+            ).order_by("-recorded_at")[:2]
         )
         ews_now = ews.from_vital(vitals[0]) if vitals else None
         trend = None
@@ -472,7 +510,11 @@ def ward_board():
         obs = iv.observation_state(patient)
         scales = {s["instrument"]: s["latest"] for s in withdrawal.overview(patient) if s["latest"]}
         mdt = (
-            MdtReview.objects.filter(patient=patient, held_at__isnull=True)
+            episode_scope.in_current_episode(
+                MdtReview.objects.filter(patient=patient, held_at__isnull=True),
+                patient,
+                "care_plan__episode",
+            )
             .order_by("scheduled_for")
             .first()
         )

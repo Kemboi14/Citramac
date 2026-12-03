@@ -58,7 +58,9 @@ class EncounterViewSet(
         queryset = Encounter.objects.select_related("patient").order_by("-opened_at")
         patient = self.request.query_params.get("patient")
         if patient:
-            queryset = queryset.filter(patient_id=patient)
+            from apps.care_pathway.episode_scope import in_current_episode
+
+            queryset = in_current_episode(queryset.filter(patient_id=patient), patient)
         return queryset
 
     def perform_create(self, serializer):
@@ -134,7 +136,14 @@ class DiagnosisCodeViewSet(AuditedReadMixin, NoHardDeleteMixin, viewsets.ModelVi
         )
         params = self.request.query_params
         if params.get("patient"):
-            queryset = queryset.filter(encounter__patient_id=params["patient"])
+            from apps.care_pathway.episode_scope import in_current_episode
+
+            # The client's current episode only (an episode stands alone, 2026-12-03).
+            queryset = in_current_episode(
+                queryset.filter(encounter__patient_id=params["patient"]),
+                params["patient"],
+                "encounter__episode",
+            )
         if params.get("encounter"):
             queryset = queryset.filter(encounter_id=params["encounter"])
         return queryset

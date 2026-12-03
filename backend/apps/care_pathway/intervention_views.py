@@ -11,7 +11,7 @@ from rest_framework.views import APIView
 from apps.clinical_encounter.models import PrescriptionItem
 from apps.ipd_ward.models import MedicationAdministration
 
-from . import intervention_catalogue
+from . import episode_scope, intervention_catalogue
 from . import interventions as iv
 from .access import CARE, clinical_only
 from .models import (
@@ -47,7 +47,11 @@ class MedicalReviewSummaryView(APIView):
 
         patient = _patient(patient_id)
         vital = (
-            VitalSigns.objects.filter(encounter__patient=patient).order_by("-recorded_at").first()
+            episode_scope.in_current_episode(
+                VitalSigns.objects.filter(encounter__patient=patient), patient, "encounter__episode"
+            )
+            .order_by("-recorded_at")
+            .first()
         )
         signed = intake.latest_signed(patient)
         history = []
@@ -291,9 +295,9 @@ def _episode_row(e):
 
 class RestrictivePracticeView(APIView):
     def get(self, request, patient_id):
-        rows = RestrictivePracticeEpisode.objects.filter(patient_id=patient_id).prefetch_related(
-            "checks"
-        )
+        rows = episode_scope.in_current_episode(
+            RestrictivePracticeEpisode.objects.filter(patient_id=patient_id), patient_id
+        ).prefetch_related("checks")
         from . import plan_extras
 
         return Response(
