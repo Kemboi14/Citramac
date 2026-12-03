@@ -10,7 +10,13 @@ const api = vi.hoisted(() => ({
 }));
 
 vi.mock("../../../auth/useAuth", () => ({ useAuth: () => ({ accessToken: "t" }) }));
-vi.mock("../../../lib/carePathwayApi", () => api);
+vi.mock("../../../lib/carePathwayApi", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../../lib/carePathwayApi")>()),
+  ...api,
+}));
+vi.mock("../shared/useValueSets", () => ({
+  useValueSets: () => ({ options: () => [], label: (_: string, code: string) => code }),
+}));
 vi.mock("../record/modules/PrescribingModule", () => ({
   PrescribingModule: () => <div>Order form</div>,
 }));
@@ -26,6 +32,17 @@ const base = {
   cosigned_by: "",
   cosigned_at: null,
   authorised_by: "",
+  drug_kind: "PRODUCT" as const,
+  status: "active" as const,
+  status_reason: "",
+  status_changed_by: "",
+  status_changed_at: null,
+  dispense_quantity: null,
+  replaces: "",
+  can_change_status: false,
+  can_mark_error: false,
+  dispensed: 0,
+  history: [],
 };
 
 const state: PrescribingState = {

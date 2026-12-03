@@ -121,15 +121,60 @@ def _dosage_route(text):
     return CodeableConcept(**route) if route else None
 
 
-def build_medication_request_resource(item, patient_ref):
+MEDICATIONREQUEST_STATUS_REASON_SYSTEM = (
+    "http://terminology.hl7.org/CodeSystem/medicationrequest-status-reason"
+)
+
+
+def medication_request_status(item):
+    """R4 MedicationRequest.status. A stopped order nothing was given or
+    dispensed against is `cancelled` ("withdrawn before any administrations
+    have occurred", hl7.fhir.r4.core 4.0.1); otherwise our status is R4's."""
+    if item.status != "stopped":
+        return item.status
+    from apps.ipd_ward.models import MedicationAdministration
+
+    given = MedicationAdministration.objects.filter(
+        prescription_item=item, status="ADMINISTERED"
+    ).exists()
+    dispensed = item.dispense_records.filter(reversed_at__isnull=True).exists()
+    return "stopped" if given or dispensed else "cancelled"
+
+
+def _medication_status_reason(item):
+    if item.status_reason_code:
+        return CodeableConcept(
+            coding=[
+                Coding(
+                    system=MEDICATIONREQUEST_STATUS_REASON_SYSTEM,
+                    code=item.status_reason_code,
+                    display=item.status_reason_text or None,
+                )
+            ],
+            text=item.status_reason_text or None,
+        )
+    if item.status_reason_text:
+        return CodeableConcept(text=item.status_reason_text)
+    return None
+
+
+def build_medication_request_resource(item, patient_ref, prior_ref=None):
     # Kenya Core has no MedicationRequest profile: base R4, coded from its code
     # systems. A medicine with no national product is prescribed by ingredient;
     # its strength and form are in the dosage text the prescriber wrote.
+    # `prior_ref`: the reference to the order this one replaced, when the caller
+    # carries it in the same bundle (R4 priorPrescription).
+    from fhir.resources.R4B.medicationrequest import MedicationRequestDispenseRequest
+    from fhir.resources.R4B.quantity import Quantity
+
+    rx = item.prescription
     return MedicationRequest(
         id=str(item.id),
-        status="active",
+        status=medication_request_status(item),
+        statusReason=_medication_status_reason(item),
         intent="order",
         subject=Reference(reference=patient_ref),
+        authoredOn=rx.prescribed_at.isoformat() if rx.prescribed_at else None,
         medicationCodeableConcept=CodeableConcept(
             coding=[drug_coding(item.drug)], text=str(item.drug)
         ),
@@ -140,6 +185,47 @@ def build_medication_request_resource(item, patient_ref):
                 # Kenya Core route-of-administration-cs beside the local code, when the
                 # stored route text is a known route (terminology/kenya_core_maps.py).
                 route=_dosage_route(item.route),
+            )
+        ],
+        dispenseRequest=(
+            MedicationRequestDispenseRequest(quantity=Quantity(value=item.dispense_quantity))
+            if item.dispense_quantity
+            else None
+        ),
+        priorPrescription=Reference(reference=prior_ref) if prior_ref else None,
+    )
+
+
+MEDICATION_STATUS_WORDS = {
+    "active": "resumed",
+    "on-hold": "held",
+    "stopped": "stopped",
+    "entered-in-error": "marked entered in error",
+}
+
+
+def build_medication_status_provenance(change, target_ref):
+    """One Provenance per change of a medication order's status: who changed it,
+    when, and what (activity as text — VERIFY a coded Provenance.activity, as for
+    merges). The agent is named, not linked: the bundle carries no Practitioner."""
+    from fhir.resources.R4B.provenance import Provenance, ProvenanceAgent
+
+    who = change.changed_by
+    return Provenance(
+        id=str(change.id),
+        target=[Reference(reference=target_ref)],
+        recorded=change.changed_at.isoformat(),
+        activity=CodeableConcept(
+            text=f"Medication order {MEDICATION_STATUS_WORDS.get(change.to_status, change.to_status)}"
+        ),
+        reason=(
+            [CodeableConcept(text=change.reason_text or change.note)]
+            if (change.reason_text or change.note)
+            else None
+        ),
+        agent=[
+            ProvenanceAgent(
+                who=Reference(display=(who.get_full_name() or who.email) if who else "Unknown")
             )
         ],
     )

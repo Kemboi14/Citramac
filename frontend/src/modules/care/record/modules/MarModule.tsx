@@ -3,6 +3,7 @@ import { useAuth } from "../../../../auth/useAuth";
 import {
   administerDose,
   administerOrder,
+  ORDER_STATUS_LABEL,
   getMar,
   recordPrnEffect,
   type DoseDocumentation,
@@ -24,6 +25,7 @@ const STATE_TONE: Record<string, "neutral" | "warn" | "brand" | "risk"> = {
   late: "risk",
   missed: "risk",
   future: "neutral",
+  "order-ended": "neutral",
 };
 const OPEN_STATES = ["due", "late", "missed", "future"];
 const OUTCOMES: [DoseDocumentation["outcome"], string, string][] = [
@@ -191,6 +193,13 @@ export function MarModule({ patientId }: { patientId: string }) {
                   </Tag>
                 )}
               </div>
+              {o.status !== "active" && (
+                <p className="mt-1.5 text-[12.5px] text-ink-700">
+                  <Tag tone="risk">{ORDER_STATUS_LABEL[o.status]} — not to be given</Tag>{" "}
+                  {o.status_changed_by && `by ${o.status_changed_by}`}
+                  {o.status_reason && ` · ${o.status_reason}`}
+                </p>
+              )}
               {o.slots.length > 0 && (
                 <div className="mt-1.5 flex flex-wrap gap-1.5">
                   {o.slots.map((s) => (
@@ -200,92 +209,94 @@ export function MarModule({ patientId }: { patientId: string }) {
                   ))}
                 </div>
               )}
-              <div className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-2">
-                {!o.is_prn && (
-                  <select
-                    className={INPUT}
-                    aria-label="Dose time"
-                    value={x.slot}
-                    onChange={(e) => patch(o.id, defaultSlot(o), { slot: e.target.value })}
-                  >
-                    <option value="">— unscheduled dose —</option>
-                    {openSlots(o).map((s) => (
-                      <option key={s.time} value={s.time}>
-                        {formatTime(s.time)} ({s.state})
-                      </option>
-                    ))}
-                  </select>
-                )}
-                {o.is_prn && (
-                  <input
-                    className={INPUT}
-                    aria-label="Indication"
-                    placeholder={`Why now (indication) — ${o.indication}`}
-                    value={x.indication}
-                    onChange={(e) => patch(o.id, "", { indication: e.target.value })}
-                  />
-                )}
-                {o.controlled_drug && (
-                  <WitnessSelect
-                    people={witnesses}
-                    value={x.witness}
-                    onChange={(id) => patch(o.id, defaultSlot(o), { witness: id })}
-                  />
-                )}
-                <input
-                  className={INPUT}
-                  aria-label="Reason"
-                  placeholder="Reason (required if declined or withheld)"
-                  value={x.notes}
-                  onChange={(e) => patch(o.id, defaultSlot(o), { notes: e.target.value })}
-                />
-                {o.at_max && (
-                  <div className="sm:col-span-2">
-                    <Callout tone="danger" role="alert">
-                      Maximum {o.prn_max_per_24h} doses in 24 h already given — review with the
-                      prescriber. A further dose needs the reason recorded.
-                    </Callout>
-                    <input
-                      className={`${INPUT} mt-2`}
-                      aria-label="Reason for exceeding the maximum"
-                      placeholder="Reason for giving beyond the written maximum"
-                      value={x.override}
-                      onChange={(e) => patch(o.id, "", { override: e.target.value })}
-                    />
-                  </div>
-                )}
-                <label className="flex items-center gap-2 text-[12px]">
-                  <input
-                    type="checkbox"
-                    checked={x.own}
-                    onChange={(e) => patch(o.id, defaultSlot(o), { own: e.target.checked })}
-                  />{" "}
-                  Patient’s own medicine used
-                </label>
-                <div className="flex gap-2 sm:col-span-2">
-                  {OUTCOMES.map(([outcome, label, cls]) => (
-                    <button
-                      key={outcome}
-                      type="button"
-                      className={`${cls} ${BTN_SM}`}
-                      disabled={outcome === "ADMINISTERED" && o.at_max && !x.override.trim()}
-                      onClick={() =>
-                        void chart(
-                          o.id,
-                          (t, f) =>
-                            administerOrder(t, patientId, o.id, {
-                              ...doc(outcome, f),
-                              slot: f.slot,
-                            }),
-                          defaultSlot(o),
-                        )
-                      }
+              {o.status === "active" && (
+                <div className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-2">
+                  {!o.is_prn && (
+                    <select
+                      className={INPUT}
+                      aria-label="Dose time"
+                      value={x.slot}
+                      onChange={(e) => patch(o.id, defaultSlot(o), { slot: e.target.value })}
                     >
-                      {label}
-                    </button>
-                  ))}
+                      <option value="">— unscheduled dose —</option>
+                      {openSlots(o).map((s) => (
+                        <option key={s.time} value={s.time}>
+                          {formatTime(s.time)} ({s.state})
+                        </option>
+                      ))}
+                    </select>
+                  )}
+                  {o.is_prn && (
+                    <input
+                      className={INPUT}
+                      aria-label="Indication"
+                      placeholder={`Why now (indication) — ${o.indication}`}
+                      value={x.indication}
+                      onChange={(e) => patch(o.id, "", { indication: e.target.value })}
+                    />
+                  )}
+                  {o.controlled_drug && (
+                    <WitnessSelect
+                      people={witnesses}
+                      value={x.witness}
+                      onChange={(id) => patch(o.id, defaultSlot(o), { witness: id })}
+                    />
+                  )}
+                  <input
+                    className={INPUT}
+                    aria-label="Reason"
+                    placeholder="Reason (required if declined or withheld)"
+                    value={x.notes}
+                    onChange={(e) => patch(o.id, defaultSlot(o), { notes: e.target.value })}
+                  />
+                  {o.at_max && (
+                    <div className="sm:col-span-2">
+                      <Callout tone="danger" role="alert">
+                        Maximum {o.prn_max_per_24h} doses in 24 h already given — review with the
+                        prescriber. A further dose needs the reason recorded.
+                      </Callout>
+                      <input
+                        className={`${INPUT} mt-2`}
+                        aria-label="Reason for exceeding the maximum"
+                        placeholder="Reason for giving beyond the written maximum"
+                        value={x.override}
+                        onChange={(e) => patch(o.id, "", { override: e.target.value })}
+                      />
+                    </div>
+                  )}
+                  <label className="flex items-center gap-2 text-[12px]">
+                    <input
+                      type="checkbox"
+                      checked={x.own}
+                      onChange={(e) => patch(o.id, defaultSlot(o), { own: e.target.checked })}
+                    />{" "}
+                    Patient’s own medicine used
+                  </label>
+                  <div className="flex gap-2 sm:col-span-2">
+                    {OUTCOMES.map(([outcome, label, cls]) => (
+                      <button
+                        key={outcome}
+                        type="button"
+                        className={`${cls} ${BTN_SM}`}
+                        disabled={outcome === "ADMINISTERED" && o.at_max && !x.override.trim()}
+                        onClick={() =>
+                          void chart(
+                            o.id,
+                            (t, f) =>
+                              administerOrder(t, patientId, o.id, {
+                                ...doc(outcome, f),
+                                slot: f.slot,
+                              }),
+                            defaultSlot(o),
+                          )
+                        }
+                      >
+                        {label}
+                      </button>
+                    ))}
+                  </div>
                 </div>
-              </div>
+              )}
             </li>
           );
         })}

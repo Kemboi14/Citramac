@@ -142,14 +142,27 @@ class PharmacyFefoTests(PharmacyFixture, APITestCase):
         self.assertEqual(consumed[0][0].id, self.batch_expiring_soon.id)
         self.assertEqual(expired.quantity_on_hand, 50)
 
-    def test_stock_on_hand_changes_only_through_movements(self):
-        response = self.client.patch(
-            reverse("pharmacy-stock-item-detail", args=[self.batch_expiring_later.id]),
-            {"quantity_on_hand": 999},
+    def test_a_batch_is_never_written_through_the_api(self):
+        # Stock on hand, expiry, medicine and store change only through the ledger:
+        # an expired batch given a new expiry would be dispensed (review 2026-12-03).
+        detail = reverse("pharmacy-stock-item-detail", args=[self.batch_expiring_later.id])
+        for body in ({"quantity_on_hand": 999}, {"expiry_date": "2099-01-01"}):
+            self.assertEqual(
+                self.client.patch(detail, body, format="json", **self.auth).status_code, 405
+            )
+        created = self.client.post(
+            reverse("pharmacy-stock-item-list"),
+            {
+                "store": str(self.store.id),
+                "drug": self.drug.code,
+                "batch_number": "X9",
+                "expiry_date": "2099-01-01",
+                "quantity_on_hand": 500,
+            },
             format="json",
             **self.auth,
         )
-        self.assertEqual(response.status_code, 400)
+        self.assertEqual(created.status_code, 405)
 
     def test_fefo_raises_when_stock_is_insufficient(self):
         with platform_admin_context(), self.assertRaises(InsufficientStock):

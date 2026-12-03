@@ -263,8 +263,75 @@ class PrescriptionItem(TenantScopedModel):
     check_findings = models.JSONField(default=list, blank=True)
     allergy_override_reason = models.TextField(blank=True)
 
+    # R4 MedicationRequest.status (hl7.org/fhir/CodeSystem/medicationrequest-status,
+    # 4.0.1). An order is never edited: it is held, resumed, stopped or marked
+    # entered in error, and every change is a PrescriptionStatusChange row
+    # (apps.care_pathway.medication_orders). A dose change is a new order that
+    # replaces this one (`replaces`, R4 priorPrescription).
+    STATUS_ACTIVE = "active"
+    STATUS_ON_HOLD = "on-hold"
+    STATUS_STOPPED = "stopped"
+    STATUS_ENTERED_IN_ERROR = "entered-in-error"
+    STATUS_CHOICES = [
+        (STATUS_ACTIVE, "Active"),
+        (STATUS_ON_HOLD, "On hold"),
+        (STATUS_STOPPED, "Stopped"),
+        (STATUS_ENTERED_IN_ERROR, "Entered in error"),
+    ]
+    status = models.CharField(max_length=20, choices=STATUS_CHOICES, default=STATUS_ACTIVE)
+    status_changed_by = models.ForeignKey(
+        "accounts.User", on_delete=models.SET_NULL, null=True, blank=True, related_name="+"
+    )
+    status_changed_at = models.DateTimeField(null=True, blank=True)
+    # R4 MedicationRequest.statusReason: a code from the served
+    # `medication-order-status-reason` value set, or text only for a system
+    # change (replaced by a new order).
+    status_reason_code = models.CharField(max_length=32, blank=True)
+    status_reason_text = models.CharField(max_length=255, blank=True)
+    # R4 dispenseRequest.quantity — how much the pharmacy may supply in total.
+    # Optional (owner decision 2026-12-03); when set, dispensing never exceeds it.
+    dispense_quantity = models.PositiveIntegerField(null=True, blank=True)
+    # R4 priorPrescription: the order this one replaced.
+    replaces = models.OneToOneField(
+        "self", on_delete=models.PROTECT, null=True, blank=True, related_name="replaced_by"
+    )
+
+    @property
+    def is_active(self):
+        return self.status == self.STATUS_ACTIVE
+
     def __str__(self):
         return f"{self.drug.generic_name} {self.dose}"
+
+
+class PrescriptionStatusChange(TenantScopedModel):
+    """One change of a medication order's status: who, when, from what to what,
+    and why. Append-only — the history behind MedicationRequest.status and the
+    Provenance for each change."""
+
+    item = models.ForeignKey(
+        PrescriptionItem, on_delete=models.PROTECT, related_name="status_changes"
+    )
+    from_status = models.CharField(max_length=20)
+    to_status = models.CharField(max_length=20)
+    reason_code = models.CharField(max_length=32, blank=True)
+    reason_text = models.CharField(max_length=255, blank=True)
+    note = models.TextField(blank=True)
+    changed_by = models.ForeignKey(
+        "accounts.User", on_delete=models.SET_NULL, null=True, blank=True, related_name="+"
+    )
+    changed_at = models.DateTimeField(default=timezone.now)
+
+    class Meta(TenantScopedModel.Meta):
+        ordering = ["changed_at"]
+
+    def save(self, *args, **kwargs):
+        if not self._state.adding:
+            raise ValueError("A medication order status change is never edited.")
+        super().save(*args, **kwargs)
+
+    def delete(self, *args, **kwargs):
+        raise ValueError("A medication order status change is never deleted.")
 
 
 class ReferralPacket(TenantScopedModel):

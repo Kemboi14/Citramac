@@ -25,6 +25,7 @@ from apps.dha_interop.fhir_mapper import (
     _urn,
     build_condition_resource,
     build_medication_request_resource,
+    build_medication_status_provenance,
     build_patient_resource,
     drug_coding,
 )
@@ -109,12 +110,26 @@ def _fhir_bundle(patient):
         "icd11_code"
     ):
         entries[_urn("Condition", diagnosis.id)] = build_condition_resource(diagnosis, patient_ref)
-    for item in PrescriptionItem.objects.filter(
-        prescription__encounter__patient=patient
-    ).select_related("drug"):
-        entries[_urn("MedicationRequest", item.id)] = build_medication_request_resource(
-            item, patient_ref
+    items = list(
+        PrescriptionItem.objects.filter(prescription__encounter__patient=patient).select_related(
+            "drug", "prescription"
         )
+    )
+    exported = {item.id for item in items}
+    for item in items:
+        url = _urn("MedicationRequest", item.id)
+        entries[url] = build_medication_request_resource(
+            item,
+            patient_ref,
+            prior_ref=(
+                _urn("MedicationRequest", item.replaces_id)
+                if item.replaces_id in exported
+                else None
+            ),
+        )
+        # Who held, resumed, stopped or voided it, and why.
+        for change in item.status_changes.select_related("changed_by"):
+            entries[_urn("Provenance", change.id)] = build_medication_status_provenance(change, url)
 
     bundle_entries = [
         BundleEntry(fullUrl=url, resource=resource) for url, resource in entries.items()

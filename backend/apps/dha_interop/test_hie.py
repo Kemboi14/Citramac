@@ -196,6 +196,51 @@ class HieTransportTests(HieFixture):
         self.assertEqual(log.request_payload["json"]["otp"], "[redacted]")
         self.assertNotIn("123456", json.dumps(log.request_payload))
 
+    def test_identifier_numbers_and_client_bodies_never_reach_the_log_or_the_audit(self):
+        national_id = "29384756"
+        with FakeHie() as hie:
+            hie.on(
+                "GET",
+                "/patients/eligibility",
+                {"id_number": national_id, "full_name": "Grace Wanjiru", "phone": "0712000111"},
+            )
+            hie.on("POST", "/claims/otp", {"status": "sent"})
+            with platform_admin_context():
+                hie_api.call(
+                    "GET",
+                    "/patients/eligibility",
+                    transaction_type="MEMBER_VERIFICATION",
+                    branch=self.branch,
+                    params={
+                        "identification_type": "National ID",
+                        "identification_number": national_id,
+                    },
+                )
+                hie_api.call(
+                    "POST",
+                    "/claims/otp",
+                    transaction_type="CLAIM_CONSENT",
+                    branch=self.branch,
+                    json_body={
+                        "identification_number": national_id,
+                        "identification_type": "National ID",
+                    },
+                )
+                logs = list(ShaTransactionLog.objects.order_by("created_at"))
+                entries = list(AuditLogEntry.objects.filter(model="dha_interop.shatransactionlog"))
+        everything = json.dumps(
+            [(log.request_payload, log.response_payload) for log in logs]
+            + [entry.field_diff for entry in entries],
+            default=str,
+        )
+        self.assertTrue(entries)
+        self.assertNotIn(national_id, everything)
+        self.assertNotIn("0712000111", everything)
+        self.assertNotIn("Grace", everything)
+        # The client lookup keeps a fingerprint; the other call keeps its shape.
+        self.assertIn("fingerprint_sha256", logs[0].request_payload)
+        self.assertEqual(logs[1].request_payload["json"]["identification_type"], "National ID")
+
     def test_a_write_is_not_retried_on_timeout_unless_marked_retry_safe(self):
         with FakeHie() as hie:
             hie.on("POST", "/claims/lines", requests.Timeout("slow"))

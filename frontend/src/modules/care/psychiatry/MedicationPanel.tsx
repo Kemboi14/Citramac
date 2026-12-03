@@ -2,12 +2,15 @@ import { Check, Plus, X } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { useAuth } from "../../../auth/useAuth";
 import {
+  changeOrderStatus,
   cosignPrescription,
   decideCosign,
   getPrescribing,
   type MedicationOrder,
+  type OrderStatusAction,
   type PrescribingState,
 } from "../../../lib/carePathwayApi";
+import { OrderStatusCell } from "../record/modules/OrderStatusCell";
 import { MedsSection } from "../record/intake/MedsSection";
 import { PrescribingModule } from "../record/modules/PrescribingModule";
 import { formatDateTime } from "../shared/format";
@@ -60,6 +63,12 @@ export function PsychiatryMedicationPanel({ patientId }: { patientId: string }) 
       .catch((e) => setError(errorText(e, "Couldn't load the client's medication.")));
   }, [accessToken, patientId]);
   useEffect(load, [load]);
+
+  // Hold, resume, stop or void an order; errors show in the cell that asked.
+  const change = async (o: Order, action: OrderStatusAction, reason: string, note: string) => {
+    if (!accessToken) return;
+    setState(await changeOrderStatus(accessToken, o.id, { action, reason, note }));
+  };
 
   if (!state) {
     return error ? (
@@ -158,7 +167,16 @@ export function PsychiatryMedicationPanel({ patientId }: { patientId: string }) 
                     <td className={TD}>{orderText(o)}</td>
                     <td className={TD}>{typeLabel(o.order_type)}</td>
                     <td className={TD}>
-                      {statusTag(o)}
+                      {o.status === "active" && statusTag(o)}
+                      {(o.status !== "active" || o.confirmation.state !== "DECLINED") && (
+                        <div className={o.status === "active" ? "mt-1" : ""}>
+                          <OrderStatusCell
+                            order={o}
+                            hideActiveTag
+                            onChange={(a, r, n) => change(o, a, r, n)}
+                          />
+                        </div>
+                      )}
                       {o.confirmation.state === "DECLINED" && o.confirmation.reason && (
                         <span className="mt-1 block text-xs text-ink-500">
                           {o.confirmation.reason}

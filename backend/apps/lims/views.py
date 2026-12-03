@@ -32,6 +32,8 @@ class LabOrderViewSet(AuditedReadMixin, NoHardDeleteMixin, viewsets.ModelViewSet
     serializer_class = LabOrderSerializer
 
     def get_queryset(self):
+        # Orders and results are read by lab or clinical staff only (review 2026-12-03).
+        _require_lab_or_clinical(self.request.user)
         return LabOrder.objects.select_related("encounter", "loinc_code").order_by("-ordered_at")
 
     def create(self, request, *args, **kwargs):
@@ -45,6 +47,18 @@ class LabOrderViewSet(AuditedReadMixin, NoHardDeleteMixin, viewsets.ModelViewSet
         _require_lab_or_clinical(self.request.user)
         if serializer.instance.status == "CANCELLED":
             raise ValidationError({"detail": "This order was cancelled."})
+        # Who the order is for and which test it is are fixed once it is placed:
+        # changing either would move its specimens and results with it
+        # (review 2026-12-03). A wrong order is cancelled and placed again.
+        for field in ("encounter", "loinc_code"):
+            if field in serializer.validated_data and serializer.validated_data[field] != getattr(
+                serializer.instance, field
+            ):
+                raise ValidationError(
+                    {
+                        field: "This can't change once the order is placed. Cancel it and order again."
+                    }
+                )
         serializer.save()
 
     @action(detail=True, methods=["post"])
@@ -63,6 +77,7 @@ class LabSpecimenViewSet(AuditedReadMixin, NoHardDeleteMixin, viewsets.ModelView
     serializer_class = LabSpecimenSerializer
 
     def get_queryset(self):
+        _require_lab_or_clinical(self.request.user)
         return LabSpecimen.objects.select_related("lab_order").order_by("-collected_at")
 
     def create(self, request, *args, **kwargs):
@@ -126,6 +141,7 @@ class LabResultViewSet(AuditedReadMixin, NoHardDeleteMixin, viewsets.ModelViewSe
     serializer_class = LabResultSerializer
 
     def get_queryset(self):
+        _require_lab_or_clinical(self.request.user)
         queryset = LabResult.objects.select_related("lab_order").order_by("-recorded_at")
         if not can_see_unvalidated_results(self.request.user):
             queryset = queryset.filter(is_validated=True)

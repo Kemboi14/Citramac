@@ -413,13 +413,21 @@ export interface DispenseRecord {
   prescription_item: string;
   stock_item: string | null;
   quantity_dispensed: number;
+  dispensed_at: string;
+  dispensed_by_name: string;
+  batch_number: string | null;
+  reversed_at: string | null;
+  reversal_reason: string;
 }
 
+/** One press of Dispense. `requestId` is generated once per press, so a retry
+ * after a dropped connection returns what was recorded instead of taking stock twice. */
 export function dispenseMedication(
   accessToken: string,
   prescriptionItemId: string,
   storeId: string,
   quantity: number,
+  requestId: string,
 ) {
   return apiRequest<DispenseRecord[]>("/pharmacy/dispense/", {
     method: "POST",
@@ -427,7 +435,24 @@ export function dispenseMedication(
       prescription_item: prescriptionItemId,
       store: storeId,
       quantity_dispensed: quantity,
+      client_request_id: requestId,
     },
+    accessToken,
+  });
+}
+
+export function listOrderDispenses(accessToken: string, prescriptionItemId: string) {
+  return apiRequest<{ results: DispenseRecord[] } | DispenseRecord[]>(
+    `/pharmacy/dispense/?prescription_item=${encodeURIComponent(prescriptionItemId)}`,
+    { accessToken },
+  ).then((r) => (Array.isArray(r) ? r : r.results));
+}
+
+/** A dispense recorded in error, before the medicine left the pharmacy, goes back to its batch. */
+export function reverseDispense(accessToken: string, id: string, reason: string) {
+  return apiRequest<DispenseRecord>(`/pharmacy/dispense/${id}/reverse/`, {
+    method: "POST",
+    body: { reason },
     accessToken,
   });
 }

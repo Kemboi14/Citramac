@@ -98,6 +98,11 @@ class DosageRouteTests(TestCase):
             route="Oral",
             frequency="Once daily",
             duration="28 days",
+            status="active",
+            status_reason_code="",
+            status_reason_text="",
+            dispense_quantity=None,
+            prescription=SimpleNamespace(prescribed_at=None),
         )
         resource = build_medication_request_resource(item, "urn:uuid:patient")
         payload = json.loads(resource.json())

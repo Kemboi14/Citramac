@@ -56,11 +56,19 @@ class StockMovementSerializer(serializers.ModelSerializer):
             "adjustment",
             "supplier_return",
             "transfer",
+            "dispense_record",
         ]
         read_only_fields = ["moved_by", "moved_at"]
 
 
 class DispenseRecordSerializer(serializers.ModelSerializer):
+    batch_number = serializers.CharField(source="stock_item.batch_number", read_only=True)
+    dispensed_by_name = serializers.SerializerMethodField()
+
+    def get_dispensed_by_name(self, obj):
+        user = obj.dispensed_by
+        return (user.get_full_name() or user.email) if user else ""
+
     class Meta:
         model = DispenseRecord
         fields = [
@@ -70,8 +78,22 @@ class DispenseRecordSerializer(serializers.ModelSerializer):
             "quantity_dispensed",
             "dispensed_by",
             "dispensed_at",
+            "client_request_id",
+            "reversed_at",
+            "reversed_by",
+            "reversal_reason",
+            "batch_number",
+            "dispensed_by_name",
         ]
-        read_only_fields = ["stock_item", "dispensed_by", "dispensed_at"]
+        read_only_fields = [
+            "stock_item",
+            "dispensed_by",
+            "dispensed_at",
+            "client_request_id",
+            "reversed_at",
+            "reversed_by",
+            "reversal_reason",
+        ]
 
 
 class ReceiptLineInSerializer(serializers.Serializer):

@@ -1,0 +1,96 @@
+{
+  "resourceType": "Bundle",
+  "id": "fd97cb61-8c7e-4523-8e7d-2fa3ad3eccdb",
+  "type": "collection",
+  "entry": [
+    {
+      "fullUrl": "urn:uuid:e5e00d15-2faf-47e4-88cf-8ee01a7e5ba7",
+      "resource": {
+        "resourceType": "Patient",
+        "id": "e5e00d15-2faf-47e4-88cf-8ee01a7e5ba7",
+        "name": [
+          {
+            "family": "Wanjiru",
+            "given": [
+              "Grace"
+            ]
+          }
+        ],
+        "gender": "female",
+        "birthDate": "1991-08-19"
+      }
+    },
+    {
+      "fullUrl": "urn:uuid:90943226-d473-43df-94fc-dd201d6241ce",
+      "resource": {
+        "resourceType": "MedicationRequest",
+        "id": "90943226-d473-43df-94fc-dd201d6241ce",
+        "status": "entered-in-error",
+        "intent": "order",
+        "medicationCodeableConcept": {
+          "coding": [
+            {
+              "system": "https://fhir.dha.go.ke/terminology/CodeSystem/generic-products-cs",
+              "version": "1.0.0",
+              "code": "GE10410",
+              "display": "Fluoxetine 20 mg Oral Capsule"
+            }
+          ],
+          "text": "Fluoxetine 20 mg Oral Capsule"
+        },
+        "subject": {
+          "reference": "urn:uuid:e5e00d15-2faf-47e4-88cf-8ee01a7e5ba7"
+        },
+        "authoredOn": "2026-12-01T08:05:00+03:00",
+        "dosageInstruction": [
+          {
+            "text": "20 mg Oral Once daily",
+            "route": {
+              "coding": [
+                {
+                  "system": "https://fhir.dha.go.ke/terminology/CodeSystem/route-of-administration-cs",
+                  "code": "RT10025",
+                  "display": "Oral"
+                },
+                {
+                  "system": "urn:citramac:codesystem:medication-route",
+                  "code": "ORAL",
+                  "display": "Oral"
+                }
+              ],
+              "text": "Oral"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "fullUrl": "urn:uuid:94ca3862-1184-49e5-8e73-eeaaada98597",
+      "resource": {
+        "resourceType": "Provenance",
+        "id": "94ca3862-1184-49e5-8e73-eeaaada98597",
+        "target": [
+          {
+            "reference": "urn:uuid:90943226-d473-43df-94fc-dd201d6241ce"
+          }
+        ],
+        "recorded": "2026-12-01T08:20:00+03:00",
+        "activity": {
+          "text": "Medication order marked entered in error"
+        },
+        "reason": [
+          {
+            "text": "Ordered on the wrong client's record"
+          }
+        ],
+        "agent": [
+          {
+            "who": {
+              "display": "Dr Achieng Otieno"
+            }
+          }
+        ]
+      }
+    }
+  ]
+}

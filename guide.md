@@ -2261,3 +2261,55 @@ No signed record's content changes.
    the needs-attention list and the banner's open-task count. A new episode's safety plan,
    psychiatric assessment and withdrawal scoring start afresh. Allergies, active alerts, clinical
    findings and the medication list follow the client.
+
+### 2026-12-03 — stopping a medication order; dispensing that can be retried and reversed; security review
+
+On the owner's decisions of 2026-12-03 (mapping confirmed before building, §7; "quantity optional"),
+this closes the open "stopping a medication order" item from 2026-11-30.
+
+1. **Order status** (`care_pathway/medication_orders.py`, POST `care/prescriptions/<id>/status/`).
+   An order is active, on hold, stopped or entered in error (R4 `MedicationRequest.status`). Hold and
+   stop need a reason from HL7's `medicationrequest-status-reason` (13 codes, read from
+   `hl7.fhir.r4.core` 4.0.1, served as `medication-order-status-reason`, migration `care_pathway 0078`)
+   and a note; resume needs neither. Prescribers hold, resume and stop; entered in error is the
+   person who placed it or a holder of `clinical.cosign`. Licence check as for signing. Each change is
+   an append-only `PrescriptionStatusChange` row (RLS, branch-scoped, mental-health record) and an
+   audit entry. A pending co-sign request is withdrawn (`CosignRequest` `WITHDRAWN`).
+2. **What an inactive order stops.** No MAR due slots (doses already given stay), no administration,
+   no confirmation, no dispensing, not on Orders awaiting payment, not added to a bill.
+3. **A dose change is a replacement.** "Change dose" places a new order that `replaces` the old one,
+   which is stopped as "Replaced by a new order" (R4 `priorPrescription`). Signed orders are never edited.
+4. **Quantity to dispense** is optional (`PrescriptionItem.dispense_quantity`, R4
+   `dispenseRequest.quantity`). When set, the pharmacy can't dispense more than remains.
+5. **Dispensing** (`pharmacy/dispensing.py`). Idempotent on `client_request_id`; every batch taken
+   is a DISPENSE `StockMovement` linked to its `DispenseRecord`. A dispense recorded in error is
+   reversed within **24 hours** with a reason: the stock goes back (DISPENSE_REVERSAL movement), its
+   charge is voided unless invoiced, the record stays marked reversed. A **controlled drug** is
+   reversed only by a second person, never the dispenser. Owner to confirm both limits.
+   `DrugStockItem` (batch) is read-only through the API: stock changes only through the ledger.
+6. **FHIR.** `MedicationRequest` gains statusReason, authoredOn, dispenseRequest.quantity and
+   priorPrescription; stopped with nothing given or dispensed is `cancelled`; each status change is a
+   `Provenance` (activity as text). Three examples (`medication-routine-national-product`,
+   `medication-edge-stopped-replaced`, `medication-omission-entered-in-error`);
+   `test_medication_orders.py` is in CI's conformance step; HL7's validator passes them.
+   `MedicationDispense` is not emitted. Never sent to the SHR (2026-10-23).
+
+**Security and audit review, same day:**
+- HIE call log: national ID, practitioner ID, consent and authorisation tokens are redacted; client
+  lookups, member verification, benefits and SHR bundles are kept only as a fingerprint (SHA-256,
+  size, keys). The audit trail keeps `ShaTransactionLog` / `ShaCallbackEvent` bodies only as a hash.
+- SHA status callbacks never set a state themselves: the system asks the HIE for the current state.
+  A callback naming another facility's FR code is recorded, not applied.
+- Throttles: HIE lookups 60/min, OTP 10/min, callbacks 300/min per client (env-overridable).
+- Client SHA interventions and contacts are finance-only; lab orders, specimens and results are read
+  only by lab or clinical staff; a lab order's client and test are fixed; cost-centre revenue is
+  finance-only; a store's branch can't be changed, and only to a branch the user can open.
+- Newly audited reads: the billing workspace, the billing CSV (EXPORT), Orders awaiting payment, the
+  SHR visit list and the SHR preview; dispense reads; `remember_line` changes.
+
+Open for the owner: whether clinicians should read a client's billing tab (audited, not restricted);
+role checks on pharmacy reads; requiring `client_request_id` on every dispense; what to do with
+HIE log and audit rows written before today that hold ID numbers (append-only, not scrubbed).
+
+Reversibility: cheap. Additive (`clinical_encounter 0014`, `care_pathway 0078`, `pharmacy 0009`).
+No signed prescription changes; orders placed earlier are active with no quantity.

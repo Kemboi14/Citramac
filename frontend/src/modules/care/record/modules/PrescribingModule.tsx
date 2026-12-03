@@ -2,6 +2,7 @@ import { AutoResizeTextarea } from "../../shared/AutoResizeTextarea";
 import { useCallback, useEffect, useState } from "react";
 import { useAuth } from "../../../../auth/useAuth";
 import {
+  changeOrderStatus,
   checkPrescribing,
   getPrescribing,
   placeOrder,
@@ -25,6 +26,7 @@ import {
 } from "../../shared/styles";
 import { Callout, ErrorNote, Tag } from "../../shared/ui";
 import { useValueSets } from "../../shared/useValueSets";
+import { OrderStatusCell } from "./OrderStatusCell";
 import { errorText } from "../../triage/helpers";
 
 interface OrderForm {
@@ -38,6 +40,8 @@ interface OrderForm {
   order_type: "PRESCRIPTION" | "PRN" | "TELEPHONE";
   /** Telephone order: the prescriber who gave it. */
   authorised_by: string;
+  /** Optional quantity to dispense in total (R4 dispenseRequest.quantity). */
+  quantity: string;
 }
 const EMPTY: OrderForm = {
   dose: "",
@@ -49,7 +53,10 @@ const EMPTY: OrderForm = {
   controlled: false,
   order_type: "PRESCRIPTION",
   authorised_by: "",
+  quantity: "",
 };
+
+type OrderRow = PrescribingState["orders"][number];
 
 /** Structured medication orders. Checks run before the order exists: a recorded
  * allergy is a hard stop (cancel, or override with a reason — a junior's override
@@ -87,6 +94,8 @@ export function PrescribingModule({
   const [checks, setChecks] = useState<PrescribingCheck | null>(null);
   const [ack, setAck] = useState(false);
   const [override, setOverride] = useState<string | null>(null);
+  // "Change dose": the order the new one replaces (stopped when it is placed).
+  const [replacing, setReplacing] = useState<OrderRow | null>(null);
 
   const load = useCallback(async () => {
     if (!accessToken) return;
@@ -132,6 +141,9 @@ export function PrescribingModule({
     !isPrn && !form.frequency && "frequency (or mark PRN)",
     isPrn && !(Number(form.max) > 0) && "maximum PRN doses in 24 h",
     isPrn && !form.indication.trim() && "PRN indication",
+    form.quantity.trim() !== "" &&
+      !(Number.isInteger(Number(form.quantity)) && Number(form.quantity) > 0) &&
+      "a whole-number quantity to dispense (or leave it blank)",
   ].filter(Boolean);
 
   async function runChecks() {
@@ -165,8 +177,11 @@ export function PrescribingModule({
           override_reason: override ?? undefined,
           order_type: form.order_type,
           ...(form.order_type === "TELEPHONE" ? { authorised_by: form.authorised_by } : {}),
+          ...(form.quantity.trim() ? { dispense_quantity: Number(form.quantity) } : {}),
+          ...(replacing ? { replaces: replacing.id } : {}),
         }),
       );
+      setReplacing(null);
       setDrug(null);
       setQuery("");
       setMatches([]);
@@ -175,6 +190,30 @@ export function PrescribingModule({
     } catch (e) {
       setError(errorText(e, "Couldn't place the order."));
     }
+  }
+
+  /** "Change dose": the old order stays as it is until the new one is placed. */
+  function startReplace(o: OrderRow) {
+    setReplacing(o);
+    setDrug({
+      code: o.drug_code,
+      generic_name: o.drug,
+      label: o.drug,
+      kind: o.drug_kind,
+      kind_label: "",
+      form: "",
+      strength: "",
+    });
+    setForm({
+      ...EMPTY,
+      route: "",
+      frequency: o.is_prn ? "" : o.frequency,
+      is_prn: o.is_prn,
+      max: o.prn_max_per_24h ? String(o.prn_max_per_24h) : "",
+      indication: o.indication,
+      controlled: o.controlled_drug,
+    });
+    resetChecks();
   }
 
   async function cosign(id: string) {
@@ -215,6 +254,28 @@ export function PrescribingModule({
       {!state.locked && (
         <div className="flex flex-col gap-2 rounded-lg border border-surface-border p-3">
           <div className={FIELD_LABEL}>New order — checks run before the order is placed</div>
+          {replacing && (
+            <Callout tone="warning">
+              Replacing{" "}
+              <strong>
+                {replacing.drug} {replacing.dose}
+              </strong>
+              {replacing.is_prn ? " PRN" : ` ${replacing.frequency}`}. It is stopped when this order
+              is placed, and stays as it is if you cancel.{" "}
+              <button
+                type="button"
+                className={`${BTN_GHOST} ${BTN_SM}`}
+                onClick={() => {
+                  setReplacing(null);
+                  setDrug(null);
+                  setForm(EMPTY);
+                  resetChecks();
+                }}
+              >
+                Cancel change
+              </button>
+            </Callout>
+          )}
           {state.payment && (
             <div className="flex flex-wrap items-center gap-2 text-[12.5px] text-ink-700">
               <span className="font-semibold">Payment:</span>
@@ -382,6 +443,15 @@ export function PrescribingModule({
               value={form.indication}
               onChange={(e) => edit({ indication: e.target.value })}
             />
+            <input
+              className={INPUT}
+              type="number"
+              min={1}
+              aria-label="Quantity to dispense (optional)"
+              placeholder="Quantity to dispense (optional)"
+              value={form.quantity}
+              onChange={(e) => edit({ quantity: e.target.value })}
+            />
             <label className="flex items-center gap-2 text-[13px]">
               <input
                 type="checkbox"
@@ -492,6 +562,7 @@ export function PrescribingModule({
             <thead>
               <tr>
                 <th className={TH}>Order</th>
+                <th className={TH}>Status</th>
                 <th className={TH}>Type</th>
                 <th className={TH}>Checks</th>
                 <th className={TH}>Payment</th>
@@ -512,6 +583,23 @@ export function PrescribingModule({
                         <Tag>CD</Tag>
                       </>
                     )}
+                    {o.dispense_quantity !== null && (
+                      <span className="block text-[12px] text-ink-500">
+                        {o.dispensed} of {o.dispense_quantity} dispensed
+                      </span>
+                    )}
+                  </td>
+                  <td className={TD}>
+                    <OrderStatusCell
+                      order={o}
+                      onChange={async (action, reason, note) => {
+                        if (!accessToken) return;
+                        setState(
+                          await changeOrderStatus(accessToken, o.id, { action, reason, note }),
+                        );
+                      }}
+                      onReplace={() => startReplace(o)}
+                    />
                   </td>
                   <td className={TD}>
                     {vs.label("medication-order-type", o.order_type)}

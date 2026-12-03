@@ -11,7 +11,9 @@ from rest_framework.views import APIView
 from apps.accounts.permissions import _has_org_admin_role
 from apps.billing.permissions import IsFinanceOrReadOnly, is_finance
 from apps.client_registry.models import Patient
+from apps.dha_interop.throttles import HieCallbackThrottle, HieLookupThrottle, HieOtpThrottle
 from apps.retention.mixins import NoHardDeleteMixin
+from apps.sysadmin_audit.models import AuditLogEntry
 from apps.tenancy.models import Branch
 
 from . import sha_callbacks, sha_claims, sha_eligibility, sha_remittance, workspace
@@ -99,6 +101,12 @@ def _refused(exc):
     )
 
 
+def _audit_billing(patient, action, what):
+    from apps.sysadmin_audit.audit import write_entry
+
+    write_entry(patient, action, {"view": what})
+
+
 def _require_finance(user):
     if not is_finance(user):
         raise PermissionDenied(IsFinanceOrReadOnly.message)
@@ -123,7 +131,13 @@ class _FinanceView(APIView):
 
 class ClientBillingWorkspaceView(_FinanceView):
     def get(self, request, patient_id):
-        return self._respond(get_object_or_404(Patient, pk=patient_id))
+        # A client's billing names what care they received (psychotherapy,
+        # detox, bed-days): every read is a VIEW entry, as the client record is.
+        # Its route is outside care/clients/<id>/, so the middleware doesn't
+        # record it (review 2026-12-03).
+        patient = get_object_or_404(Patient, pk=patient_id)
+        _audit_billing(patient, AuditLogEntry.ACTION_VIEW, "billing_workspace")
+        return self._respond(patient)
 
 
 class ClientClaimCreateView(_FinanceView):
@@ -159,6 +173,7 @@ class ClientBillingExportView(APIView):
     def get(self, request, patient_id):
         _require_finance(request.user)
         patient = get_object_or_404(Patient, pk=patient_id)
+        _audit_billing(patient, AuditLogEntry.ACTION_EXPORT, "billing_csv")
         response = HttpResponse(workspace.export_csv(patient), content_type="text/csv")
         stem = patient.citramac_number or str(patient.id).split("-")[0]
         response["Content-Disposition"] = f'attachment; filename="billing-{stem}.csv"'
@@ -329,6 +344,8 @@ def _patient(patient_id):
 
 
 class ClientShaEligibilityView(_FinanceView):
+    throttle_classes = [HieLookupThrottle]
+
     def post(self, request, patient_id):
         patient = _patient(patient_id)
         return self._run(
@@ -340,7 +357,12 @@ class ClientShaEligibilityView(_FinanceView):
 
 
 class ClientShaInterventionsView(_FinanceView):
+    # Each GET is an HIE call on the client's behalf: finance only, throttled
+    # (review 2026-12-03).
+    throttle_classes = [HieLookupThrottle]
+
     def get(self, request, patient_id):
+        _require_finance(request.user)
         patient = _patient(patient_id)
         try:
             data = sha_eligibility.list_interventions(
@@ -356,8 +378,12 @@ class ClientShaInterventionsView(_FinanceView):
 
 
 class ClientShaContactsView(_FinanceView):
+    throttle_classes = [HieLookupThrottle]
+
     def get(self, request, patient_id):
+        _require_finance(request.user)
         patient = _patient(patient_id)
+        _audit_billing(patient, AuditLogEntry.ACTION_VIEW, "sha_contacts")
         try:
             contacts = sha_claims.list_contacts(
                 patient, _sha_branch(patient, request.query_params.get("branch"))
@@ -368,6 +394,8 @@ class ClientShaContactsView(_FinanceView):
 
 
 class ClientShaOtpView(_FinanceView):
+    throttle_classes = [HieOtpThrottle]
+
     def post(self, request, patient_id):
         patient = _patient(patient_id)
         try:
@@ -422,6 +450,8 @@ class ClientShaVisitView(_FinanceView):
 
 
 class ClientShaWhitelistView(_FinanceView):
+    throttle_classes = [HieOtpThrottle]
+
     def post(self, request, patient_id):
         patient = _patient(patient_id)
         return self._run(
@@ -537,7 +567,7 @@ class ShaCallbackReceiverView(APIView):
 
     permission_classes = [AllowAny]
     authentication_classes = []
-    throttle_classes = []
+    throttle_classes = [HieCallbackThrottle]
 
     def post(self, request, token, entity):
         if not sha_callbacks.token_matches(token):

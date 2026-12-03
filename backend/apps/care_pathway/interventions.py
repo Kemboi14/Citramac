@@ -408,6 +408,7 @@ def _order_row(item):
         "id": str(item.pk),
         "drug_code": item.drug_id,
         "drug": item.drug.generic_name,
+        "drug_kind": item.drug.kind,
         "dose": item.dose,
         "route": item.route,
         "frequency": item.frequency,
@@ -424,6 +425,13 @@ def _order_row(item):
         "allergy_override_reason": item.allergy_override_reason,
         "prescribed_by": _name(rx.prescribed_by),
         "prescribed_at": rx.prescribed_at,
+        # R4 MedicationRequest.status and statusReason (medication_orders).
+        "status": item.status,
+        "status_reason": item.status_reason_text,
+        "status_changed_by": _name(item.status_changed_by) if item.status_changed_by_id else "",
+        "status_changed_at": item.status_changed_at,
+        "dispense_quantity": item.dispense_quantity,
+        "replaces": str(item.replaces_id or ""),
     }
 
 
@@ -431,7 +439,7 @@ def prescribing_state(patient, user):
     from apps.billing.gate import billing_events, order_clearance, payer_clearance
     from apps.clinical_encounter.models import PrescriptionItem
 
-    from . import plan_extras
+    from . import medication_orders, plan_extras
 
     orders = list(
         episode_scope.in_current_episode(
@@ -445,6 +453,7 @@ def prescribing_state(patient, user):
             "prescription__encounter__patient",
             "payment_override__overridden_by",
             "charge_item",
+            "status_changed_by",
         )
         .order_by("-prescription__prescribed_at")[:20]
     )
@@ -474,7 +483,11 @@ def prescribing_state(patient, user):
             {
                 **_order_row(i),
                 # A senior clinician may confirm an order someone else placed.
-                "can_confirm": may_confirm(i, user),
+                "can_confirm": i.status == "active" and may_confirm(i, user),
+                "can_change_status": medication_orders.may_change(i, user, "stop"),
+                "can_mark_error": medication_orders.may_change(i, user, "entered_in_error"),
+                "dispensed": medication_orders.dispensed_quantity(i),
+                "history": medication_orders.history(i),
                 "payment": order_clearance(prescription_item=i, events=events),
             }
             for i in orders
@@ -593,6 +606,29 @@ def place_order(patient, user, data):
         frequency = str(data.get("frequency") or "")
         if frequency not in FREQUENCIES:
             raise ValidationError({"frequency": "Choose the frequency, or mark the order PRN."})
+    dispense_quantity = data.get("dispense_quantity")
+    if dispense_quantity in (None, ""):
+        dispense_quantity = None
+    else:
+        try:
+            dispense_quantity = int(dispense_quantity)
+        except (TypeError, ValueError):
+            dispense_quantity = 0
+        if dispense_quantity < 1:
+            raise ValidationError(
+                {
+                    "dispense_quantity": "Quantity to dispense is a whole number of 1 or more, or blank."
+                }
+            )
+    replaces = None
+    if data.get("replaces"):
+        replaces = PrescriptionItem.objects.filter(
+            pk=data.get("replaces"), prescription__encounter__patient=patient
+        ).first()
+        if replaces is None:
+            raise ValidationError({"replaces": "The order being replaced was not found."})
+        if not can_prescribe(user):
+            raise PermissionDenied("Only a prescriber can replace a medication order.")
     checks = prescribing_checks(patient, drug.generic_name, drug)
     if checks["warnings"] and not data.get("acknowledged_warnings"):
         raise ValidationError(
@@ -636,7 +672,14 @@ def place_order(patient, user, data):
         check_findings=[{"level": "HARD", "text": t} for t in checks["blocking"]]
         + [{"level": "WARN", "text": t} for t in checks["warnings"]],
         allergy_override_reason=override if checks["blocking"] else "",
+        dispense_quantity=dispense_quantity,
     )
+    if replaces is not None:
+        from . import medication_orders
+
+        medication_orders.stop_replaced(replaces, user, item)
+        item.replaces = replaces
+        item.save(update_fields=["replaces", "updated_at"])
     if checks["blocking"] and not plan_extras.can_cosign(user):
         plan_extras.request_cosign(
             patient,
@@ -714,6 +757,9 @@ def cosign_order(item, user):
 
     if item.order_type == "PRESCRIPTION" or item.cosigned_at:
         return item
+    from .medication_orders import require_active
+
+    require_active(item, "confirmed")
     req = confirmation_request(item)
     if req is None:
         declined = confirmation_request(item, status="DECLINED")
@@ -742,6 +788,10 @@ def apply_confirmation(req, user, action):
             if item.order_type == "TELEPHONE"
             else "Only a senior clinician can confirm this order."
         )
+    if action == "SIGN" and item.status != "active":
+        from .medication_orders import require_active
+
+        require_active(item, "confirmed")
     if action == "SIGN" and item.cosigned_at is None:
         item.cosigned_by, item.cosigned_at = user, timezone.now()
         item.save(update_fields=["cosigned_by", "cosigned_at", "updated_at"])
@@ -849,9 +899,15 @@ def _order_mar(item, entries, now):
     PRN, how many doses were given in the last 24 h against the written maximum."""
     by_time = {e.scheduled_time: e for e in entries if e.prescription_item_id == item.pk}
     slots = []
-    for at in sorted(
-        set(slot_times(item, now)) | {t for t, e in by_time.items() if e.status == "SCHEDULED"}
-    ):
+    # An order that is not active has no doses to give: only what was already
+    # recorded today is shown (medication_orders).
+    if item.status == "active":
+        times = set(slot_times(item, now)) | {
+            t for t, e in by_time.items() if e.status == "SCHEDULED"
+        }
+    else:
+        times = {t for t, e in by_time.items() if e.status != "SCHEDULED"}
+    for at in sorted(times):
         entry = by_time.get(at)
         slots.append(
             {
@@ -911,7 +967,14 @@ def _mar_row(e, now):
         "dose": e.prescription_item.dose if e.prescription_item_id else "",
         "scheduled_time": e.scheduled_time,
         "status": e.status,
-        "state": slot_state(e, now),
+        # A dose not yet recorded on an order that is no longer active is not due.
+        "state": (
+            "order-ended"
+            if e.status == "SCHEDULED"
+            and e.prescription_item_id
+            and e.prescription_item.status != "active"
+            else slot_state(e, now)
+        ),
         "is_prn": e.is_prn,
         "prn_indication": e.prn_indication,
         "controlled_drug": e.controlled_drug,
@@ -971,6 +1034,9 @@ def administer_order(admission, item, user, outcome, *, slot="", **documentation
     # same dose time both find no MAR row and each create one (a dose recorded
     # twice). The second now finds the first's row and is told it is recorded.
     item = type(item).objects.select_for_update().get(pk=item.pk)
+    from .medication_orders import require_active
+
+    require_active(item, "given")
     if getattr(item, "order_type", "PRESCRIPTION") != "PRESCRIPTION" and not getattr(
         item, "cosigned_at", None
     ):
@@ -1025,6 +1091,10 @@ def record_administration(
     entry = type(entry).objects.select_for_update().get(pk=entry.pk)
     if entry.status not in ("SCHEDULED", "MISSED"):
         raise ValidationError({"detail": "This dose has already been recorded."})
+    if outcome == "ADMINISTERED" and entry.prescription_item_id:
+        from .medication_orders import require_active
+
+        require_active(entry.prescription_item, "given")
     notes = (notes or "").strip()
     if outcome not in ("ADMINISTERED", "REFUSED", "WITHHELD"):
         raise ValidationError({"outcome": "Use ADMINISTERED, REFUSED or WITHHELD."})

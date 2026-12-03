@@ -2,13 +2,16 @@ import { useEffect, useState } from "react";
 import { useAuth } from "../../auth/useAuth";
 import { usePatientContext } from "../../clinical/usePatientContext";
 import { ApiError } from "../../lib/apiClient";
-import type { MedicationOrder } from "../../lib/carePathwayApi";
+import { ORDER_STATUS_LABEL, type PrescribingState } from "../../lib/carePathwayApi";
 import {
   dispenseMedication,
+  listOrderDispenses,
   listStores,
+  reverseDispense,
   type DispenseRecord,
   type Store,
 } from "../../lib/pharmacyApi";
+import { formatDateTime } from "../care/shared/format";
 import { PrescribingModule } from "../care/record/modules/PrescribingModule";
 import { PageHeader } from "../care/shared/ui";
 import { OrderPaymentStatus } from "../care/shared/OrderPayment";
@@ -33,12 +36,19 @@ export function PharmacyPage() {
   const { accessToken } = useAuth();
   const { selected } = usePatientContext();
 
-  const [orders, setOrders] = useState<MedicationOrder[]>([]);
+  const [orders, setOrders] = useState<PrescribingState["orders"]>([]);
   const [orderId, setOrderId] = useState("");
   const [stores, setStores] = useState<Store[]>([]);
   const [storeId, setStoreId] = useState("");
   const [quantity, setQuantity] = useState(1);
   const [dispensed, setDispensed] = useState<DispenseRecord[] | null>(null);
+  // The order's dispenses so far, newest first (reversible if recorded in error).
+  const [history, setHistory] = useState<DispenseRecord[]>([]);
+  // One id per press of Dispense, kept until it succeeds, so a retry after a
+  // dropped connection is recognised and never takes stock twice.
+  const [requestId, setRequestId] = useState(() => crypto.randomUUID());
+  const [reversing, setReversing] = useState<string | null>(null);
+  const [reverseReason, setReverseReason] = useState("");
 
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -55,22 +65,52 @@ export function PharmacyPage() {
       });
   }, [accessToken]);
 
+  useEffect(() => {
+    if (!accessToken || !orderId) return;
+    listOrderDispenses(accessToken, orderId)
+      .then(setHistory)
+      .catch(() => setHistory([]));
+  }, [accessToken, orderId, dispensed]);
+
   if (!selected) return <ClientPicker action="prescribe or dispense for" />;
 
-  const order = orders.find((o) => o.id === orderId) ?? null;
+  // Only an active order is dispensed; held, stopped and voided orders are listed
+  // in the order table above with their reason.
+  const active = orders.filter((o) => o.status === "active");
+  const order = active.find((o) => o.id === orderId) ?? null;
   const payment = order?.payment;
   const blocked = payment ? !payment.cleared : false;
+  const remaining =
+    order && order.dispense_quantity !== null ? order.dispense_quantity - order.dispensed : null;
+  const overQuantity = remaining !== null && quantity > remaining;
 
   const dispense = async () => {
     if (!accessToken || !order || !storeId) return;
     setError(null);
     setBusy(true);
     try {
-      setDispensed(await dispenseMedication(accessToken, order.id, storeId, quantity));
+      setDispensed(await dispenseMedication(accessToken, order.id, storeId, quantity, requestId));
+      setRequestId(crypto.randomUUID());
     } catch (err) {
       setError(
         err instanceof ApiError ? err.message : "Couldn't reach the server. Nothing was dispensed.",
       );
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const reverse = async (id: string) => {
+    if (!accessToken || reverseReason.trim().length < 5) return;
+    setError(null);
+    setBusy(true);
+    try {
+      await reverseDispense(accessToken, id, reverseReason.trim());
+      setReversing(null);
+      setReverseReason("");
+      setHistory(await listOrderDispenses(accessToken, orderId));
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Couldn't reverse the dispense.");
     } finally {
       setBusy(false);
     }
@@ -96,8 +136,8 @@ export function PharmacyPage() {
 
       <div className="rounded-lg border border-surface-border bg-surface-card p-6 shadow-sm">
         <h2 className="mb-4 font-display text-base font-semibold text-ink-900">2. Dispense</h2>
-        {orders.length === 0 ? (
-          <p className="text-sm text-ink-500">No medication orders for this client yet.</p>
+        {active.length === 0 ? (
+          <p className="text-sm text-ink-500">No active medication orders for this client.</p>
         ) : (
           <div className="flex flex-wrap items-end gap-3">
             <label className={LABEL_CLASS}>
@@ -108,10 +148,11 @@ export function PharmacyPage() {
                 onChange={(e) => {
                   setOrderId(e.target.value);
                   setDispensed(null);
+                  setRequestId(crypto.randomUUID());
                 }}
               >
                 <option value="">Choose an order…</option>
-                {orders.map((o) => (
+                {active.map((o) => (
                   <option key={o.id} value={o.id}>
                     {o.drug} — {o.dose}, {o.route}
                     {o.is_prn ? " PRN" : o.frequency ? `, ${o.frequency}` : ""}
@@ -145,13 +186,30 @@ export function PharmacyPage() {
             </label>
             <button
               type="button"
-              disabled={busy || !order || !storeId || blocked}
+              disabled={busy || !order || !storeId || blocked || overQuantity || quantity < 1}
               className={BUTTON_CLASS}
               onClick={dispense}
             >
               Dispense
             </button>
           </div>
+        )}
+        {remaining !== null && (
+          <p className="mt-2 text-sm text-ink-700">
+            Ordered {order?.dispense_quantity} in total · {order?.dispensed} dispensed ·{" "}
+            <strong>{Math.max(remaining, 0)} remain</strong>
+            {overQuantity && " — reduce the quantity."}
+          </p>
+        )}
+        {orders.some((o) => o.status !== "active") && (
+          <p className="mt-2 text-[12px] text-ink-500">
+            Not shown, not to be dispensed:{" "}
+            {orders
+              .filter((o) => o.status !== "active")
+              .map((o) => `${o.drug} ${o.dose} (${ORDER_STATUS_LABEL[o.status].toLowerCase()})`)
+              .join(", ")}
+            .
+          </p>
         )}
         {payment && (
           <div className="mt-3 flex flex-col gap-1 text-sm">
@@ -168,6 +226,62 @@ export function PharmacyPage() {
           <div className="mt-4 rounded-sm bg-brand-green-tint px-3 py-2 text-sm text-brand-green-dark">
             Dispensed {dispensed.reduce((sum, r) => sum + r.quantity_dispensed, 0)} unit(s) across{" "}
             {dispensed.length} batch(es) (earliest-expiring first).
+          </div>
+        )}
+        {order && history.length > 0 && (
+          <div className="mt-4 flex flex-col gap-1.5 text-sm">
+            <span className="font-semibold text-ink-700">Dispensed against this order</span>
+            <ul className="flex flex-col gap-1.5">
+              {history.map((r) => (
+                <li key={r.id} className="flex flex-wrap items-center gap-2">
+                  <span className={r.reversed_at ? "text-ink-500 line-through" : ""}>
+                    {r.quantity_dispensed} from batch {r.batch_number ?? "—"} ·{" "}
+                    {formatDateTime(r.dispensed_at)} · {r.dispensed_by_name}
+                  </span>
+                  {r.reversed_at ? (
+                    <span className="text-[12px] text-ink-500">
+                      Reversed {formatDateTime(r.reversed_at)} — {r.reversal_reason}
+                    </span>
+                  ) : reversing === r.id ? (
+                    <span className="flex flex-wrap items-center gap-2">
+                      <input
+                        className={FIELD_CLASS}
+                        aria-label="Why this dispense is reversed"
+                        placeholder="Why (recorded in error, never handed over)"
+                        value={reverseReason}
+                        onChange={(e) => setReverseReason(e.target.value)}
+                      />
+                      <button
+                        type="button"
+                        className={BUTTON_CLASS}
+                        disabled={busy || reverseReason.trim().length < 5}
+                        onClick={() => void reverse(r.id)}
+                      >
+                        Reverse — back to stock
+                      </button>
+                      <button
+                        type="button"
+                        className="text-sm text-ink-500 underline"
+                        onClick={() => setReversing(null)}
+                      >
+                        Cancel
+                      </button>
+                    </span>
+                  ) : (
+                    <button
+                      type="button"
+                      className="text-[12px] text-ink-500 underline"
+                      onClick={() => {
+                        setReversing(r.id);
+                        setReverseReason("");
+                      }}
+                    >
+                      Recorded in error?
+                    </button>
+                  )}
+                </li>
+              ))}
+            </ul>
           </div>
         )}
       </div>
