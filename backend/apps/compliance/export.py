@@ -43,6 +43,21 @@ ALLERGY_VERIFICATION = {
 }
 
 
+def _allergy_reaction(allergy):
+    """AllergyIntolerance.reaction for an anaphylaxis: Kenya Core manifestation-cs
+    ANAPHYLAXIS, with the reaction as recorded as its text. Other severities are
+    not emitted: R4 allows reaction.severity only beside a manifestation, and the
+    free-text reaction is not coded (terminology/kenya_core_maps.py)."""
+    from apps.dha_interop.terminology.kenya_core_maps import manifestation_coding
+
+    coding = manifestation_coding(allergy.severity)
+    if coding is None:
+        return None
+    return [
+        {"manifestation": [{"coding": [coding], "text": allergy.reaction or coding["display"]}]}
+    ]
+
+
 def _status(system, code):
     return CodeableConcept(coding=[Coding(system=system, code=code)])
 
@@ -88,6 +103,7 @@ def _fhir_bundle(patient):
                 else CodeableConcept(text=allergy.substance)
             ),
             recordedDate=allergy.noted_at.isoformat(),
+            reaction=_allergy_reaction(allergy),
         )
     for diagnosis in DiagnosisCode.objects.filter(encounter__patient=patient).select_related(
         "icd11_code"

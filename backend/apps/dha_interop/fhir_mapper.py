@@ -114,6 +114,13 @@ def drug_coding(drug):
     return Coding(system=LOCAL_DRUG_SYSTEM, code=drug.code, display=str(drug))
 
 
+def _dosage_route(text):
+    from .terminology.kenya_core_maps import dosage_route
+
+    route = dosage_route(text)
+    return CodeableConcept(**route) if route else None
+
+
 def build_medication_request_resource(item, patient_ref):
     # Kenya Core has no MedicationRequest profile: base R4, coded from its code
     # systems. A medicine with no national product is prescribed by ingredient;
@@ -129,7 +136,10 @@ def build_medication_request_resource(item, patient_ref):
         dosageInstruction=[
             Dosage(
                 text=" ".join(filter(None, [item.dose, item.route, item.frequency, item.duration]))
-                or None
+                or None,
+                # Kenya Core route-of-administration-cs beside the local code, when the
+                # stored route text is a known route (terminology/kenya_core_maps.py).
+                route=_dosage_route(item.route),
             )
         ],
     )

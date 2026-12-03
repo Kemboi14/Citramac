@@ -136,6 +136,19 @@ def codesystem(cs_id):
     return url, cs.get("version", ""), concepts
 
 
+def codesystem_coding_by_display(cs_id, display):
+    """{system, code, display} of the one concept of a package CodeSystem whose
+    display is exactly `display`. Local → Kenya Core maps
+    (dha_interop/terminology/kenya_core_maps.py) name concepts by display, so the
+    code always comes from the package, and a display that is missing or shared
+    by two concepts fails loudly instead of picking a neighbour."""
+    url, _version, concepts = codesystem(cs_id)
+    matches = [code for code, shown in concepts if shown == display]
+    if len(matches) != 1:
+        raise KeyError(f"{len(matches)} concepts in {url} are displayed {display!r}")
+    return {"system": url, "code": matches[0], "display": display}
+
+
 def _values(node, key):
     """Values of `key` on a node, expanding a choice element (`value[x]`)."""
     if not isinstance(node, dict):

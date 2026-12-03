@@ -43,7 +43,22 @@
         },
         "dosageInstruction": [
           {
-            "text": "20 mg Oral Once daily 28 days"
+            "text": "20 mg Oral Once daily 28 days",
+            "route": {
+              "coding": [
+                {
+                  "system": "https://fhir.dha.go.ke/terminology/CodeSystem/route-of-administration-cs",
+                  "code": "RT10025",
+                  "display": "Oral"
+                },
+                {
+                  "system": "urn:citramac:codesystem:medication-route",
+                  "code": "ORAL",
+                  "display": "Oral"
+                }
+              ],
+              "text": "Oral"
+            }
           }
         ]
       }

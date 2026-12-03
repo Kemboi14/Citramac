@@ -2163,3 +2163,38 @@ On the owner's request: staff can tell the CITRAMAC team, honestly, what it is l
 
 Product feedback, not patient data: no FHIR resource, no `EpisodeOfCare` hook. No spreadsheet export
 (the free text could hold client details). Reversibility: cheap. Additive.
+
+### 2026-12-02 — the wip branches' terminology brought into master: Kenya Core maps, LOINC module
+
+On the owner's instruction ("I want all in master"), after the five `wip/agent-*` branches were merged
+into master's history and deleted. Everything else on them was already in master in its later form
+(ICD-11 import, psychotherapy chat, registration emergency arrival, Kenya Core drug and allergy coding,
+regulator lists). Two pieces were not, and are now ported onto today's code:
+
+1. **Local → Kenya Core maps** (`dha_interop/terminology/kenya_core_maps.py`). Each concept is named by
+   its display and its code read from the vendored Kenya Core 1.0.0 package
+   (`kenya_core.codesystem_coding_by_display`, which fails on a missing or shared display):
+   - Medication route → `route-of-administration-cs` (Oral, IM, IV, SC, SL). Emitted in
+     `MedicationRequest.dosageInstruction.route` beside the local `medication-route` code, only when
+     the stored route text is a known route; the text is kept. Kenya Core has no MedicationRequest
+     profile, so this is base R4.
+   - Allergy severity ANAPHYLAXIS → `manifestation-cs` ANAPHYLAXIS, emitted as
+     `AllergyIntolerance.reaction.manifestation` in the record copy, with the recorded reaction as its
+     text. MILD / MODERATE / SEVERE are not emitted (R4 needs a manifestation beside a severity, and
+     the free-text reaction is not coded).
+   - Regulators → `kenya-regulatory-body`, with `licensing_body_extension()` for
+     `Practitioner.qualification`. Practitioner is not emitted yet (2026-11-05), so nothing uses it.
+     NACADA and Other have no Kenya Core concept and stay local.
+2. **LOINC module** (`dha_interop/terminology/loinc.py`, `LOINC.md`): 46 codes (PHQ-9, GAD-7, AUDIT,
+   AUDIT-C, DAST-10, PCL-5, C-SSRS screener, EPDS, MDQ, vital signs, glucose, document types, alcohol
+   and drug-use history, the lab catalogue), each confirmed by `CodeSystem/$lookup` on HL7's
+   tx.fhir.org: first 2026-11-09, again in full 2026-12-02 (same displays, all ACTIVE, LOINC 2.83).
+   The five `dha_interop 0003` stub codes are still "Unknown code" and stay listed as unconfirmed;
+   34789-8 is deprecated and listed as do-not-use. **Nothing emits these codes yet**: using one in a
+   resource is a per-resource mapping decision (§7), recorded here when made. This does not replace
+   the 2026-11-30 wait for the licensed LOINC Table File.
+
+Examples: `medication-routine-national-product` now carries the coded route; new
+`allergy-edge-anaphylaxis`. HL7's validator passes both; `test_terminology.py` checks every mapped
+display against the package, LOINC's check digit, the route and manifestation output, and R4 validity.
+Reversibility: cheap. Codings are added beside local ones; no record or signed document changes.
