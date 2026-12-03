@@ -193,25 +193,31 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setAccessToken(access);
   }, []);
 
-  const logout = useCallback(async () => {
+  const logout = useCallback(() => {
     // A deliberate sign-out is not a timeout: no "you were signed out"
     // message even if the logout call itself finds the session expired.
+    // The screen signs out at once; the server call finishes in the background.
+    // Its response carries Clear-Site-Data "cache", and the browser holds that
+    // response until the cache is cleared — awaiting it left the page signed
+    // in until a refresh.
     loggingOutRef.current = true;
-    try {
-      if (accessToken) {
-        try {
-          await authApi.logout(accessToken);
-        } catch (error) {
-          if (!(error instanceof ApiError)) throw error;
-        }
-      }
-    } finally {
-      loggingOutRef.current = false;
-    }
+    const token = accessToken;
     setResumeAfterSignIn(null);
     setAccessToken(null);
     setProfile(null);
     setWorkingBranch("");
+    if (token) {
+      authApi
+        .logout(token)
+        .catch((error) => {
+          if (!(error instanceof ApiError)) console.error("Sign-out request failed", error);
+        })
+        .finally(() => {
+          loggingOutRef.current = false;
+        });
+    } else {
+      loggingOutRef.current = false;
+    }
   }, [accessToken]);
 
   const claims = useMemo(

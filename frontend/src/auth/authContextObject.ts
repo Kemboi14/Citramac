@@ -23,7 +23,7 @@ export interface AuthContextValue {
     noOrganization?: boolean,
   ) => Promise<LoginOutcome>;
   loginVerifyOtp: (otpToken: string, otp: string) => Promise<void>;
-  logout: () => Promise<void>;
+  logout: () => void;
   /** Current user's uploaded profile picture, if any — null until fetched
    * or if never set. Not carried on the JWT (avatars can change without a
    * re-login), see `apps.accounts.views.MyProfileView`. */
