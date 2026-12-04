@@ -22,12 +22,12 @@ import { ThemeProvider } from "./theme/useTheme.ts";
 import { ThemeUserSync } from "./theme/ThemeUserSync.tsx";
 import { applyCachedPlatformTheme, setPlatformTheme } from "./theme/runtimeTheme.ts";
 import { GlobalTooltips } from "./components/Tooltip";
-import { getPlatformBranding } from "./lib/brandingApi.ts";
+import { loadPlatformBranding } from "./lib/brandingApi.ts";
 
 // Paint the last-known platform theme before the first render, then refresh
 // it — the branding endpoint is public, so this also themes the login screens.
 applyCachedPlatformTheme();
-getPlatformBranding()
+loadPlatformBranding()
   .then((b) => setPlatformTheme(b.theme_overrides))
   .catch(() => {
     // Best-effort — the cached (or stock) palette stays in place.

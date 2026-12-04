@@ -18,7 +18,7 @@ import { groupContainsActive, itemMatches } from "./navMatch";
 import { TOPBAR_ICON_BUTTON } from "./brandTopbar";
 import { ProfileCompletionBanner } from "./ProfileCompletionBanner";
 import { SubscriptionBanner } from "./SubscriptionBanner";
-import { getPlatformBranding } from "../lib/brandingApi";
+import { loadPlatformBranding } from "../lib/brandingApi";
 import { getOrganizationTheme } from "../lib/themeApi";
 import {
   applyCachedOrganizationTheme,
@@ -219,8 +219,9 @@ export function AppShell({
   useEffect(() => {
     // Platform theme is the baseline for every user, including Super Admin
     // (who has no organization to further theme); main.tsx already applied
-    // it at boot, this refreshes it alongside the sidebar logo.
-    getPlatformBranding()
+    // it at boot. This reuses that same request (no second one) for the sidebar
+    // logo, so the logo is usually there on the first paint.
+    loadPlatformBranding()
       .then((b) => {
         // The platform console shows the platform icon when one is set.
         setLogoUrl((current) => current ?? ((usePlatformIcon && b.icon) || b.logo));

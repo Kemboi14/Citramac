@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import type { LoginOutcome } from "../AuthContext";
 import type { TenantBranding } from "../../lib/authApi";
 import { ApiError } from "../../lib/apiClient";
-import { getPlatformBranding } from "../../lib/brandingApi";
+import { cachedPlatformLogo, loadPlatformBranding } from "../../lib/brandingApi";
 import { AuthButton, PasswordField, SecureFooter } from "./AuthCard";
 import { ArrowRightIcon, BuildingIcon, LockIcon, MailIcon } from "./icons";
 import { isHexColor, readableOn } from "../../theme/themeTokens";
@@ -61,13 +61,13 @@ export function TenantLoginStep({
   const [remember, setRemember] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
-  const [platformLogo, setPlatformLogo] = useState<string | null>(null);
+  const [platformLogo, setPlatformLogo] = useState<string | null>(cachedPlatformLogo);
 
   useEffect(() => {
     if (tenant) return;
-    getPlatformBranding()
+    loadPlatformBranding()
       .then((b) => setPlatformLogo(b.logo))
-      .catch(() => setPlatformLogo(null));
+      .catch((error: unknown) => console.warn("Platform logo could not be loaded:", error));
   }, [tenant]);
 
   const branding = tenant ?? { ...PLATFORM_BRANDING, logo_url: platformLogo ?? "" };

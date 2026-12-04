@@ -6,7 +6,7 @@ import {
   listShaRemittances,
   type ShaRemittanceStatement,
 } from "../../../lib/claimsApi";
-import { getMyProfile, type MyProfile } from "../../../lib/myProfileApi";
+import { useAuth } from "../../../auth/useAuth";
 import { RawJson } from "../record/billing/parts";
 import { formatDateTime } from "../shared/format";
 import { BTN_GHOST, BTN_SM, INPUT } from "../shared/styles";
@@ -20,12 +20,16 @@ import { Callout, Card, ErrorNote, Field, Tag } from "../shared/ui";
 
 export function ShaRemittances({ accessToken }: { accessToken: string }) {
   const [statements, setStatements] = useState<ShaRemittanceStatement[] | null>(null);
-  const [branches, setBranches] = useState<MyProfile["branches"]>([]);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [form, setForm] = useState({ branch: "", bankReference: "" });
   const { rows: pageStatements, pager } = usePaged(statements ?? []);
+  // Your branches come from the profile loaded at sign-in (useAuth), not a second request.
+  // With only one, it is chosen for you.
+  const { profile } = useAuth();
+  const branches = profile?.branches ?? [];
+  const branch = form.branch || (branches.length === 1 ? branches[0].id : "");
 
   useEffect(() => {
     let cancelled = false;
@@ -39,18 +43,6 @@ export function ShaRemittances({ accessToken }: { accessToken: string }) {
               ? err.message
               : "SHA remittance statements could not be loaded.",
           ),
-      );
-    getMyProfile(accessToken)
-      .then((profile) => {
-        if (cancelled) return;
-        setBranches(profile.branches);
-        if (profile.branches.length === 1)
-          setForm((f) => ({ ...f, branch: profile.branches[0].id }));
-      })
-      .catch(
-        (err) =>
-          !cancelled &&
-          setError(err instanceof ApiError ? err.message : "Your branches could not be loaded."),
       );
     return () => {
       cancelled = true;
@@ -75,7 +67,7 @@ export function ShaRemittances({ accessToken }: { accessToken: string }) {
             setError(null);
             try {
               const statement = await fetchShaRemittance(accessToken, {
-                branch: form.branch,
+                branch,
                 bank_reference: form.bankReference.trim() || undefined,
               });
               setStatements((list) => [statement, ...(list ?? [])]);
@@ -94,7 +86,7 @@ export function ShaRemittances({ accessToken }: { accessToken: string }) {
               id="remit-branch"
               className={INPUT}
               required
-              value={form.branch}
+              value={branch}
               onChange={(e) => setForm((f) => ({ ...f, branch: e.target.value }))}
             >
               <option value="">Choose the branch…</option>
@@ -121,7 +113,7 @@ export function ShaRemittances({ accessToken }: { accessToken: string }) {
           <button
             type="submit"
             className={`${BTN_GHOST} ${BTN_SM} mb-[22px]`}
-            disabled={busy || !form.branch}
+            disabled={busy || !branch}
           >
             {busy ? "Fetching…" : "Fetch from SHA"}
           </button>

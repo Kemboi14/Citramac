@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { tenantDiscovery, type TenantBranding } from "../../lib/authApi";
 import { ApiError } from "../../lib/apiClient";
-import { getPlatformBranding } from "../../lib/brandingApi";
+import { cachedPlatformLogo, loadPlatformBranding } from "../../lib/brandingApi";
 import { AuthButton, AuthField, SecureFooter } from "./AuthCard";
 import { AlertTriangleIcon, ArrowRightIcon, MailIcon } from "./icons";
 
@@ -34,16 +34,19 @@ export function TenantDiscoveryStep({
   const [fieldError, setFieldError] = useState<string | null>(null);
   const [notFound, setNotFound] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
-  const [platformLogo, setPlatformLogo] = useState<string | null>(null);
+  const [platformLogo, setPlatformLogo] = useState<string | null>(cachedPlatformLogo);
 
   useEffect(() => {
     let cancelled = false;
-    getPlatformBranding()
+    loadPlatformBranding()
       .then(({ logo }) => {
         if (!cancelled) setPlatformLogo(logo);
       })
-      .catch(() => {
+      .catch((error: unknown) => {
         // The logo is optional; email discovery must remain available if branding can't load.
+        // Say why it is missing, though — a blocked request (e.g. an origin the API doesn't allow)
+        // otherwise leaves no trace.
+        console.warn("Platform logo could not be loaded:", error);
       });
     return () => {
       cancelled = true;
