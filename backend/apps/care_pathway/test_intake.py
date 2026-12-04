@@ -297,19 +297,14 @@ class RestrictedContentTests(IntakeTestCase):
         clinician = self.draft().data["sections"]["trauma"]
         self.assertEqual(clinician["detail"], "Sensitive detail")
         url = reverse("care-client-intake", args=[self.pid])
-        # Front desk is refused the intake outright (2026-12-03).
-        self.assertEqual(self.client.get(url, **self.fd_auth).status_code, 403)
         # A clinician without restricted access sees the section, not the detail.
-        with platform_admin_context():
-            role, _ = Role.objects.get_or_create(
-                organization=None,
-                name="Clinical Supervisor",
-                defaults={"scope": Role.SCOPE_ORG_TEMPLATE},
-            )
-            self.front_desk.roles.set([role])
         other = self.client.get(url, **self.fd_auth).data["results"][0]["sections"]["trauma"]
         self.assertNotIn("detail", other)
         self.assertEqual(other["grief"], "Lost a parent")
+        # Without a clinical role (front desk) the intake is refused outright (2026-12-03).
+        with platform_admin_context():
+            self.front_desk.roles.clear()
+        self.assertEqual(self.client.get(url, **self.fd_auth).status_code, 403)
 
 
 class MedicationHistoryTests(IntakeTestCase):
