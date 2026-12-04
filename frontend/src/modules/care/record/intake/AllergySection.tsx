@@ -45,6 +45,7 @@ export function AllergySection({
     allergy_type: "ALLERGY" as AllergyType,
     reaction: "",
     severity: "UNKNOWN",
+    criticality: "",
   });
   const [removing, setRemoving] = useState<string | null>(null);
 
@@ -177,6 +178,7 @@ export function AllergySection({
                   <th className={TH}>Type</th>
                   <th className={TH}>Reaction</th>
                   <th className={TH}>Severity</th>
+                  <th className={TH}>Criticality</th>
                   <th className={TH}>Status</th>
                   <th className={TH}>
                     <span className="sr-only">Actions</span>
@@ -186,7 +188,7 @@ export function AllergySection({
               <tbody>
                 {data.records.length === 0 && (
                   <tr>
-                    <td className={TD} colSpan={6}>
+                    <td className={TD} colSpan={7}>
                       No reactions recorded yet — add one below.
                     </td>
                   </tr>
@@ -249,6 +251,21 @@ export function AllergySection({
                             <option value={r.severity}>{r.severity} (as recorded)</option>
                           )}
                         {vs.options("allergy-severity").map((o) => (
+                          <option key={o.code} value={o.code}>
+                            {o.display}
+                          </option>
+                        ))}
+                      </select>
+                    </td>
+                    <td className={TD}>
+                      <select
+                        className={CELL_INPUT}
+                        aria-label={`Criticality of ${r.substance}`}
+                        value={r.criticality}
+                        onChange={(e) => e.target.value && edit(r, { criticality: e.target.value })}
+                      >
+                        {!r.criticality && <option value="">Not set — choose</option>}
+                        {vs.options("allergy-criticality").map((o) => (
                           <option key={o.code} value={o.code}>
                             {o.display}
                           </option>
@@ -330,7 +347,7 @@ export function AllergySection({
               </tbody>
             </table>
           </div>
-          <div className="grid grid-cols-1 gap-2 sm:grid-cols-[1.4fr_1fr_1fr_1fr_auto]">
+          <div className="grid grid-cols-1 gap-2 sm:grid-cols-[1.4fr_1fr_1fr_1fr_1fr_auto]">
             <div className="flex flex-col gap-1">
               <input
                 className={INPUT}
@@ -385,10 +402,23 @@ export function AllergySection({
                 </option>
               ))}
             </select>
+            <select
+              className={INPUT}
+              aria-label="New reaction criticality"
+              value={draft.criticality}
+              onChange={(e) => setDraft((d) => ({ ...d, criticality: e.target.value }))}
+            >
+              <option value="">Criticality — choose</option>
+              {vs.options("allergy-criticality").map((o) => (
+                <option key={o.code} value={o.code}>
+                  {o.display}
+                </option>
+              ))}
+            </select>
             <button
               type="button"
               className={BTN}
-              disabled={!draft.substance.trim()}
+              disabled={!draft.substance.trim() || !draft.criticality}
               onClick={() =>
                 void run(async (token) => {
                   const next = await addIntakeAllergy(token, patientId, {
@@ -402,6 +432,7 @@ export function AllergySection({
                     allergy_type: "ALLERGY",
                     reaction: "",
                     severity: "UNKNOWN",
+                    criticality: "",
                   });
                   return next;
                 })
@@ -415,7 +446,8 @@ export function AllergySection({
             match it by code as well as by name. A drug class (e.g. sulfonamides) has no ingredient
             code and stays as text. <strong>Allergy</strong> (immune reaction) hard-stops
             prescribing. <strong>Intolerance</strong> and <strong>ADR</strong> (e.g. dystonia on
-            haloperidol) warn but do not block.
+            haloperidol) warn but do not block. <strong>Criticality</strong> is your judgement of
+            the risk of a future serious reaction, separate from how severe the last one was.
           </Callout>
         </>
       )}

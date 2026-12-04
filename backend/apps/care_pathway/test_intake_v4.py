@@ -136,15 +136,25 @@ class AllergyV4Tests(IntakeV4TestCase):
         return self.post("care-prescribing-checks", {"drug": drug}).data
 
     def add(self, **body):
-        return self.post("care-client-allergy", {"substance": "Penicillin", **body})
+        return self.post(
+            "care-client-allergy", {"substance": "Penicillin", "criticality": "high", **body}
+        )
 
     def test_true_allergy_blocks_and_intolerance_or_adr_only_warn(self):
         self.assertEqual(self.add(allergy_type="ALLERGY", severity="ANAPHYLAXIS").status_code, 201)
         self.post(
             "care-client-allergy",
-            {"substance": "Haloperidol", "allergy_type": "ADR", "reaction": "Dystonia"},
+            {
+                "substance": "Haloperidol",
+                "allergy_type": "ADR",
+                "reaction": "Dystonia",
+                "criticality": "low",
+            },
         )
-        self.post("care-client-allergy", {"substance": "Codeine", "allergy_type": "INTOLERANCE"})
+        self.post(
+            "care-client-allergy",
+            {"substance": "Codeine", "allergy_type": "INTOLERANCE", "criticality": "low"},
+        )
         self.assertTrue(self.check("Penicillin V")["blocking"])
         for drug in ("Haloperidol", "Codeine"):
             result = self.check(drug)
@@ -155,6 +165,33 @@ class AllergyV4Tests(IntakeV4TestCase):
         self.assertEqual(self.add(allergy_type="RASH").status_code, 400)
         self.assertEqual(self.add(severity="Terrible").status_code, 400)
         self.assertEqual(self.post("care-client-allergy", {"substance": " "}).status_code, 400)
+
+    def test_criticality_is_required_on_a_new_record_and_never_cleared(self):
+        missing = self.post("care-client-allergy", {"substance": "Penicillin"})
+        self.assertEqual(missing.status_code, 400)
+        self.assertIn("criticality", missing.data)
+        self.assertEqual(self.add(criticality="severe").status_code, 400)
+        record = self.add(criticality="unable-to-assess").data["records"][0]
+        self.assertEqual(record["criticality"], "unable-to-assess")
+        url = reverse("care-allergy-verify", args=[record["id"]])
+        changed = self.client.patch(url, {"criticality": "high"}, format="json", **self.auth)
+        self.assertEqual(changed.data["records"][0]["criticality"], "high")
+        cleared = self.client.patch(url, {"criticality": ""}, format="json", **self.auth)
+        self.assertEqual(cleared.status_code, 400)
+        # Editing something else leaves an unset criticality alone (client-reported rows).
+        with platform_admin_context():
+            reported = AllergyRecord.objects.create(
+                organization=self.org,
+                patient=self.patient(),
+                substance="Sulfa",
+                verification_status="UNCONFIRMED",
+                source="REGISTRATION",
+            )
+        other = reverse("care-allergy-verify", args=[reported.pk])
+        self.assertEqual(
+            self.client.patch(other, {"reaction": "Rash"}, format="json", **self.auth).status_code,
+            200,
+        )
 
     def test_remove_resolves_or_refutes_and_never_deletes(self):
         records = self.add().data["records"]

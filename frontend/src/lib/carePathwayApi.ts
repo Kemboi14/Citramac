@@ -2424,6 +2424,8 @@ export interface IntakeAllergyRecord {
   allergy_type: AllergyType;
   /** `allergy-severity` code (older rows may hold free text). */
   severity: string;
+  /** `allergy-criticality` code (HL7 low | high | unable-to-assess); "" when not yet set. */
+  criticality: string;
   clinical_status: "ACTIVE" | "RESOLVED";
   verification_status: "UNCONFIRMED" | "CONFIRMED" | "REFUTED";
   source: string;
@@ -2466,6 +2468,8 @@ export function addIntakeAllergy(
     reaction?: string;
     allergy_type: AllergyType;
     severity?: string;
+    /** Required: the clinician's judgement of the risk of a future serious reaction. */
+    criticality: string;
   },
 ) {
   return apiRequest<IntakeAllergy>(`/care/clients/${patientId}/allergy/`, {
@@ -2482,7 +2486,7 @@ export function updateAllergyRecord(
   body: Partial<
     Pick<
       IntakeAllergyRecord,
-      "substance" | "substance_code" | "reaction" | "allergy_type" | "severity"
+      "substance" | "substance_code" | "reaction" | "allergy_type" | "severity" | "criticality"
     >
   > & {
     status?: "ACTIVE" | "RESOLVED" | "REFUTED";

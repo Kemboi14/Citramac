@@ -525,6 +525,11 @@ class AllergyRecord(TenantScopedModel):
       MODERATE / SEVERE map to reaction.severity; ANAPHYLAXIS is a manifestation,
       not a severity — VERIFY its SNOMED CT code with the terminology server
       before export; UNKNOWN maps to no severity.
+    - `criticality` → AllergyIntolerance.criticality, a code of HL7's
+      allergy-intolerance-criticality (low | high | unable-to-assess, read from
+      hl7.fhir.r4.core 4.0.1), served as `allergy-criticality`. Required when a
+      clinician records an allergy (guide.md 2026-12-04); blank on client-reported
+      and earlier rows until a clinician sets it. Never derived from severity.
     """
 
     TYPE_CHOICES = [
@@ -561,6 +566,7 @@ class AllergyRecord(TenantScopedModel):
     )
     reaction = models.CharField(max_length=255, blank=True)
     severity = models.CharField(max_length=32, blank=True)
+    criticality = models.CharField(max_length=20, blank=True)
     noted_at = models.DateTimeField(default=timezone.now)
     verification_status = models.CharField(
         max_length=12, choices=VERIFICATION_CHOICES, default="CONFIRMED"

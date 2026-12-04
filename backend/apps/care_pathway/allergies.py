@@ -17,7 +17,7 @@ from apps.dha_interop.models import NationalDrugIndex
 
 from .models import LocalConcept
 
-EDITABLE = ("substance", "reaction", "allergy_type", "severity")
+EDITABLE = ("substance", "reaction", "allergy_type", "severity", "criticality")
 # substance_code (a Kenya Core ingredient) is set or cleared alongside these.
 
 
@@ -46,6 +46,7 @@ def payload(patient):
                 "reaction": a.reaction,
                 "allergy_type": a.allergy_type,
                 "severity": a.severity,
+                "criticality": a.criticality,
                 "clinical_status": a.clinical_status,
                 "verification_status": a.verification_status,
                 "source": a.source,
@@ -96,6 +97,19 @@ def _clean(data, partial):
             raise ValidationError({"allergy_type": "Choose allergy, intolerance or ADR."})
     if cleaned.get("severity"):
         _check_code("allergy-severity", cleaned["severity"], "severity", "Choose the severity.")
+    # Criticality is the clinician's judgement of the risk of a future serious
+    # reaction. Required on a new record; it can be changed but never cleared.
+    if not partial or "criticality" in cleaned:
+        if not cleaned.get("criticality"):
+            raise ValidationError(
+                {"criticality": "Choose the criticality: low, high or unable to assess."}
+            )
+        _check_code(
+            "allergy-criticality",
+            cleaned["criticality"],
+            "criticality",
+            "Choose the criticality: low, high or unable to assess.",
+        )
     return cleaned
 
 

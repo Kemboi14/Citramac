@@ -111,7 +111,9 @@ class DrugCodingApiTests(PharmacyFixture, APITestCase):
 
     def test_an_allergy_is_coded_by_ingredient_only(self):
         with platform_admin_context():
-            allergies.add_record(self.patient, self.clinician, {"substance_code": "AC11351"})
+            allergies.add_record(
+                self.patient, self.clinician, {"substance_code": "AC11351", "criticality": "high"}
+            )
             record = AllergyRecord.objects.get(patient=self.patient)
             self.assertEqual(
                 (record.substance, record.substance_code_id), ("Fluoxetine", "AC11351")
