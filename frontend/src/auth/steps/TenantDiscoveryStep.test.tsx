@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { TenantDiscoveryStep } from "./TenantDiscoveryStep";
+import { resetPlatformBrandingCache } from "../../lib/brandingApi";
 
 function renderStep() {
   const onSuccess = vi.fn();
@@ -16,6 +17,7 @@ function renderStep() {
 describe("TenantDiscoveryStep", () => {
   afterEach(() => {
     vi.unstubAllGlobals();
+    resetPlatformBrandingCache();
   });
 
   it("shows the not-found state and never calls onSuccess for a genuinely unknown email", async () => {
