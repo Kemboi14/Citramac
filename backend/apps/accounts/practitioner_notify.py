@@ -206,6 +206,15 @@ def _expiry_notice(cred, kind, label, expires_on, stage, days, key_part=None):
         own = [f"Your {label} is valid until {end}."]
     own.append("Once it is renewed, record the new number, dates and document in your profile.")
     key = f"practitioner-expiry:{cred.pk}:{key_part or kind}:{expires_on}:{stage}"
+    # Reminders go by email and SMS as well as in-app (owner, 2026-12-04). Workforce
+    # data only: the staff member's own credential, never a client.
+    if stage == "EXPIRED":
+        own_sms = f"CITRAMAC: your {label} expired {end}. Record the renewal in your profile."
+        staff_sms = f"CITRAMAC: {who}'s {label} expired {end}."
+    else:
+        own_sms = f"CITRAMAC: your {label} expires {end}. Record the renewal in your profile."
+        staff_sms = f"CITRAMAC: {who}'s {label} expires {end}."
+    staff_body = f"{who}'s {label} {'expired' if stage == 'EXPIRED' else 'is valid until'} {end}."
     notify(
         [user],
         category=CATEGORY,
@@ -216,16 +225,19 @@ def _expiry_notice(cred, kind, label, expires_on, stage, days, key_part=None):
         dedupe_key=key,
         organization_id=cred.organization_id,
         email=_email(own_title, own, profile_link(user), "Update my profile"),
+        sms_text=own_sms,
     )
     notify(
         reviewers(cred.organization_id, exclude=user),
         category=CATEGORY,
         severity=severity,
         title=staff_title,
-        body=f"{who}'s {label} {'expired' if stage == 'EXPIRED' else 'is valid until'} {end}.",
+        body=staff_body,
         link=review_link(user),
         dedupe_key=key,
         organization_id=cred.organization_id,
+        email=_email(staff_title, [staff_body], review_link(user), "Open their profile"),
+        sms_text=staff_sms,
     )
 
 

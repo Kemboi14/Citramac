@@ -324,4 +324,12 @@ def send_platform_digest(policy, today):
                 "action_label": "Open Subscriptions & Billing",
             },
         ),
+        # By SMS too, only on a day something needs acting on (owner, 2026-12-04:
+        # reminders by email and SMS "where necessary"), not for every upcoming renewal.
+        sms_text=(
+            f"CITRAMAC: {in_grace} tenant(s) in grace, {expired} expired, "
+            f"{undelivered} notice(s) undelivered. See Subscriptions & Billing."
+            if (in_grace or expired or undelivered)
+            else None
+        ),
     )

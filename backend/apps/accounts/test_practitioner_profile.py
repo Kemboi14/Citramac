@@ -27,7 +27,7 @@ from apps.accounts.models import (
     User,
 )
 from apps.accounts.tokens import issue_tokens
-from apps.notifications.models import Notification
+from apps.notifications.models import Notification, NotificationDelivery
 from apps.sysadmin_audit.models import AuditLogEntry
 from apps.tenancy.context import clear_tenant_context, platform_admin_context, set_tenant_context
 from apps.tenancy.models import Branch, Organization
@@ -654,6 +654,24 @@ class ReminderTests(ProfileTestCase):
         with platform_admin_context():
             practitioner_notify.remind_all(today + timedelta(days=26))
         self.assertTrue([n for n in self.notices(self.nurse) if "expired" in n.title])
+
+    @override_settings(PRACTITIONER_LICENCE_REMINDER_DAYS=[60, 30, 7, 0])
+    def test_expiry_reminders_go_by_email_and_sms(self):
+        today = timezone.localdate()
+        with platform_admin_context():
+            for user, phone in ((self.nurse, "+254700000011"), (self.admin, "+254700000012")):
+                user.phone = phone
+                user.save(update_fields=["phone"])
+            self.licence_on_file(self.nurse, today + timedelta(days=25))
+            practitioner_notify.remind_all(today)
+            sent = set(
+                NotificationDelivery.objects.filter(
+                    dedupe_key__startswith="practitioner-expiry:"
+                ).values_list("channel", "address")
+            )
+        for user in (self.nurse, self.admin):
+            self.assertIn(("EMAIL", user.email), sent)
+            self.assertIn(("SMS", user.phone), sent)
 
 
 class OrganisationSetupTests(ProfileTestCase):

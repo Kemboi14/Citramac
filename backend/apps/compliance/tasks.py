@@ -11,7 +11,9 @@ def remind_breach_notification_deadlines():
     per track and stage, so re-runs never repeat a reminder."""
     from datetime import timedelta
 
-    from apps.notifications.dispatch import notify, org_admins, platform_admins
+    from django.conf import settings
+
+    from apps.notifications.dispatch import EmailContent, notify, org_admins, platform_admins
     from apps.notifications.models import Notification
     from apps.tenancy.context import platform_admin_context
 
@@ -27,17 +29,38 @@ def remind_breach_notification_deadlines():
         for track in tracks:
             overdue = track.due_at <= now
             incident = track.incident
+            state = "OVERDUE" if overdue else "Due soon"
+            title = (
+                f"{state}: breach notification to {track.get_track_display()} — "
+                f"{incident.reference}"
+            )
+            deadline = f"{timezone.localtime(track.due_at):%Y-%m-%d %H:%M}"
+            link = "/org-admin/breach-incidents"
+            url = f"{settings.FRONTEND_URL.rstrip('/')}{link}"
+            # Email and SMS as well as in-app (owner, 2026-12-04). The incident
+            # reference, track and deadline only — never what the breach involved.
             sent += notify(
                 org_admins(incident.organization_id) + platform_admins(),
                 category=Notification.CATEGORY_SYSTEM,
                 severity=Notification.SEVERITY_CRITICAL,
-                title=(
-                    f"{'OVERDUE' if overdue else 'Due soon'}: breach notification to "
-                    f"{track.get_track_display()} — {incident.reference}"
-                ),
-                body=f"Deadline {timezone.localtime(track.due_at):%Y-%m-%d %H:%M}.",
+                title=title,
+                body=f"Deadline {deadline}.",
                 dedupe_key=f"breach-track:{track.id}:{'overdue' if overdue else 'soon'}",
                 organization_id=incident.organization_id,
-                link="/org-admin/breach-incidents",
+                link=link,
+                email=EmailContent(
+                    subject=f"CITRAMAC: {title}",
+                    body_text=f"Deadline {deadline}.\n\n{url}",
+                    context={
+                        "heading": title,
+                        "paragraphs": [f"Deadline {deadline}."],
+                        "action_url": url,
+                        "action_label": "Open breach incidents",
+                    },
+                ),
+                sms_text=(
+                    f"CITRAMAC: {state} — breach notification to "
+                    f"{track.get_track_display()} for {incident.reference}, deadline {deadline}."
+                ),
             )
     return sent
