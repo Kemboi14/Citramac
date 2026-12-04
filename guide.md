@@ -2474,3 +2474,22 @@ requests; chose supervision-only over a second full clinical supervisor):
 
 Not clinical data capture; no FHIR change. Reversibility: cheap. Reversing removes only the new
 copies nobody holds.
+
+### 2026-12-04 — allergy criticality captured
+
+This closes the 2026-11-30 open item "Kenya Core's AllergyIntolerance profile also needs
+`criticality`, which is not captured".
+
+1. **Captured by the clinician.** `AllergyRecord.criticality` (`client_registry 0033`) holds a code of
+   HL7's `allergy-intolerance-criticality` (low / high / unable-to-assess, read from
+   `hl7.fhir.r4.core` 4.0.1). It is served as `allergy-criticality` (`care_pathway 0080`) and chosen
+   on the intake allergy record. A new record needs one. It can be changed but never cleared.
+2. **Never inferred.** It is not derived from severity. Client-reported allergies (registration,
+   triage) and earlier rows stay blank, shown as "Not set — choose", until a clinician sets it.
+3. **FHIR.** The record-copy `AllergyIntolerance` carries `criticality` when set and omits it
+   otherwise. It is still emitted as base R4, not against Kenya Core's AllergyIntolerance profile,
+   because that profile also needs `category` (not captured), a coded substance, and a `type` (ADR
+   has none), and it binds `clinicalStatus` to a condition code system. The allergy examples carry
+   criticality, and CI's conformance step checks them. Not sent to the SHR (2026-10-23).
+
+Reversibility: cheap. One added field. No signed record changes.

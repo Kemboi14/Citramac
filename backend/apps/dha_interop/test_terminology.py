@@ -115,7 +115,7 @@ class DosageRouteTests(TestCase):
 
 
 class AllergyManifestationExportTests(PharmacyFixture, TestCase):
-    def _export_allergy(self, severity, reaction=""):
+    def _export_allergy(self, severity, reaction="", criticality=""):
         from apps.compliance.export import _fhir_bundle
 
         with platform_admin_context():
@@ -127,6 +127,7 @@ class AllergyManifestationExportTests(PharmacyFixture, TestCase):
                 allergy_type="ALLERGY",
                 severity=severity,
                 reaction=reaction,
+                criticality=criticality,
             )
             bundle = _fhir_bundle(self.patient)
         validate_bundle(bundle)
@@ -144,6 +145,12 @@ class AllergyManifestationExportTests(PharmacyFixture, TestCase):
 
     def test_other_severities_emit_no_reaction(self):
         self.assertNotIn("reaction", self._export_allergy("SEVERE", "Rash"))
+
+    def test_criticality_is_emitted_as_chosen(self):
+        self.assertEqual(self._export_allergy("MILD", criticality="high")["criticality"], "high")
+
+    def test_criticality_is_never_derived_from_severity(self):
+        self.assertNotIn("criticality", self._export_allergy("ANAPHYLAXIS"))
 
 
 class FhirR4ConformanceTerminologyExamplesTests(SimpleTestCase):

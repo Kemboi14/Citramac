@@ -94,8 +94,9 @@ def _fhir_bundle(patient):
             ),
             patient=Reference(reference=patient_ref),
             # Coded by Kenya Core ingredient when a clinician has coded it; text only
-            # otherwise. Base R4: Kenya Core's AllergyIntolerance profile also needs
-            # criticality, which is not captured.
+            # otherwise. Base R4, not Kenya Core's AllergyIntolerance profile: that
+            # profile also needs category (not captured), a coded substance, a type
+            # (ADR has none) and binds clinicalStatus to a condition code system.
             code=(
                 CodeableConcept(
                     coding=[drug_coding(allergy.substance_code)], text=allergy.substance
@@ -103,6 +104,9 @@ def _fhir_bundle(patient):
                 if allergy.substance_code_id
                 else CodeableConcept(text=allergy.substance)
             ),
+            # HL7 allergy-intolerance-criticality, as the clinician chose it; absent
+            # when not yet set (client-reported and earlier rows).
+            criticality=allergy.criticality or None,
             recordedDate=allergy.noted_at.isoformat(),
             reaction=_allergy_reaction(allergy),
         )

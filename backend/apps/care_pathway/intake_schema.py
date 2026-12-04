@@ -378,6 +378,16 @@ _CODED_OPTIONS = {
             ("ADR", "Adverse drug reaction (ADR)"),
         ],
     ),
+    # AllergyIntolerance.criticality: HL7 allergy-intolerance-criticality, read from
+    # hl7.fhir.r4.core 4.0.1 (CodeSystem-allergy-intolerance-criticality.json).
+    "allergy-criticality": (
+        "Allergy criticality (risk of a future serious reaction)",
+        [
+            ("low", "Low Risk"),
+            ("high", "High Risk"),
+            ("unable-to-assess", "Unable to Assess Risk"),
+        ],
+    ),
 }
 
 # MSE domains: key → (label, valueset id or None for free text). Stored in

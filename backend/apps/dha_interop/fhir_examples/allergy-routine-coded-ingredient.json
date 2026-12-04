@@ -41,6 +41,7 @@
             }
           ]
         },
+        "criticality": "low",
         "code": {
           "coding": [
             {
