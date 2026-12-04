@@ -476,32 +476,29 @@ class NotificationDeliveryTests(TestCase):
         self.assertIn("SMTP down", email.last_error)
 
 
-class EmailTemplateBrandingTests(SimpleTestCase):
-    def test_all_branded_emails_show_tagline_below_header(self):
-        templates = [
-            "notifications/emails/invite_email.html",
-            "notifications/emails/otp_email.html",
-            "notifications/emails/notice_email.html",
-            "notifications/emails/nacada_report_email.html",
-            "notifications/emails/risk_alert_email.html",
-        ]
+EMAIL_TEMPLATES = [
+    "notifications/emails/invite_email.html",
+    "notifications/emails/otp_email.html",
+    "notifications/emails/notice_email.html",
+    "notifications/emails/nacada_report_email.html",
+    "notifications/emails/risk_alert_email.html",
+]
 
-        for template in templates:
+
+class EmailTemplateBrandingTests(SimpleTestCase):
+    def test_every_email_has_the_mfa_header_tagline_and_footer(self):
+        for template in EMAIL_TEMPLATES:
             with self.subTest(template=template):
                 rendered = render_to_string(template)
                 tagline_position = rendered.index("Mental Health Care Done Right")
                 name = rendered.index(">CITRAMAC")
                 self.assertGreater(tagline_position, name)
-                if template in (
-                    "notifications/emails/invite_email.html",
-                    "notifications/emails/otp_email.html",
-                ):
-                    # Tagline directly under the name, inside the header.
-                    self.assertLess(tagline_position, rendered.index("</table>", name))
-                else:
-                    self.assertGreater(tagline_position, rendered.index("</tr>", name))
+                # Tagline directly under the name, inside the header.
+                self.assertLess(tagline_position, rendered.index("</table>", name))
+                self.assertIn("border-top:3px solid #d07428", rendered)
+                self.assertIn("please don't reply to this automated message", rendered)
 
-    def test_invite_and_mfa_emails_carry_the_emblem_inside_the_email(self):
+    def test_every_email_carries_the_emblem_inside_the_email(self):
         from io import BytesIO
         from unittest.mock import patch
 
@@ -514,10 +511,7 @@ class EmailTemplateBrandingTests(SimpleTestCase):
         Image.new("RGBA", (40, 40), (255, 0, 0, 255)).save(buffer, format="PNG")
 
         with patch("apps.notifications.email._bundled_icon_png", return_value=buffer.getvalue()):
-            for template in (
-                "notifications/emails/invite_email.html",
-                "notifications/emails/otp_email.html",
-            ):
+            for template in EMAIL_TEMPLATES:
                 with self.subTest(template=template):
                     mail.outbox.clear()
                     send_html_email(
@@ -537,23 +531,6 @@ class EmailTemplateBrandingTests(SimpleTestCase):
                     ]
                     self.assertEqual(len(images), 1)
                     self.assertEqual(images[0]["Content-ID"], "<citramac-emblem>")
-
-    def test_emails_without_the_emblem_attach_nothing(self):
-        from django.core import mail
-
-        from .email import send_html_email
-
-        mail.outbox.clear()
-        send_html_email(
-            "Subject",
-            "notifications/emails/notice_email.html",
-            {},
-            "plain",
-            "from@example.test",
-            ["to@example.test"],
-            None,
-        )
-        self.assertEqual(mail.outbox[0].attachments, [])
 
 
 class EmailEmblemSourceTests(SimpleTestCase):

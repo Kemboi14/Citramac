@@ -30,14 +30,11 @@ logger = structlog.get_logger(__name__)
 
 SMTP_BACKEND = "django.core.mail.backends.smtp.EmailBackend"
 
-# Invitation and MFA emails use the bundled white emblem.
+# Every email carries the bundled white emblem in its header
+# (templates/notifications/emails/_base_email.html).
 EMBLEM_CID = "citramac-emblem"
 EMBLEM_PIXELS = 96
 DEFAULT_EMBLEM_PATH = Path(__file__).with_name("assets") / "citramac-white-icon.png"
-EMBLEM_TEMPLATE_NAMES = {
-    "notifications/emails/invite_email.html",
-    "notifications/emails/otp_email.html",
-}
 
 
 def _bundled_icon_png():
@@ -134,16 +131,13 @@ def send_html_email(
         connection=connection,
         reply_to=reply_to or None,
     )
-    emblem = _emblem() if template_name in EMBLEM_TEMPLATE_NAMES else None
-    emblem_context = {}
-    if emblem:
-        data, width, height = emblem
-        emblem_context = {
-            "platform_emblem": True,
-            "emblem_width": width,
-            "emblem_height": height,
-        }
-        _attach_emblem(email, data)
+    data, width, height = _emblem()
+    emblem_context = {
+        "platform_emblem": True,
+        "emblem_width": width,
+        "emblem_height": height,
+    }
+    _attach_emblem(email, data)
     html = render_to_string(
         template_name,
         {**context, "subject": subject, **emblem_context},
