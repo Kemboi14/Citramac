@@ -358,7 +358,7 @@ class BranchMetadataTests(MohTestCase):
         self.assertEqual(bad.status_code, 400)
         good = self.client.patch(
             url,
-            {"khis_org_unit_uid": "a1B2c3D4e5F", "admin_ward": "Township"},
+            {"khis_org_unit_uid": "ThikaCentre", "admin_ward": "Township"},
             format="json",
             **auth,
         )
