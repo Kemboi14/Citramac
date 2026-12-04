@@ -2493,3 +2493,30 @@ This closes the 2026-11-30 open item "Kenya Core's AllergyIntolerance profile al
    criticality, and CI's conformance step checks them. Not sent to the SHR (2026-10-23).
 
 Reversibility: cheap. One added field. No signed record changes.
+
+### 2026-12-04 — reminders by email and SMS
+
+On the owner's instruction ("all reminders … through emails and sms"), every scheduled reminder now
+goes in-app, by email and by SMS, through the `NotificationDelivery` outbox, so each send's outcome
+is recorded. A person with no email or no phone on file gets the channels they have.
+
+1. **Already both:** subscription reminders and grace/expiry notices, branch facility-licence
+   renewals, records-retention notices, and client appointment messages.
+2. **Added:**
+   - Practitioner expiry reminders (practising licence, NACADA accreditation, indemnity cover): SMS
+     for the person, who had email only, and email + SMS for the reviewers, who had in-app only.
+   - Breach-notification deadline reminders: email + SMS for Org Admins and Super Admins (they were
+     in-app only). The text carries the incident reference, the track and the deadline, never what
+     the breach involved.
+   - Super Admins' daily subscriptions digest: SMS only on a day something needs action (a tenant in
+     grace or expired, or an undelivered notice). The email is unchanged.
+3. **Unchanged, by the rules above:**
+   - **Appointment messages** still go only on the channels the client said YES to (`APPOINTMENT_SMS`,
+     `APPOINTMENT_EMAIL`, 2026-11-05), and SMS only where the branch has SMS reminders on. A client
+     who agreed to both gets both. Sending without consent would tell whoever reads the phone or
+     mailbox that the person attends a mental-health facility.
+   - Notices that name a client or clinical work stay in-app only (task assignment, lab results,
+     care-plan assignment, download requests; 2026-12-01). Care-plan review due stays in My Tasks
+     (2026-11-27). Sign-in nudges (profile incomplete, setup checklist) stay in-app.
+
+Not clinical data; no FHIR change. Reversibility: cheap. Messages already sent can't be recalled.

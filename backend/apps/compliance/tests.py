@@ -12,7 +12,7 @@ from apps.accounts.models import Role, User
 from apps.accounts.tokens import issue_tokens
 from apps.client_registry.models import Patient
 from apps.dha_interop.fhir_validation.validator import validate_bundle
-from apps.notifications.models import Notification
+from apps.notifications.models import Notification, NotificationDelivery
 from apps.sysadmin_audit.models import AuditLogEntry
 from apps.tenancy.context import clear_tenant_context, platform_admin_context
 from apps.tenancy.models import Organization
@@ -268,6 +268,24 @@ class BreachIncidentTests(ComplianceTestCase):
         second = remind_breach_notification_deadlines()
         self.assertGreater(first, 0)
         self.assertEqual(second, 0)
+
+    def test_reminders_go_by_email_and_sms(self):
+        with platform_admin_context():
+            self.admin.phone = "+254700000021"
+            self.admin.save(update_fields=["phone"])
+        self._create(self.admin, became_aware_at=(timezone.now() - timedelta(hours=50)).isoformat())
+        remind_breach_notification_deadlines()
+        with platform_admin_context():
+            sent = set(
+                NotificationDelivery.objects.filter(
+                    dedupe_key__startswith="breach-track:"
+                ).values_list("channel", "address", "body_text")
+            )
+        channels = {(c, a) for c, a, _ in sent}
+        self.assertIn(("EMAIL", self.admin.email), channels)
+        self.assertIn(("SMS", self.admin.phone), channels)
+        sms = next(b for c, _, b in sent if c == "SMS")
+        self.assertIn("deadline", sms)
 
 
 class BreachAssessmentTests(ComplianceTestCase):
