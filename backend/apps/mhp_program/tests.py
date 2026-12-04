@@ -326,6 +326,41 @@ class MhpExtensionsTests(APITestCase):
             200,
         )
 
+    def test_a_supervision_only_supervisor_works_the_queue_without_the_client_record(self):
+        """The standard Supervisor role (2026-12-04): supervision requests only."""
+        with platform_admin_context():
+            definition = Role.objects.get(organization__isnull=True, system_key="supervisor")
+            self.assertEqual(
+                set(definition.permissions.values_list("codename", flat=True)),
+                {"clinical.supervision.manage", "clinical.risk_alerts.receive"},
+            )
+            reviewer = User.objects.create_user(
+                email="reviewer@org.test",
+                organization=self.org,
+                is_active=True,
+                first_name="Ruth",
+                last_name="Chebet",
+            )
+            reviewer.roles.add(definition)
+        request_id = self.client.post(
+            reverse("supervision-request-list"),
+            {"patient": str(self.patient.id), "topic": "Boundaries"},
+            format="json",
+            **self.auth,
+        ).data["id"]
+        sup = {"HTTP_AUTHORIZATION": f"Bearer {issue_tokens(reviewer)[0]}"}
+        listed = self.client.get(reverse("supervision-request-list"), **sup)
+        self.assertEqual(listed.status_code, 200)
+        schedule = reverse("supervision-request-schedule", args=[request_id])
+        complete = reverse("supervision-request-complete", args=[request_id])
+        self.assertEqual(self.client.post(schedule, **sup).status_code, 200)
+        self.assertEqual(
+            self.client.post(complete, {"notes": "Done."}, format="json", **sup).status_code, 200
+        )
+        # The client record stays closed to them.
+        record = self.client.get(f"/api/v1/care/clients/{self.patient.id}/banner/", **sup)
+        self.assertEqual(record.status_code, 403)
+
     def test_org_admin_can_complete_a_request_someone_else_took(self):
         with platform_admin_context():
             self.case_manager.roles.add(

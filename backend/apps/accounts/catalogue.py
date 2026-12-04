@@ -295,6 +295,18 @@ PERMISSIONS = [
         [],
     ),
     (
+        "reports.moh.compile",
+        "reports",
+        "Keep MOH registers and reports",
+        "Open the MOH 204 outpatient register and MOH 240 laboratory register for your "
+        "branches, record whether each outpatient visit is a new or a repeat attendance, and "
+        "compile, validate and mark submitted the MOH 705A / 705B monthly summaries. The "
+        "registers name clients and show their diagnoses and results; every opening is "
+        "recorded in the audit log. Org Admin can always do this.",
+        SCOPE_ORG,
+        ["Records Officer"],
+    ),
+    (
         "documents.release",
         "documents",
         "Release documents outside the facility",
@@ -587,10 +599,12 @@ ORGANISATION_ROLES = [
     (
         "supervisor",
         "Supervisor",
-        "Receives the risk alerts raised in Mental Status Exams. Kept for staff who "
-        "already hold it; new organisations use Clinical Supervisor.",
+        "Supervision only: takes, schedules and completes supervision requests and "
+        "receives risk alerts. Does not open client records; Clinical Supervisor does. "
+        "Organisations made before 2026-12-04 that already had a Supervisor role keep "
+        "its permissions.",
         False,
-        True,
+        False,
     ),
     (
         "billing_clerk",

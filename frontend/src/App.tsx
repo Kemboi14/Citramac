@@ -216,6 +216,10 @@ const SupervisionRequestDetailPage = lazyNamed(
   () => import("./modules/clinical/SupervisionRequestDetailPage"),
   "SupervisionRequestDetailPage",
 );
+const MohReportsPage = lazyNamed(
+  () => import("./modules/clinical/MohReportsPage"),
+  "MohReportsPage",
+);
 const NacadaReportPage = lazyNamed(
   () => import("./modules/clinical/NacadaReportPage"),
   "NacadaReportPage",
@@ -471,6 +475,7 @@ function App() {
             <Route path="billing" element={<BillingPage />} />
             <Route path="reports" element={<ReportsPage />} />
             <Route path="reports/clinical" element={<ClinicalReportPage />} />
+            <Route path="reports/moh" element={<MohReportsPage />} />
             <Route path="registry" element={<ClientRegistryPage />} />
             {/* The v3 client workspace and Client History were retired (2026-11-26):
                 the client record and the v5 intake replace them. */}

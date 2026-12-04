@@ -95,6 +95,7 @@ LOCAL_APPS = [
     "apps.care_pathway",
     "apps.compliance",
     "apps.documents",
+    "apps.moh_reporting",
 ]
 
 INSTALLED_APPS = DJANGO_APPS + THIRD_PARTY_APPS + LOCAL_APPS

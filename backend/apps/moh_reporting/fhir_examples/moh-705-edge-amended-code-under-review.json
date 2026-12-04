@@ -1,0 +1,493 @@
+{
+  "resourceType": "Bundle",
+  "type": "collection",
+  "timestamp": "2026-11-05T09:30:00+03:00",
+  "entry": [
+    {
+      "fullUrl": "urn:uuid:0b7a1e52-2d3c-4f8a-9e61-5c4d3b2a1f02",
+      "resource": {
+        "resourceType": "MeasureReport",
+        "id": "0b7a1e52-2d3c-4f8a-9e61-5c4d3b2a1f02",
+        "status": "complete",
+        "type": "summary",
+        "measure": "urn:citramac:measure:moh-705:MOH705B:moh705-icd11-2026-12-04",
+        "date": "2026-11-05T09:30:00+03:00",
+        "reporter": {
+          "reference": "Organization/6f1d2c3b-4a5e-4f60-8a71-9b2c3d4e5f60",
+          "display": "Example Recovery Centre — Example Branch"
+        },
+        "period": {
+          "start": "2026-10-01",
+          "end": "2026-10-31"
+        },
+        "group": [
+          {
+            "code": {
+              "coding": [
+                {
+                  "system": "urn:citramac:codesystem:moh-705-indicator",
+                  "code": "attendances",
+                  "display": "Outpatient attendances"
+                }
+              ],
+              "text": "Outpatient visits in the month"
+            },
+            "population": [
+              {
+                "code": {
+                  "coding": [
+                    {
+                      "system": "http://terminology.hl7.org/CodeSystem/measure-population",
+                      "code": "initial-population",
+                      "display": "Initial Population"
+                    }
+                  ]
+                },
+                "count": 4
+              }
+            ],
+            "stratifier": [
+              {
+                "code": [
+                  {
+                    "coding": [
+                      {
+                        "system": "urn:citramac:codesystem:moh-705-stratifier",
+                        "code": "attendances.attendance",
+                        "display": "By attendance"
+                      }
+                    ],
+                    "text": "By attendance"
+                  }
+                ],
+                "stratum": [
+                  {
+                    "value": {
+                      "coding": [
+                        {
+                          "system": "urn:citramac:codesystem:moh-705-stratum",
+                          "code": "NEW",
+                          "display": "New"
+                        }
+                      ],
+                      "text": "New"
+                    },
+                    "population": [
+                      {
+                        "code": {
+                          "coding": [
+                            {
+                              "system": "http://terminology.hl7.org/CodeSystem/measure-population",
+                              "code": "initial-population",
+                              "display": "Initial Population"
+                            }
+                          ]
+                        },
+                        "count": 3
+                      }
+                    ]
+                  },
+                  {
+                    "value": {
+                      "coding": [
+                        {
+                          "system": "urn:citramac:codesystem:moh-705-stratum",
+                          "code": "REVISIT",
+                          "display": "Revisit"
+                        }
+                      ],
+                      "text": "Revisit"
+                    },
+                    "population": [
+                      {
+                        "code": {
+                          "coding": [
+                            {
+                              "system": "http://terminology.hl7.org/CodeSystem/measure-population",
+                              "code": "initial-population",
+                              "display": "Initial Population"
+                            }
+                          ]
+                        },
+                        "count": 1
+                      }
+                    ]
+                  },
+                  {
+                    "value": {
+                      "coding": [
+                        {
+                          "system": "urn:citramac:codesystem:moh-705-stratum",
+                          "code": "not-recorded",
+                          "display": "Not recorded"
+                        }
+                      ],
+                      "text": "Not recorded"
+                    },
+                    "population": [
+                      {
+                        "code": {
+                          "coding": [
+                            {
+                              "system": "http://terminology.hl7.org/CodeSystem/measure-population",
+                              "code": "initial-population",
+                              "display": "Initial Population"
+                            }
+                          ]
+                        },
+                        "count": 0
+                      }
+                    ]
+                  }
+                ]
+              },
+              {
+                "code": [
+                  {
+                    "coding": [
+                      {
+                        "system": "urn:citramac:codesystem:moh-705-stratifier",
+                        "code": "attendances.sex",
+                        "display": "By sex"
+                      }
+                    ],
+                    "text": "By sex"
+                  }
+                ],
+                "stratum": [
+                  {
+                    "value": {
+                      "coding": [
+                        {
+                          "system": "urn:citramac:codesystem:moh-705-stratum",
+                          "code": "MALE",
+                          "display": "Male"
+                        }
+                      ],
+                      "text": "Male"
+                    },
+                    "population": [
+                      {
+                        "code": {
+                          "coding": [
+                            {
+                              "system": "http://terminology.hl7.org/CodeSystem/measure-population",
+                              "code": "initial-population",
+                              "display": "Initial Population"
+                            }
+                          ]
+                        },
+                        "count": 3
+                      }
+                    ]
+                  },
+                  {
+                    "value": {
+                      "coding": [
+                        {
+                          "system": "urn:citramac:codesystem:moh-705-stratum",
+                          "code": "FEMALE",
+                          "display": "Female"
+                        }
+                      ],
+                      "text": "Female"
+                    },
+                    "population": [
+                      {
+                        "code": {
+                          "coding": [
+                            {
+                              "system": "http://terminology.hl7.org/CodeSystem/measure-population",
+                              "code": "initial-population",
+                              "display": "Initial Population"
+                            }
+                          ]
+                        },
+                        "count": 1
+                      }
+                    ]
+                  },
+                  {
+                    "value": {
+                      "coding": [
+                        {
+                          "system": "urn:citramac:codesystem:moh-705-stratum",
+                          "code": "OTHER",
+                          "display": "Intersex / other"
+                        }
+                      ],
+                      "text": "Intersex / other"
+                    },
+                    "population": [
+                      {
+                        "code": {
+                          "coding": [
+                            {
+                              "system": "http://terminology.hl7.org/CodeSystem/measure-population",
+                              "code": "initial-population",
+                              "display": "Initial Population"
+                            }
+                          ]
+                        },
+                        "count": 0
+                      }
+                    ]
+                  },
+                  {
+                    "value": {
+                      "coding": [
+                        {
+                          "system": "urn:citramac:codesystem:moh-705-stratum",
+                          "code": "NOT_STATED",
+                          "display": "Not stated"
+                        }
+                      ],
+                      "text": "Not stated"
+                    },
+                    "population": [
+                      {
+                        "code": {
+                          "coding": [
+                            {
+                              "system": "http://terminology.hl7.org/CodeSystem/measure-population",
+                              "code": "initial-population",
+                              "display": "Initial Population"
+                            }
+                          ]
+                        },
+                        "count": 0
+                      }
+                    ]
+                  },
+                  {
+                    "value": {
+                      "coding": [
+                        {
+                          "system": "urn:citramac:codesystem:moh-705-stratum",
+                          "code": "NOT_SAID",
+                          "display": "Prefer not to say"
+                        }
+                      ],
+                      "text": "Prefer not to say"
+                    },
+                    "population": [
+                      {
+                        "code": {
+                          "coding": [
+                            {
+                              "system": "http://terminology.hl7.org/CodeSystem/measure-population",
+                              "code": "initial-population",
+                              "display": "Initial Population"
+                            }
+                          ]
+                        },
+                        "count": 0
+                      }
+                    ]
+                  },
+                  {
+                    "value": {
+                      "coding": [
+                        {
+                          "system": "urn:citramac:codesystem:moh-705-stratum",
+                          "code": "not-recorded",
+                          "display": "Not recorded"
+                        }
+                      ],
+                      "text": "Not recorded"
+                    },
+                    "population": [
+                      {
+                        "code": {
+                          "coding": [
+                            {
+                              "system": "http://terminology.hl7.org/CodeSystem/measure-population",
+                              "code": "initial-population",
+                              "display": "Initial Population"
+                            }
+                          ]
+                        },
+                        "count": 0
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "code": {
+              "coding": [
+                {
+                  "system": "urn:citramac:codesystem:moh-705-indicator",
+                  "code": "diagnoses",
+                  "display": "Diagnoses"
+                }
+              ],
+              "text": "Visits with a diagnosis recorded"
+            },
+            "population": [
+              {
+                "code": {
+                  "coding": [
+                    {
+                      "system": "http://terminology.hl7.org/CodeSystem/measure-population",
+                      "code": "initial-population",
+                      "display": "Initial Population"
+                    }
+                  ]
+                },
+                "count": 3
+              }
+            ],
+            "stratifier": [
+              {
+                "code": [
+                  {
+                    "coding": [
+                      {
+                        "system": "urn:citramac:codesystem:moh-705-stratifier",
+                        "code": "diagnoses.icd11",
+                        "display": "Visits by ICD-11 diagnosis"
+                      }
+                    ],
+                    "text": "Visits by ICD-11 diagnosis"
+                  }
+                ],
+                "stratum": [
+                  {
+                    "value": {
+                      "coding": [
+                        {
+                          "system": "urn:citramac:codesystem:moh-705-stratum",
+                          "code": "6A70.1",
+                          "display": "6A70.1 Single episode depressive disorder, moderate, without psychotic symptoms"
+                        }
+                      ],
+                      "text": "6A70.1 Single episode depressive disorder, moderate, without psychotic symptoms"
+                    },
+                    "population": [
+                      {
+                        "code": {
+                          "coding": [
+                            {
+                              "system": "http://terminology.hl7.org/CodeSystem/measure-population",
+                              "code": "initial-population",
+                              "display": "Initial Population"
+                            }
+                          ]
+                        },
+                        "count": 2
+                      }
+                    ]
+                  },
+                  {
+                    "value": {
+                      "coding": [
+                        {
+                          "system": "urn:citramac:codesystem:moh-705-stratum",
+                          "code": "under-review",
+                          "display": "ICD-11 code under review (not named)"
+                        }
+                      ],
+                      "text": "ICD-11 code under review (not named)"
+                    },
+                    "population": [
+                      {
+                        "code": {
+                          "coding": [
+                            {
+                              "system": "http://terminology.hl7.org/CodeSystem/measure-population",
+                              "code": "initial-population",
+                              "display": "Initial Population"
+                            }
+                          ]
+                        },
+                        "count": 1
+                      }
+                    ]
+                  },
+                  {
+                    "value": {
+                      "coding": [
+                        {
+                          "system": "urn:citramac:codesystem:moh-705-stratum",
+                          "code": "none",
+                          "display": "No diagnosis recorded"
+                        }
+                      ],
+                      "text": "No diagnosis recorded"
+                    },
+                    "population": [
+                      {
+                        "code": {
+                          "coding": [
+                            {
+                              "system": "http://terminology.hl7.org/CodeSystem/measure-population",
+                              "code": "initial-population",
+                              "display": "Initial Population"
+                            }
+                          ]
+                        },
+                        "count": 1
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "code": {
+              "coding": [
+                {
+                  "system": "urn:citramac:codesystem:moh-705-indicator",
+                  "code": "age-not-recorded",
+                  "display": "Visits in neither 705A nor 705B"
+                }
+              ],
+              "text": "Outpatient visits of clients with no age recorded"
+            },
+            "population": [
+              {
+                "code": {
+                  "coding": [
+                    {
+                      "system": "http://terminology.hl7.org/CodeSystem/measure-population",
+                      "code": "initial-population",
+                      "display": "Initial Population"
+                    }
+                  ]
+                },
+                "count": 0
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "fullUrl": "urn:uuid:aa2e45fd-c469-5498-a8f3-70eebfefec7d",
+      "resource": {
+        "resourceType": "Provenance",
+        "id": "aa2e45fd-c469-5498-a8f3-70eebfefec7d",
+        "target": [
+          {
+            "reference": "urn:uuid:0b7a1e52-2d3c-4f8a-9e61-5c4d3b2a1f02"
+          }
+        ],
+        "recorded": "2026-11-05T09:30:00+03:00",
+        "activity": {
+          "text": "Compiled from the facility's records"
+        },
+        "agent": [
+          {
+            "who": {
+              "display": "Health Records Officer (example)"
+            }
+          }
+        ]
+      }
+    }
+  ]
+}

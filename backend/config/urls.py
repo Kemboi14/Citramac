@@ -64,6 +64,7 @@ urlpatterns = [
     path("api/v1/", include("apps.care_pathway.urls")),
     path("api/v1/", include("apps.dha_interop.urls")),
     path("api/v1/", include("apps.clinical_encounter.urls")),
+    path("api/v1/", include("apps.moh_reporting.urls")),
     path("api/v1/", include("apps.mhp_program.urls")),
     path("api/v1/", include("apps.billing.urls")),
     path("api/v1/", include("apps.insurance_claims.urls")),

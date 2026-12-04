@@ -31,6 +31,7 @@ const PAGE_TITLES: Record<string, string> = {
   "/clinical/documents/new/*": "New Document",
   "/clinical/documents/generated/*": "Clinical Document",
   "/clinical/reports": "Reports & Analytics",
+  "/clinical/reports/moh": "MOH Reports",
   "/clinical/profile": "My Profile",
   "/clinical/feedback": "Give feedback",
   "/clinical/notifications": "Notifications",
