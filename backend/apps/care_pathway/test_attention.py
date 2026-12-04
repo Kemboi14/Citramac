@@ -149,7 +149,7 @@ class MyWorkTests(CarePlanTestCase):
         self.assertEqual(mine["clients"], 1)
         self.assertEqual(len(mine["appointments_today"]), 1)
         self.assertEqual(mine["appointments_today"][0]["patient_id"], self.pid)
-        self.assertGreaterEqual(mine["tasks"], 3)
+        self.assertNotIn("tasks", mine)  # counted by the page from care/my-tasks/
         # The other clinician sees none of this as theirs.
         other = self.client.get(reverse("care-dashboard"), **self.other_auth).data["mine"]
         self.assertEqual(other["clients"], 0)

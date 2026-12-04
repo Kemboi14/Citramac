@@ -3,7 +3,12 @@ import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { useAuth } from "../../auth/useAuth";
 import { ApiError } from "../../lib/apiClient";
-import { getCareDashboard, type CareDashboard } from "../../lib/carePathwayApi";
+import {
+  getCareDashboard,
+  getMyTasks,
+  type CareDashboard,
+  type MyTask,
+} from "../../lib/carePathwayApi";
 import { EmptyState } from "../../components/EmptyState";
 import { PanelSkeleton, TableSkeletonRows } from "../../components/Skeleton";
 import { MyWorkCharts } from "./MyWorkCharts";
@@ -201,10 +206,18 @@ const TODAY_LABEL = () =>
     day: "numeric",
   });
 
+function errorMessage(err: unknown, fallback: string) {
+  return err instanceof ApiError ? err.message : fallback;
+}
+
 export function DashboardPage() {
   const { accessToken } = useAuth();
   const navigate = useNavigate();
   const [data, setData] = useState<CareDashboard | null>(null);
+  // My tasks is the slowest thing on the page, so it is loaded once, beside the
+  // dashboard, and feeds both the figures and the charts.
+  const [tasks, setTasks] = useState<MyTask[] | null>(null);
+  const [tasksError, setTasksError] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [updatedAt, setUpdatedAt] = useState<Date | null>(null);
   const [refreshing, setRefreshing] = useState(false);
@@ -213,6 +226,16 @@ export function DashboardPage() {
   const load = useCallback(
     (isCancelled: () => boolean) => {
       if (!accessToken) return;
+      getMyTasks(accessToken)
+        .then((result) => {
+          if (isCancelled()) return;
+          setTasks(result.results);
+          setTasksError(null);
+        })
+        .catch((err) => {
+          if (isCancelled()) return;
+          setTasksError(errorMessage(err, "Couldn't load your tasks."));
+        });
       getCareDashboard(accessToken)
         .then((result) => {
           if (isCancelled()) return;
@@ -222,7 +245,7 @@ export function DashboardPage() {
         })
         .catch((err) => {
           if (isCancelled()) return;
-          setError(err instanceof ApiError ? err.message : "Couldn't load the dashboard.");
+          setError(errorMessage(err, "Couldn't load the dashboard."));
         })
         .finally(() => setRefreshing(false));
     },
@@ -241,6 +264,9 @@ export function DashboardPage() {
   }, [load]);
 
   const n = (value: number | undefined) => (data ? String(value ?? 0) : "—");
+  const taskCount = (keep: (t: MyTask) => boolean) =>
+    tasks ? String(tasks.filter(keep).length) : "—";
+  const overdue = tasks?.filter((t) => t.overdue).length ?? 0;
   /** "1 client" / "3 clients" — "— clients" while loading. */
   const count = (value: number | undefined, one: string, many: string) =>
     data ? `${value ?? 0} ${(value ?? 0) === 1 ? one : many}` : `— ${many}`;
@@ -293,12 +319,10 @@ export function DashboardPage() {
             change="On your caseload"
           />
           <StatCard
-            value={n(data?.mine?.tasks)}
+            value={taskCount(() => true)}
             label="My tasks"
             to="/clinical/tasks"
-            change={
-              data?.mine && data.mine.tasks_overdue > 0 ? `${data.mine.tasks_overdue} overdue` : ""
-            }
+            change={overdue > 0 ? `${overdue} overdue` : ""}
             tone="down"
           />
           <StatCard
@@ -308,15 +332,20 @@ export function DashboardPage() {
             change=""
           />
           <StatCard
-            value={n(data?.mine?.decisions)}
+            value={taskCount((t) => t.why === "Decision for you")}
             label="Decisions waiting on me"
             to="/clinical/tasks"
-            change={data?.mine && data.mine.decisions > 0 ? "Co-sign or approve" : ""}
+            change={tasks?.some((t) => t.why === "Decision for you") ? "Co-sign or approve" : ""}
             tone="down"
           />
         </div>
 
-        {data?.mine && <MyWorkCharts interventions={data.mine.interventions} />}
+        {/* Mounted at once so its own requests run alongside the dashboard's, not after it. */}
+        <MyWorkCharts
+          interventions={data?.mine?.interventions}
+          tasks={tasks}
+          tasksError={tasksError}
+        />
       </section>
 
       <section aria-labelledby="dashboard-branch-title">

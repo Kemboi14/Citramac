@@ -3,7 +3,7 @@ import { Link } from "react-router-dom";
 import { useAuth } from "../../auth/useAuth";
 import { DonutChart } from "../../components/charts/DonutChart";
 import { getCaseload, type CaseloadRow } from "../../lib/caseloadApi";
-import { getMyTasks, type MyTask } from "../../lib/carePathwayApi";
+import type { MyTask } from "../../lib/carePathwayApi";
 import { Card } from "./shared/ui";
 import { errorText } from "./triage/helpers";
 
@@ -74,21 +74,24 @@ function BarRow({
  */
 export function MyWorkCharts({
   interventions,
+  tasks,
+  tasksError,
 }: {
   interventions?: { assigned: number; in_progress: number; completed: number };
+  /** Loaded by the dashboard (one request for its figures and these charts). */
+  tasks: MyTask[] | null;
+  tasksError?: string | null;
 }) {
   const { accessToken } = useAuth();
-  const [tasks, setTasks] = useState<MyTask[] | null>(null);
   const [clients, setClients] = useState<CaseloadRow[] | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     if (!accessToken) return;
     let cancelled = false;
-    Promise.all([getMyTasks(accessToken), getCaseload(accessToken)])
-      .then(([t, c]) => {
+    getCaseload(accessToken)
+      .then((c) => {
         if (cancelled) return;
-        setTasks(t.results);
         // A client can be on the caseload by more than one route; count them once.
         setClients([...new Map(c.results.map((row) => [row.id, row])).values()]);
       })
@@ -98,7 +101,8 @@ export function MyWorkCharts({
     };
   }, [accessToken]);
 
-  if (error) return <p className="mb-4 text-[13px] text-status-red">{error}</p>;
+  if (error || tasksError)
+    return <p className="mb-4 text-[13px] text-status-red">{error ?? tasksError}</p>;
 
   const byCategory = new Map<string, { total: number; overdue: number }>();
   for (const t of tasks ?? []) {

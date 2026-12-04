@@ -2643,14 +2643,15 @@ def _red_orange_count():
 
 def _my_work(user, bounds):
     """The signed-in clinician's own work (owner decision 2026-11-05): their
-    clients (caseload), their tasks, decisions waiting on them, appointments
-    today where they are the clinician, and RED / ORANGE among their clients."""
+    clients (caseload), appointments today where they are the clinician, and
+    RED / ORANGE among their clients. Their tasks and decisions are counted by
+    the page from `care/my-tasks/`, which it loads anyway for the charts, so the
+    task list is built once per dashboard load, not twice."""
     from apps.client_registry.views import caseload_patients
 
-    from . import attention, care_plan_delivery
+    from . import care_plan_delivery
 
     clients = list(caseload_patients(user))
-    tasks = attention.my_tasks(user)
     at_risk = []
     for patient in clients:
         triage = services.latest_signed_triage(patient)
@@ -2665,9 +2666,6 @@ def _my_work(user, bounds):
     at_risk.sort(key=lambda r: (r["priority"] != "RED", r["name"]))
     return {
         "clients": len(clients),
-        "tasks": len(tasks),
-        "tasks_overdue": sum(1 for t in tasks if t["overdue"]),
-        "decisions": sum(1 for t in tasks if t.get("why") == "Decision for you"),
         "interventions": care_plan_delivery.my_intervention_counts(user),
         "appointments_today": _todays_appointments(bounds, provider=user),
         "red_orange": at_risk,

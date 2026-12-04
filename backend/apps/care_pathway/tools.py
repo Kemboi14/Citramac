@@ -214,8 +214,38 @@ def _decision(patient, key):
     ).first()
 
 
-def status_of(patient, key, why, sections):
-    decision = _decision(patient, key)
+def _scoped_rows(patient):
+    """The client's tool decisions and scores in their current episode, read once:
+    the latest decision per tool and the latest score per instrument. overview()
+    uses these instead of querying per tool (it runs for every client on My Tasks)."""
+    episode = episode_scope.current_episode(patient)
+    decisions = {}
+    for row in episode_scope.in_current_episode(
+        AssessmentToolDecision.objects.filter(patient=patient, tool__in=TOOL_ORDER).select_related(
+            "decided_by"
+        ),
+        patient,
+        episode=episode,
+    ):  # newest first (Meta.ordering), so the first per tool is the one _decision() returns
+        decisions.setdefault(row.tool, row)
+    scores = {}
+    for row in episode_scope.in_current_episode(
+        OutcomeScore.objects.filter(patient=patient, instrument__in=list(instruments.INSTRUMENTS)),
+        patient,
+        episode=episode,
+    ).order_by("-recorded_at"):
+        scores.setdefault(row.instrument, row)
+    return decisions, scores
+
+
+_UNREAD = object()
+
+
+def status_of(patient, key, why, sections, decision=_UNREAD, scored=None):
+    """`decision` and `scored` (has a score in this episode) may be passed in when
+    already read; otherwise they are queried."""
+    if decision is _UNREAD:
+        decision = _decision(patient, key)
     if decision and decision.status == "DECLINED":
         return "Declined"
     if key == "SRA" and sections.get("risk", {}).get("formulation_signed_at"):
@@ -224,12 +254,14 @@ def status_of(patient, key, why, sections):
         sections.get("risk", {}).get("actions", []) or []
     ):
         return "Completed"
-    if (
-        key in instruments.INSTRUMENTS
-        and episode_scope.in_current_episode(
-            OutcomeScore.objects.filter(patient=patient, instrument=key), patient
-        ).exists()
-    ):
+    if scored is None:
+        scored = (
+            key in instruments.INSTRUMENTS
+            and episode_scope.in_current_episode(
+                OutcomeScore.objects.filter(patient=patient, instrument=key), patient
+            ).exists()
+        )
+    if scored:
         return "Completed"
     # Spec 6.1: a tool that needs the organisation's approval is shown, never
     # started, until an Org Admin approves it (approved_assessments.py).
@@ -243,19 +275,12 @@ def status_of(patient, key, why, sections):
 def overview(patient):
     why = triggers(patient)
     sections = _record_view(patient)
+    decisions, scores = _scoped_rows(patient)
     out = []
     for key in TOOL_ORDER:
-        status = status_of(patient, key, why, sections)
-        last = (
-            episode_scope.in_current_episode(
-                OutcomeScore.objects.filter(patient=patient, instrument=key), patient
-            )
-            .order_by("-recorded_at")
-            .first()
-            if key in instruments.INSTRUMENTS
-            else None
-        )
-        decision = _decision(patient, key)
+        decision = decisions.get(key)
+        last = scores.get(key)  # only instruments have scores
+        status = status_of(patient, key, why, sections, decision=decision, scored=last is not None)
         out.append(
             {
                 "key": key,
