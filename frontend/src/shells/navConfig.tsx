@@ -271,7 +271,7 @@ export const CLINICAL_NAV: NavGroup[] = [
         label: "Supervision requests",
         to: "/clinical/mhp/supervision",
         icon: ShieldCheck,
-        permission: CLINICAL,
+        permission: [CLINICAL, "clinical.supervision.manage"],
       },
       {
         label: "Reports & analytics",
@@ -288,6 +288,12 @@ export const CLINICAL_NAV: NavGroup[] = [
             to: "/clinical/reports",
             icon: FileBarChart,
             permission: CLINICAL,
+          },
+          {
+            label: "MOH reports",
+            to: "/clinical/reports/moh",
+            icon: FileBarChart,
+            permission: "reports.moh.compile",
           },
           {
             label: "NACADA report",

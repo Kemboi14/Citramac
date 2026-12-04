@@ -221,6 +221,7 @@ BRANCH_SCOPED = {
     # Aggregate reports compiled for one branch (facility)
     "mhp_program.NacadaNdoReport": ("branch",),
     "mhp_program.NacadaReportSend": ("report__branch",),
+    "moh_reporting.MohSummaryReport": ("branch",),
 }
 
 STAMPED = {

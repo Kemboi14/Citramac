@@ -26,7 +26,9 @@ PHARMACY = "pharmacy.dispense"
 LAB = ("laboratory.results.validate", "laboratory.results.unvalidated.view")
 FINANCE = "finance.manage"
 NACADA = "reports.nacada.send"
+MOH = "reports.moh.compile"
 ADMITTING_OFFICER = "clinical.admitting_officer"
+SUPERVISION = "clinical.supervision.manage"
 
 
 def _perms(*items):
@@ -81,9 +83,18 @@ RULES = [
     ("attachments/", _perms(CLINICAL), _perms(CLINICAL)),
     ("ipd/", _perms(CLINICAL), _perms(CLINICAL)),
     ("mhp/", _perms(CLINICAL), _perms(CLINICAL)),
+    # The supervision queue: clinical staff, or a supervisor who manages it
+    # without opening client records (the view decides who may do what).
+    (
+        "mhp/supervision-requests/",
+        _perms(CLINICAL, SUPERVISION),
+        _perms(CLINICAL, SUPERVISION),
+    ),
     ("mhp/nacada-ndo-reports/", _perms(CLINICAL, NACADA), _perms(CLINICAL, NACADA)),
     ("mhp/nacada-settings/", _perms(CLINICAL, NACADA), _perms(CLINICAL, NACADA)),
     ("shr/", _perms(CLINICAL, FINANCE), _perms(CLINICAL, FINANCE)),
+    # MOH registers and summaries: the health records officer (and Org Admin).
+    ("moh/", _perms(MOH), _perms(MOH)),
     # ── Laboratory ──
     ("lab/", _perms(CLINICAL, LAB), _perms(CLINICAL, LAB)),
     # ── Pharmacy (stock writes are further limited to pharmacy.dispense) ──

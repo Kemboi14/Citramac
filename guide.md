@@ -2390,3 +2390,87 @@ starting an episode (2026-12-03), none of which use these endpoints.
 `test_clinical_permissions.py` pins the refusals.
 
 Not clinical data capture; no FHIR change. Reversibility: cheap — access checks only, no record changes.
+
+### 2026-12-04 — Kenya MOH reporting: MOH 204A/B, 705A/B and 240
+
+On the owner's decision of 2026-12-04 ("go with your recommendation for phase 1 and all"), after a
+review of a multi-tenant MOH reporting guide the owner supplied. That guide is not an MOH
+publication; its form codes and cadences are treated as unverified (§6). `apps/moh_reporting/`.
+
+1. **Facility details.** Branch gains `admin_ward` (the administrative ward, not a hospital ward)
+   and `khis_org_unit_uid` (11 characters, a letter then letters or digits, as DHIS2 issues them),
+   set by the Org Admin in Branches & Departments (`tenancy 0030`). MFL code, county, sub-county and
+   level were already there. The MOH pages list whatever is still missing, and every MOH form prints
+   them.
+2. **An outpatient visit** (`visits.py`) is one client, one branch, one facility day with at least
+   one encounter that is not an inpatient stay, not entered in error, and not opened while the
+   client was admitted. Ward rounds never count; the triage that led to an admission does. Age is
+   exact on the visit day from the date of birth, or the estimated age, marked as estimated. Under 5
+   → A, 5 and over → B, with no age → listed on its own and in neither form.
+3. **New or revisit is recorded, never inferred.** The health records officer marks each visit on
+   the MOH 204 register (`Encounter.moh_attendance` on the visit's first encounter,
+   `clinical_encounter 0015`), with the client's previous visit here shown as a hint. R4: a second
+   local `Encounter.type` coding, not emitted. VERIFY with the county HRIO how MOH defines "new"
+   (first ever, first this year, or first for this condition).
+4. **Registers (MOH 204A/B, MOH 240)** are read-time views. They name clients, so they open on screen
+   and as Preview / PDF for sign-off only, with no spreadsheet. Each opening is a VIEW audit entry,
+   and each PDF an EXPORT. MOH 240 shows only validated results that are still in force, plus
+   rejected samples and turnaround (collection → validation).
+5. **MOH 705A / 705B** are stored snapshots (`MohSummaryReport`, `moh_reporting 0001`, RLS,
+   branch-scoped). They go Draft → Validated → Submitted, with the day the figures were entered into
+   KHIS recorded. They are never edited. Compiling the same branch, form and month again supersedes
+   the current report, and replacing a submitted one is an amendment with a required reason. The
+   guide's "lock backdated clinical edits" was **not** adopted (§1): a correction is never blocked.
+   A report whose figures no longer match the records shows "differs from the records".
+   - Counts are **exact**, with no small-number suppression: they go to the Ministry, and withheld
+     tallies can't be added into county totals. Counts only, no names or free text. A code under
+     review is counted but not named.
+   - MOH's 705 tally lines and their ICD mapping have not been supplied, so diagnoses are tallied by
+     WHO ICD-11 code (`DEFINITION` `moh705-icd11-2026-12-04`), and every output says so. Replacing
+     them with MOH's lines is a new definition. Stored reports keep theirs.
+   - Preview / PDF / Excel / CSV, each audited.
+6. **Who.** The new permission `reports.moh.compile` is given to Records Officer (`accounts 0032`);
+   the Org Admin always has it. The server gates `moh/` (`module_access`), and the menu shows
+   Reports & analytics → MOH reports.
+7. **FHIR.** A summary `MeasureReport` read from the snapshot (the NACADA mapping, local
+   `urn:citramac:measure:moh-705` and code systems, no masked counts) plus a `Provenance`. Examples
+   in `moh_reporting/fhir_examples/` (routine month, an amendment with a code under review, a month
+   with no visits); the `FhirR4ConformanceMoh*` tests are in CI's conformance step and HL7's
+   validator runs on the examples.
+
+**Not built, by the recommendation the owner accepted:**
+- MOH 361A/B and 362: there is no HIV testing or care module.
+- MOH 209: there is no imaging module (removed 2026-11-06).
+- MOH 363 and 365: triage records the GBV incident time and the PEP / emergency-contraception
+  decision, but there is no post-rape care form or SGBV register.
+- MOH 502 / 503 / 505: there is no list of notifiable conditions in ICD-11.
+- A KHIS DataValueSet export: there are no dataElement or categoryOptionCombo UIDs.
+- Reporting-window reminders: the 5th–15th window in the guide is unverified.
+
+Each needs either a clinical module the facility may not run or a code list from MOH / KHIS.
+
+VERIFY with the county HRIO, before go-live: the current MOH 204, 705 and 240 templates and
+their columns; MOH's ICD-11 → 705 line mapping; the "new attendance" definition; whether these
+facilities report MOH 503 and/or 505 at all; the KHIS org unit UIDs.
+
+Reversibility: cheap. The change is additive. No signed record changes; reports are snapshots,
+and corrections are never blocked.
+
+### 2026-12-04 — Supervisor: a supervision-only standard role
+
+On the owner's decision of 2026-12-04 (asked to add a supervisor role that can open supervision
+requests; chose supervision-only over a second full clinical supervisor):
+
+1. **Supervisor is a standard role again**, copied into every organisation (`accounts 0033`). It
+   holds exactly *Manage supervision requests* and *Receive risk alerts*. It opens the supervision
+   queue (client name and topic), takes, schedules and completes requests, and does not open
+   client records; Clinical Supervisor does. An organisation that already had a Supervisor role
+   (a legacy copy someone holds, or a custom role of that name) keeps it with its permissions, so
+   nobody loses access.
+2. **Fixed:** the 2026-12-03 module gate refused `mhp/supervision-requests/` to anyone without
+   `clinical.care.record`, although the view lets `clinical.supervision.manage` holders in. The gate
+   and the "Supervision requests" menu item now accept either. Linked psychotherapy notes stay
+   readable only under `psychotherapy.can_read`.
+
+Not clinical data capture; no FHIR change. Reversibility: cheap. Reversing removes only the new
+copies nobody holds.

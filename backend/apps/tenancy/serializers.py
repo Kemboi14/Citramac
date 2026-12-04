@@ -25,6 +25,8 @@ from .models import (
 )
 from .theme import validate_theme_overrides_shape
 
+KHIS_UID = re.compile(r"[A-Za-z][A-Za-z0-9]{10}")
+
 # Per org_type, which label + validation pattern the single "identity code"
 # field (Organization.dha_facility_code) should use — mirrors the mockup's
 # per-org-type Add Organization drawer (citramac_SUPER-ADMIN.html
@@ -335,8 +337,10 @@ class BranchSerializer(serializers.ModelSerializer):
             "country",
             "county",
             "sub_county",
+            "admin_ward",
             "gps_coordinates",
             "mfl_code",
+            "khis_org_unit_uid",
             "kmpdc_registration_number",
             "facility_license_number",
             "facility_license_valid_until",
@@ -363,6 +367,16 @@ class BranchSerializer(serializers.ModelSerializer):
             "bed_count",
         ]
         read_only_fields = ["organization"]
+
+    def validate_khis_org_unit_uid(self, value):
+        # DHIS2 identifiers are 11 characters: a letter, then letters or digits.
+        value = (value or "").strip()
+        if value and not KHIS_UID.fullmatch(value):
+            raise serializers.ValidationError(
+                "A KHIS organisation unit UID is 11 characters: a letter, then letters or "
+                "digits (as KHIS shows it)."
+            )
+        return value
 
     def get_ward_count(self, obj):
         return getattr(obj, "ward_count", None) or obj.ward_set.count()

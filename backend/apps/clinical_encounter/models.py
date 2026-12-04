@@ -52,6 +52,19 @@ class Encounter(TenantScopedModel):
     error_reason = models.TextField(blank=True)
     opened_at = models.DateTimeField(default=timezone.now)
     closed_at = models.DateTimeField(null=True, blank=True)
+    # MOH 204 attendance (guide.md 2026-12-04): whether the outpatient visit this
+    # encounter opens is the client's new or repeat attendance, as the health
+    # records officer decides it on the register. Set only on a visit's first
+    # encounter (apps.moh_reporting.visits). Blank = not recorded; nothing infers
+    # it. R4: a second Encounter.type coding (local, not emitted yet).
+    ATTENDANCE_NEW = "NEW"
+    ATTENDANCE_REVISIT = "REVISIT"
+    ATTENDANCE_CHOICES = [(ATTENDANCE_NEW, "New"), (ATTENDANCE_REVISIT, "Revisit")]
+    moh_attendance = models.CharField(max_length=8, choices=ATTENDANCE_CHOICES, blank=True)
+    moh_attendance_recorded_by = models.ForeignKey(
+        "accounts.User", on_delete=models.SET_NULL, null=True, blank=True, related_name="+"
+    )
+    moh_attendance_recorded_at = models.DateTimeField(null=True, blank=True)
 
     def __str__(self):
         return f"Encounter {self.id} — {self.patient}"

@@ -58,8 +58,12 @@ export interface Branch {
   country: string;
   county: string;
   sub_county: string;
+  /** The administrative ward the facility sits in (MOH forms). */
+  admin_ward: string;
   gps_coordinates: string;
   mfl_code: string;
+  /** KHIS (DHIS2) organisation unit UID, from the county HRIO. */
+  khis_org_unit_uid: string;
   kmpdc_registration_number: string;
   facility_license_number: string;
   /** ISO date; the licence is renewed every year. */
@@ -118,6 +122,8 @@ export interface CreateBranchPayload {
   county?: string;
   sub_county?: string;
   mfl_code?: string;
+  admin_ward?: string;
+  khis_org_unit_uid?: string;
   kmpdc_registration_number?: string;
   facility_license_number?: string;
   facility_license_valid_until?: string | null;

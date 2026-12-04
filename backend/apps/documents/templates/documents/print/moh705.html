@@ -1,0 +1,39 @@
+{% extends "documents/print/base.html" %}
+{% comment %}MOH 705A / 705B summary snapshot (apps.moh_reporting.moh705).{% endcomment %}
+
+{% block content %}
+  <table class="fields">
+    {% for label, value in about %}<tr><th>{{ label }}</th><td>{{ value }}</td></tr>{% endfor %}
+    {% if report.status == "SUBMITTED" %}<tr><th>Entered into KHIS</th><td>{{ report.submitted_on }}{% if report.submission_note %} — {{ report.submission_note }}{% endif %}</td></tr>{% endif %}
+    {% if report.amendment_reason %}<tr><th>Amendment</th><td>{{ report.amendment_reason }}</td></tr>{% endif %}
+  </table>
+  <div class="boxed">The facility's own layout. MOH's 705 tally lines and their ICD mapping have not been supplied, so diagnoses are listed by WHO ICD-11 code. Counts are exact. There are no names, identifiers or free text.</div>
+
+  {% for section in summary.sections %}
+  <h2>{{ section.title }}</h2>
+  <table class="grid">
+    <tbody><tr><th style="text-transform:none;font-size:9pt">{{ section.total_label }}</th><td class="num"><strong>{{ section.total.display }}</strong></td></tr></tbody>
+  </table>
+  {% for breakdown in section.breakdowns %}
+    <h3>{{ breakdown.title }}</h3>
+    <table class="grid">
+      <tbody>{% for row in breakdown.rows %}<tr><td>{{ row.label }}</td><td class="num">{{ row.display }}</td></tr>{% endfor %}</tbody>
+    </table>
+  {% endfor %}
+  {% for note in section.notes %}<p class="muted">Note: {{ note }}</p>{% endfor %}
+  {% endfor %}
+
+  {% if summary.notes %}
+  <h2>Notes</h2>
+  <ul>{% for note in summary.notes %}<li>{{ note }}</li>{% endfor %}</ul>
+  {% endif %}
+{% endblock %}
+
+{% block signature %}
+  <table class="signature"><tr>
+    <td>{% if validated_by %}<div class="signed">Validated in the system by {{ validated_by }}, {{ validated_at }}</div>{% endif %}<div class="line">Health records officer — name, signature, date</div></td>
+    <td><div class="line">Facility in-charge — name, signature, date</div></td>
+  </tr></table>
+{% endblock %}
+
+{% block end_meta %}{{ summary.title }} — {{ report.get_status_display }}. Compiled by {{ compiled_by }}.{% endblock %}

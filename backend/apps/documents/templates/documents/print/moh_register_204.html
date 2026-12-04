@@ -1,0 +1,43 @@
+{% extends "documents/print/base.html" %}
+{% comment %}MOH 204A / 204B outpatient register (apps.moh_reporting.registers). Patient-level: print only.{% endcomment %}
+
+{% block extra_css %}@page { size: A4 landscape; }{% endblock %}
+
+{% block content %}
+  <table class="fields">
+    <tr><th>Facility</th><td>{{ data.organization_name }} — {{ data.branch_name }}</td>
+        <th>MFL code</th><td>{{ data.mfl_code|default:"—" }}</td></tr>
+    <tr><th>County / sub-county / ward</th><td>{{ data.county|default:"—" }} / {{ data.sub_county|default:"—" }} / {{ data.ward|default:"—" }}</td>
+        <th>Period</th><td>{{ data.period_start }} to {{ data.period_end }}</td></tr>
+  </table>
+  <div class="boxed">The facility's own layout of the register. MOH's printed register has not been supplied, so the columns are what the system records for each visit. One row is one client on one day. Visits while admitted are not listed.</div>
+  <table class="grid">
+    <thead><tr><th>#</th><th>Date</th><th>Client</th><th>No.</th><th>Sex</th><th>Age</th><th>New / revisit</th><th>Seen by</th><th>Diagnoses (ICD-11)</th></tr></thead>
+    <tbody>
+      {% for r in data.rows %}
+      <tr>
+        <td>{{ forloop.counter }}</td>
+        <td>{{ r.date }}</td>
+        <td>{{ r.client_name }}</td>
+        <td>{{ r.client_number|default:"—" }}</td>
+        <td>{{ r.sex }}</td>
+        <td>{{ r.age }}</td>
+        <td>{{ r.attendance_label }}</td>
+        <td>{{ r.contacts|join:", " }}</td>
+        <td>{% for d in r.diagnoses %}{% if d.code %}{{ d.code }} {% endif %}{{ d.label }}{% if not forloop.last %}<br>{% endif %}{% empty %}—{% endfor %}</td>
+      </tr>
+      {% empty %}
+      <tr><td colspan="9" class="muted">No outpatient visits in this period.</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+{% endblock %}
+
+{% block signature %}
+  <table class="signature"><tr>
+    <td><div class="line">Health records officer — name, signature, date</div></td>
+    <td><div class="line">Facility in-charge — name, signature, date</div></td>
+  </tr></table>
+{% endblock %}
+
+{% block end_meta %}{{ data.title }}.{% endblock %}

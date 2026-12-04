@@ -49,10 +49,12 @@ interface BranchFormState {
   name: string;
   facility_level: Branch["facility_level"];
   mfl_code: string;
+  khis_org_unit_uid: string;
   address: string;
   country: string;
   county: string;
   sub_county: string;
+  admin_ward: string;
   phone: string;
   email: string;
 }
@@ -61,10 +63,12 @@ const EMPTY_BRANCH_FORM: BranchFormState = {
   name: "",
   facility_level: "L4",
   mfl_code: "",
+  khis_org_unit_uid: "",
   address: "",
   country: "Kenya",
   county: "",
   sub_county: "",
+  admin_ward: "",
   phone: "",
   email: "",
 };
@@ -169,10 +173,12 @@ export function BranchesAndDepartmentsPage() {
       name: branch.name,
       facility_level: branch.facility_level,
       mfl_code: branch.mfl_code,
+      khis_org_unit_uid: branch.khis_org_unit_uid ?? "",
       address: branch.address,
       country: branch.country || "Kenya",
       county: branch.county,
       sub_county: branch.sub_county,
+      admin_ward: branch.admin_ward ?? "",
       phone: branch.phone,
       email: branch.email,
     });
@@ -541,6 +547,25 @@ export function BranchesAndDepartmentsPage() {
             onCountyChange={(v) => updateBranchForm({ county: v })}
             onSubCountyChange={(v) => updateBranchForm({ sub_county: v })}
           />
+          <label className={LABEL_CLASS}>
+            Ward (administrative)
+            <input
+              className={FIELD_CLASS}
+              value={branchForm.admin_ward}
+              onChange={(e) => updateBranchForm({ admin_ward: e.target.value })}
+              placeholder="The ward the facility is in — printed on MOH forms"
+            />
+          </label>
+          <label className={LABEL_CLASS}>
+            KHIS organisation unit UID
+            <input
+              className={FIELD_CLASS}
+              value={branchForm.khis_org_unit_uid}
+              maxLength={11}
+              onChange={(e) => updateBranchForm({ khis_org_unit_uid: e.target.value.trim() })}
+              placeholder="11 characters, as KHIS shows it — ask the county HRIO"
+            />
+          </label>
           <div>
             <h3 className="mb-3 font-display text-sm font-semibold text-ink-900">
               Registration &amp; Licensing

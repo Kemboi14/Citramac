@@ -619,6 +619,12 @@ class Branch(TenantScopedModel):
     # top-level registration; a branch's MFL code identifies that specific
     # physical facility on the Master Facility List.
     mfl_code = models.CharField(max_length=64, blank=True)
+    # MOH reporting (guide.md 2026-12-04): the administrative ward the facility
+    # sits in (not a hospital ward), and its KHIS (DHIS2) organisation unit UID,
+    # as the county health records officer gives it. Neither is looked up or
+    # guessed; blank until the Org Admin enters them.
+    admin_ward = models.CharField("Ward (administrative)", max_length=100, blank=True)
+    khis_org_unit_uid = models.CharField("KHIS organisation unit UID", max_length=11, blank=True)
     # Registered-health-provider identifiers, one set per branch (each branch
     # is its own registered facility). Blank at the DB level so branches that
     # predate them still load; BranchSerializer requires the KMPDC number for
