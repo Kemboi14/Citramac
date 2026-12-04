@@ -39,6 +39,12 @@ export const STORAGE_INVENTORY: StorageItem[] = [
     duration: "Until you clear this site's data in your browser.",
   },
   {
+    name: "citramac.branding.platform-logo",
+    kind: "Local storage",
+    purpose: "The web address of the CITRAMAC logo, so the sign-in page shows it without waiting.",
+    duration: "Until you clear this site's data in your browser.",
+  },
+  {
     name: "citramac.theme.user.<account>",
     kind: "Local storage",
     purpose: "Your light or dark mode choice.",
