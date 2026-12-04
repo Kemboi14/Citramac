@@ -10,8 +10,37 @@ never changed. `episode_at(patient_id, when)` is the same rule for a past time,
 used by the backfill migration.
 """
 
+import contextlib
+import contextvars
+
 from django.db.models import Q
 from django.db.models.signals import pre_save
+
+# Inside `remembered()`, each client's current and first episode are looked up once
+# instead of on every call. A read-only view that gathers many records per client
+# (My Tasks) asks the same question dozens of times; nothing is remembered outside it.
+_memo = contextvars.ContextVar("episode_scope_memo", default=None)
+
+
+@contextlib.contextmanager
+def remembered():
+    """Look up each client's episodes once for the duration of the block (read-only use)."""
+    token = _memo.set({})
+    try:
+        yield
+    finally:
+        _memo.reset(token)
+
+
+def _cached(kind, patient, lookup):
+    memo = _memo.get()
+    if memo is None:
+        return lookup()
+    key = (kind, getattr(patient, "pk", patient))
+    if key not in memo:
+        memo[key] = lookup()
+    return memo[key]
+
 
 STAMPED_MODELS = (
     "CareTask",
@@ -85,11 +114,16 @@ def current_episode(patient):
     """The client's open episode, else their latest."""
     from .models import EpisodeOfCare
 
-    episodes = EpisodeOfCare.objects.filter(patient=patient)
-    return (
-        episodes.filter(status__in=EpisodeOfCare.OPEN_STATUSES).order_by("-period_start").first()
-        or episodes.order_by("-period_start").first()
-    )
+    def lookup():
+        episodes = EpisodeOfCare.objects.filter(patient=patient)
+        return (
+            episodes.filter(status__in=EpisodeOfCare.OPEN_STATUSES)
+            .order_by("-period_start")
+            .first()
+            or episodes.order_by("-period_start").first()
+        )
+
+    return _cached("current", patient, lookup)
 
 
 def in_current_episode(queryset, patient, path="episode", episode=None):
@@ -102,7 +136,11 @@ def in_current_episode(queryset, patient, path="episode", episode=None):
     if episode is None:
         return queryset
     scope = Q(**{path: episode})
-    first = EpisodeOfCare.objects.filter(patient=patient).order_by("period_start").first()
+    first = _cached(
+        "first",
+        patient,
+        lambda: EpisodeOfCare.objects.filter(patient=patient).order_by("period_start").first(),
+    )
     if first is not None and first.pk == episode.pk:
         scope |= Q(**{f"{path}__isnull": True})
     return queryset.filter(scope)

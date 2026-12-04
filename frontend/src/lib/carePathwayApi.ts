@@ -2122,9 +2122,6 @@ export interface CareDashboard {
   /** The signed-in clinician's own work (owner decision 2026-11-05). */
   mine?: {
     clients: number;
-    tasks: number;
-    tasks_overdue: number;
-    decisions: number;
     /** Care-plan actions this clinician is responsible for (open episodes). */
     interventions?: { assigned: number; in_progress: number; completed: number };
     appointments_today: CareDashboard["todays_appointments"];

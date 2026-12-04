@@ -1,44 +1,10 @@
 import { render, screen } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { describe, expect, it, vi } from "vitest";
+import type { MyTask } from "../../lib/carePathwayApi";
 import { MyWorkCharts } from "./MyWorkCharts";
 
 vi.mock("../../auth/useAuth", () => ({ useAuth: () => ({ accessToken: "t" }) }));
-vi.mock("../../lib/carePathwayApi", () => ({
-  getMyTasks: vi.fn(() =>
-    Promise.resolve({
-      results: [
-        {
-          key: "a",
-          category: "Care plan",
-          text: "A",
-          overdue: true,
-          due_at: null,
-          patient_id: "p1",
-          patient: "Ann",
-        },
-        {
-          key: "b",
-          category: "Care plan",
-          text: "B",
-          overdue: false,
-          due_at: null,
-          patient_id: "p1",
-          patient: "Ann",
-        },
-        {
-          key: "c",
-          category: "Medicines",
-          text: "C",
-          overdue: false,
-          due_at: null,
-          patient_id: "p2",
-          patient: "Ben",
-        },
-      ],
-    }),
-  ),
-}));
 vi.mock("../../lib/caseloadApi", () => ({
   getCaseload: vi.fn(() =>
     Promise.resolve({
@@ -74,11 +40,41 @@ vi.mock("../../lib/caseloadApi", () => ({
   ),
 }));
 
+const TASKS = [
+  {
+    key: "a",
+    category: "Care plan",
+    text: "A",
+    overdue: true,
+    due_at: null,
+    patient_id: "p1",
+    patient: "Ann",
+  },
+  {
+    key: "b",
+    category: "Care plan",
+    text: "B",
+    overdue: false,
+    due_at: null,
+    patient_id: "p1",
+    patient: "Ann",
+  },
+  {
+    key: "c",
+    category: "Medicines",
+    text: "C",
+    overdue: false,
+    due_at: null,
+    patient_id: "p2",
+    patient: "Ben",
+  },
+] as MyTask[];
+
 describe("MyWorkCharts", () => {
   it("charts my own tasks and clients, without a client table", async () => {
     render(
       <MemoryRouter>
-        <MyWorkCharts interventions={{ assigned: 1, in_progress: 2, completed: 3 }} />
+        <MyWorkCharts interventions={{ assigned: 1, in_progress: 2, completed: 3 }} tasks={TASKS} />
       </MemoryRouter>,
     );
     expect(await screen.findByText("(1 overdue)")).toBeInTheDocument();

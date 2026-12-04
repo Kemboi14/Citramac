@@ -327,6 +327,13 @@ def patient_items(patient, now=None):
 
 
 def my_tasks(user):
+    """What is the signed-in clinician's to do; see _my_tasks. Read-only, so each
+    client's episode is looked up once for the whole list (episode_scope.remembered)."""
+    with episode_scope.remembered():
+        return _my_tasks(user)
+
+
+def _my_tasks(user):
     """
     What is the signed-in clinician's to do — theirs alone (owner decision
     2026-11-05), overdue first. Each item says why it is theirs (`why`):

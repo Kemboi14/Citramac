@@ -8,13 +8,11 @@ vi.mock("../../auth/useAuth", () => ({
 }));
 vi.mock("./MyWorkCharts", () => ({ MyWorkCharts: () => null }));
 vi.mock("../../lib/carePathwayApi", () => ({
+  getMyTasks: vi.fn(() => Promise.resolve({ results: [] })),
   getCareDashboard: vi.fn(() =>
     Promise.resolve({
       mine: {
         clients: 2,
-        tasks: 47,
-        tasks_overdue: 33,
-        decisions: 2,
         appointments_today: [],
         red_orange: [],
       },
