@@ -711,6 +711,7 @@ SECTIONS = [
                 "textarea",
                 rows=4,
                 full=True,
+                retired=True,
             ),
             F("sleep_hours", "Sleep — hours / night", "number", unit="h"),
             sel("sleep_quality", "Sleep quality", "intake-sleep-quality"),

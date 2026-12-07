@@ -320,13 +320,18 @@ def open_draft(patient, user):
     episode = services.get_or_open_episode(patient, user)
     draft = current_draft(patient, episode)
     if draft:
-        if fold_why_now(draft.sections) | mark_referral_concern(draft.sections):
+        if (
+            fold_why_now(draft.sections)
+            | fold_hpi(draft.sections)
+            | mark_referral_concern(draft.sections)
+        ):
             draft.save(update_fields=["sections", "updated_at"])
         return draft
     previous = latest_signed(patient, episode)
     if previous:
         sections = copy.deepcopy(previous.sections)
         fold_why_now(sections)
+        fold_hpi(sections)
         mark_referral_concern(sections)
         state = copy.deepcopy(previous.section_state)
         version = previous.version + 1
@@ -363,6 +368,25 @@ def fold_why_now(sections):
     if why_now:
         own = str(pres.get("own") or "").strip()
         pres["own"] = f"{own}\n\n{WHY_NOW_HEADING}\n{why_now}" if own else why_now
+    return True
+
+
+HPI_HEADING = "Notes on current symptoms"
+
+
+def fold_hpi(sections):
+    """The free-text box under the symptom notes is no longer asked
+    (2026-12-07). An editable intake that still holds text in it has the text
+    moved under the client's own description, so nothing typed is lost. Signed
+    versions are never passed here. Returns True when the sections changed."""
+    sx = sections.get("sx")
+    if not isinstance(sx, dict) or "hpi" not in sx:
+        return False
+    hpi = str(sx.pop("hpi") or "").strip()
+    if hpi:
+        pres = sections.setdefault("pres", {})
+        own = str(pres.get("own") or "").strip()
+        pres["own"] = f"{own}\n\n{HPI_HEADING}\n{hpi}" if own else hpi
     return True
 
 
@@ -477,6 +501,7 @@ def save_draft(draft, user, data):
     mark_referral_concern(merged)  # before hiding: text from before the question is kept
     _drop_hidden(merged)
     fold_why_now(merged)  # a form opened before the merge may still send it
+    fold_hpi(merged)
     schema.prune_keyed_notes(merged)
     draft.sections = merged
     state = dict(draft.section_state)
@@ -613,7 +638,11 @@ def _mirror_legacy_columns(draft):
     """Keep the one-shot columns other readers use (snapshot, export) in step."""
     s = draft.sections
     draft.presenting_concern = s.get("pres", {}).get("own", "")
-    draft.history = s.get("sx", {}).get("hpi", "")
+    sx = s.get("sx", {})
+    notes = sx.get("symptom_notes") or {}
+    draft.history = sx.get("hpi") or "\n".join(
+        str(v).strip() for v in notes.values() if str(v).strip()
+    )
     draft.symptoms = s.get("sx", {}).get("list", []) or []
     draft.formulation = s.get("form", {}).get("summary", "")
     draft.care_needs = s.get("impr", {}).get("needs", []) or []

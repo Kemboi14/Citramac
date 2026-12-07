@@ -157,10 +157,12 @@ class IntakeLifecycleTests(IntakeTestCase):
 
     def test_autosave_merges_sections_and_rejects_unknown_ones(self):
         self.draft()
-        self.save(sections={"sx": {"hpi": "Poor sleep"}}, section_state={"sx": "In progress"})
+        self.save(
+            sections={"sx": {"weight_change": "Lost 3 kg"}}, section_state={"sx": "In progress"}
+        )
         self.save(sections={"sx": {"onset": "x"}})
         data = self.draft().data
-        self.assertEqual(data["sections"]["sx"], {"hpi": "Poor sleep", "onset": "x"})
+        self.assertEqual(data["sections"]["sx"], {"weight_change": "Lost 3 kg", "onset": "x"})
         self.assertEqual(data["section_overview"]["sx"], "In progress")
         self.assertEqual(self.save(sections={"nope": {}}).status_code, 400)
         self.assertEqual(self.save(section_state={"sx": "Done-ish"}).status_code, 400)
@@ -208,7 +210,7 @@ class IntakeLifecycleTests(IntakeTestCase):
         self.assertEqual(signed.data["status"], "SIGNED")
         self.assertEqual(signed.data["version"], 1)
         # No draft remains, so saving is refused…
-        self.assertEqual(self.save(sections={"sx": {"hpi": "x"}}).status_code, 400)
+        self.assertEqual(self.save(sections={"sx": {"onset": "x"}}).status_code, 400)
         # …and reopening clones v1 into a v2 draft with nothing re-asked.
         again = self.draft().data
         self.assertEqual((again["status"], again["version"]), ("DRAFT", 2))
@@ -509,6 +511,28 @@ class RiskFormulationSignatureTests(IntakeTestCase):
         entry = self.risk()["carried"]["suicide:Thoughts"]
         self.assertTrue(entry["not_present"])
         self.assertTrue(entry["resolved_at"])
+
+
+class AdditionalSymptomNotesRetiredTests(IntakeTestCase):
+    """The free-text box under the symptom notes is no longer asked (2026-12-07)."""
+
+    def test_form_no_longer_asks_it(self):
+        schema = self.client.get(reverse("care-intake-schema"), **self.auth).data
+        sx = next(s for s in schema["sections"] if s["key"] == "sx")
+        self.assertNotIn("hpi", [f["key"] for f in sx["fields"]])
+
+    def test_a_draft_holding_it_has_it_moved_under_the_description(self):
+        self.draft()
+        with platform_admin_context():
+            draft = IntakeAssessment.objects.get(patient_id=self.pid)
+            draft.sections["pres"] = {"own": "Low mood"}
+            draft.sections["sx"] = {"hpi": "Worse after drinking"}
+            draft.save()
+        sections = self.draft().data["sections"]
+        self.assertEqual(
+            sections["pres"]["own"], "Low mood\n\nNotes on current symptoms\nWorse after drinking"
+        )
+        self.assertNotIn("hpi", sections["sx"])
 
 
 class WhyNowMergedTests(IntakeTestCase):

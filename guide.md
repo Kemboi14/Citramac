@@ -2555,6 +2555,9 @@ labels are shown in sentence case, not capitals.
    `sx.symptom_notes` keyed by the symptom code (field type `keyed_notes`). A note is kept only
    while its symptom is ticked (`intake_schema.prune_keyed_notes`, X-08). The overall
    free-text box (`sx.hpi`) is now "Additional notes on current symptoms". Summaries name each note by its symptom.
+8. **"Additional notes on current symptoms" is no longer asked** (`sx.hpi` marked `retired`). An
+   editable intake that still holds text there has it moved under the client's own description,
+   headed "Notes on current symptoms" (`intake.fold_hpi`). Signed intakes keep and show it.
 6. **Labels.** "Onset / duration" is now "Duration of presenting problem", a text box like the
    others (same key, so earlier answers are unchanged). Each question in a schema section is its
    own row; an answer of three options or fewer is shown as radio buttons; a follow-up question is
