@@ -88,11 +88,13 @@ export function SchemaSection({
                 >
                   <div
                     className={
-                      followUp
-                        ? "border-l-2 border-brand-green/40 pl-4"
-                        : field.type === "textarea" || field.type === "multi" || field.full
-                          ? ""
-                          : "max-w-md"
+                      group.name
+                        ? "" // a grouped follow-up is a plain full row, aligned with the columns
+                        : followUp
+                          ? "border-l-2 border-brand-green/40 pl-4"
+                          : field.type === "textarea" || field.type === "multi" || field.full
+                            ? ""
+                            : "max-w-md"
                     }
                   >
                     {field.type === "keyed_notes" ? (
