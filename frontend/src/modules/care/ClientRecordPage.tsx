@@ -179,7 +179,11 @@ export function ClientRecordPage() {
       {/* Keyed by client: switching client unmounts every view, so a slow reply
           for the previous client can't land in this one's record. */}
       {loadedBanner && (
-        <MergeHistory key={`merge-${patientId}`} patientId={patientId} onChanged={onRecordChanged} />
+        <MergeHistory
+          key={`merge-${patientId}`}
+          patientId={patientId}
+          onChanged={onRecordChanged}
+        />
       )}
       <Fragment key={`view-${patientId}`}>{body}</Fragment>
     </div>
