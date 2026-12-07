@@ -613,7 +613,7 @@ class MarOrderTests(ModulesTestCase):
                 indication="Agitation",
                 replaces=self.prn,
             )
-        self.assertEqual(iv.prn_given_24h(replacement), 1)
+            self.assertEqual(iv.prn_given_24h(replacement), 1)
 
 
 class RestrictivePracticeV4Tests(ModulesTestCase):
