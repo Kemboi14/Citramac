@@ -1,5 +1,5 @@
 import type { IntakeSchema } from "../../../../lib/carePathwayApi";
-import { BTN_GHOST, BTN_SM, FIELD_LABEL, INPUT } from "../../shared/styles";
+import { BTN_GHOST, BTN_SM, INTAKE_LABEL, INPUT } from "../../shared/styles";
 import { Callout, SelectChoices } from "../../shared/ui";
 import type { ValueSetsApi } from "../../shared/useValueSets";
 import type { SectionValues } from "./fields";
@@ -117,7 +117,7 @@ export function MseSection({
         <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-3">
           {SPHERES.map((s) => (
             <label key={s.key} className="flex flex-col gap-1">
-              <span className={FIELD_LABEL}>{s.label}</span>
+              <span className={INTAKE_LABEL}>{s.label}</span>
               <SelectChoices
                 options={vs.options("intake-orientation")}
                 placeholder="Select…"
@@ -129,7 +129,7 @@ export function MseSection({
         </div>
         <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-3">
           <label className="flex flex-col gap-1 sm:col-span-2">
-            <span className={FIELD_LABEL}>Attention test — result</span>
+            <span className={INTAKE_LABEL}>Attention test — result</span>
             <input
               className={INPUT}
               placeholder="e.g. months backwards, serial 7s"
@@ -138,7 +138,7 @@ export function MseSection({
             />
           </label>
           <label className="flex flex-col gap-1">
-            <span className={FIELD_LABEL}>Reliability of account</span>
+            <span className={INTAKE_LABEL}>Reliability of account</span>
             <SelectChoices
               options={vs.options("intake-reliability")}
               placeholder="Select…"
@@ -236,7 +236,7 @@ export function MseSection({
         className="rounded-xl border border-surface-border bg-surface-bg/60 p-3.5"
       >
         <label className="flex flex-col gap-1">
-          <span className={FIELD_LABEL}>MSE summary / clinically significant findings</span>
+          <span className={INTAKE_LABEL}>MSE summary / clinically significant findings</span>
           <ListTextarea
             rows={3}
             value={text("summary")}

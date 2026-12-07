@@ -12,7 +12,7 @@ import {
 } from "../../../../lib/carePathwayApi";
 import { searchDrugIndex, type DrugIndexEntry } from "../../../../lib/pharmacyApi";
 import { formatDateTime } from "../../shared/format";
-import { BTN, BTN_GHOST, BTN_SM, FIELD_LABEL, INPUT, TABLE, TD, TH } from "../../shared/styles";
+import { BTN, BTN_GHOST, BTN_SM, INTAKE_LABEL, INPUT, TABLE, TD, TH } from "../../shared/styles";
 import { Callout, ErrorNote, SelectChoices, Tag } from "../../shared/ui";
 import type { ValueSetsApi } from "../../shared/useValueSets";
 import { errorText } from "../../triage/helpers";
@@ -157,7 +157,7 @@ export function AllergySection({
         ))}
       </div>
       <label className="flex max-w-sm flex-col gap-1">
-        <span className={FIELD_LABEL}>Source of allergy information</span>
+        <span className={INTAKE_LABEL}>Source of allergy information</span>
         <SelectChoices
           options={vs.options("allergy-info-source")}
           placeholder="— select —"

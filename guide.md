@@ -2520,3 +2520,25 @@ is recorded. A person with no email or no phone on file gets the channels they h
      (2026-11-27). Sign-in nudges (profile incomplete, setup checklist) stay in-app.
 
 Not clinical data; no FHIR change. Reversibility: cheap. Messages already sent can't be recalled.
+
+### 2026-12-07 — intake Section 1: "why now" is part of the client's own description
+
+On the owner's decision of 2026-12-07, Section 1 asks one question where it asked two:
+*Client's own description — "What brings you here, what has changed recently, and what made you
+seek help now?"* (the existing required `pres.own`). The separate question "What has changed
+recently? What made the client seek care now?" (`why_now`) is no longer asked. Intake field
+labels are shown in sentence case, not capitals.
+
+1. **New intakes** no longer ask `why_now`. The field stays in `intake_schema` marked `retired`,
+   so it is never served to the form but signed intakes still show their answer in the summary,
+   versions and client report.
+2. **Editable intakes** that already hold a `why_now` answer (a draft, or the next version cloned
+   from a signed one) have it moved under the description, headed "Recent changes", when
+   they open or are saved (`intake.fold_why_now`). Nothing typed is lost; signed versions are never
+   changed.
+3. **From triage.** The description is pre-filled from the signed triage's main concern (`c_concern`)
+   followed by its brief description (`c_description`), which is where triage records what has
+   happened. The triage form itself is unchanged.
+
+FHIR: unchanged (QuestionnaireResponse; the field had no code). Reversibility: cheap — a form
+change; restoring the field means removing `retired`.

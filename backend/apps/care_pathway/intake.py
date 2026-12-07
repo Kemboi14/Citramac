@@ -286,7 +286,14 @@ def _fresh_sections(patient, episode=None):
             "at": signed.signed_at.isoformat() if signed.signed_at else "",
             "by": signed.signed_by.get_full_name() if signed.signed_by_id else "",
         }
-        concern = (signed.answers.get("c_concern") or te.presenting_concern or "").strip()
+        concern = "\n\n".join(
+            part
+            for part in (
+                (signed.answers.get("c_concern") or te.presenting_concern or "").strip(),
+                (signed.answers.get("c_description") or "").strip(),
+            )
+            if part
+        )
         if concern:
             sections["pres"]["own"] = concern
             sections["pres"]["_sources"] = {"own": provenance}
@@ -313,10 +320,13 @@ def open_draft(patient, user):
     episode = services.get_or_open_episode(patient, user)
     draft = current_draft(patient, episode)
     if draft:
+        if fold_why_now(draft.sections):
+            draft.save(update_fields=["sections", "updated_at"])
         return draft
     previous = latest_signed(patient, episode)
     if previous:
         sections = copy.deepcopy(previous.sections)
+        fold_why_now(sections)
         state = copy.deepcopy(previous.section_state)
         version = previous.version + 1
     else:
@@ -335,6 +345,24 @@ def open_draft(patient, user):
         section_state=state,
         current_section=previous.current_section if previous else "pres",
     )
+
+
+WHY_NOW_HEADING = "Recent changes"
+
+
+def fold_why_now(sections):
+    """Section 1's "why now" was merged into the client's own description
+    (2026-12-07). An editable intake that still holds an answer has it moved
+    under the description, so nothing typed is lost. Signed versions are never
+    passed here. Returns True when the sections changed."""
+    pres = sections.get("pres")
+    if not isinstance(pres, dict) or "why_now" not in pres:
+        return False
+    why_now = str(pres.pop("why_now") or "").strip()
+    if why_now:
+        own = str(pres.get("own") or "").strip()
+        pres["own"] = f"{own}\n\n{WHY_NOW_HEADING}\n{why_now}" if own else why_now
+    return True
 
 
 def _validate_payload(sections, section_state):
@@ -432,6 +460,7 @@ def save_draft(draft, user, data):
     _stamp_resolved_carried(merged.get("risk", {}), previous_risk, user)
     _link_past_history(merged)
     _drop_hidden(merged)
+    fold_why_now(merged)  # a form opened before the merge may still send it
     draft.sections = merged
     state = dict(draft.section_state)
     state.update(section_state)

@@ -620,9 +620,10 @@ SECTIONS = [
         "fields": [
             F(
                 "own",
-                "Client’s own description — “What brings you here / what would you like help with?”",
+                "Client’s own description — “What brings you here, what has changed recently, "
+                "and what made you seek help now?”",
                 "textarea",
-                rows=3,
+                rows=4,
                 full=True,
                 required=True,
             ),
@@ -634,11 +635,14 @@ SECTIONS = [
                 full=True,
             ),
             F("onset", "Onset / duration"),
+            # Merged into "own" (owner, 2026-12-07). Kept only so intakes signed
+            # before then still show their answer; never served to the form.
             F(
                 "why_now",
                 "What has changed recently? What made the client seek care now?",
                 "textarea",
                 rows=2,
+                retired=True,
             ),
             multi("type", "Type of presentation", "intake-presentation-type"),
             F(
@@ -1279,10 +1283,18 @@ def risk_rows_served():
     ]
 
 
+def _form_sections():
+    """The sections as the form asks them: retired fields are left out."""
+    return [
+        {**section, "fields": [f for f in section["fields"] if not f.get("retired")]}
+        for section in SECTIONS
+    ]
+
+
 def served_schema():
     return {
         "version": "1",
-        "sections": SECTIONS,
+        "sections": _form_sections(),
         "required": REQUIRED_SECTIONS,
         "riskRows": risk_rows_served(),
         "mseDomains": [

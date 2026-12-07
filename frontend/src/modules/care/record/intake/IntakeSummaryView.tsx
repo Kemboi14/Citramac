@@ -5,7 +5,7 @@ import { AnswerList } from "../../shared/AnswerList";
 import { ConfirmDialog } from "../../../../components/ConfirmDialog";
 import { ApiError } from "../../../../lib/apiClient";
 import { AutoResizeTextarea } from "../../shared/AutoResizeTextarea";
-import { BTN, BTN_SM, FIELD_LABEL, INPUT } from "../../shared/styles";
+import { BTN, BTN_SM, INTAKE_LABEL, INPUT } from "../../shared/styles";
 import { Callout, Card, Tag } from "../../shared/ui";
 
 /**
@@ -177,7 +177,7 @@ export function IntakeSummaryView({
           saved as a new version and the signed one stays on record unchanged.
         </p>
         <label className="mt-3 block">
-          <span className={FIELD_LABEL}>Reason for the edit (required)</span>
+          <span className={INTAKE_LABEL}>Reason for the edit (required)</span>
           <AutoResizeTextarea
             className={INPUT}
             value={reason}
