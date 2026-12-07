@@ -68,7 +68,7 @@ export function FieldControl({
         dropdown &&
         options.length > 0 &&
         options.length <= 4 &&
-        options.reduce((n, o) => n + o.display.length, 0) <= 36 ? (
+        options.reduce((n, o) => n + o.display.length, 0) <= 50 ? (
           <SegmentedChoices
             name={id}
             labelledBy={`${id}-label`}
@@ -321,9 +321,10 @@ function numberProblem(field: IntakeField, raw: string): string | null {
   return null;
 }
 
-/** A short single-choice answer in a grid: the options as one row of joined
- * buttons, the chosen one filled. Each is a real radio, so it is keyboard- and
- * screen-reader-operable and state is never shown by colour alone (bold too). */
+/** A short single-choice answer in a grid: the options as separate chips, the
+ * chosen one outlined and tinted in the same style as the intake's other chosen
+ * chips, with a tick, so state is never shown by colour alone. Each is a real
+ * radio, keyboard- and screen-reader-operable. */
 function SegmentedChoices({
   name,
   labelledBy,
@@ -338,19 +339,17 @@ function SegmentedChoices({
   onChange: (code: string) => void;
 }) {
   return (
-    <div
-      role="radiogroup"
-      aria-labelledby={labelledBy}
-      className="inline-flex max-w-full flex-wrap overflow-hidden rounded-lg border border-surface-border bg-surface-bg"
-    >
-      {options.map((option, index) => {
+    <div role="radiogroup" aria-labelledby={labelledBy} className="flex flex-wrap gap-1.5">
+      {options.map((option) => {
         const on = value === option.code;
         return (
           <label
             key={option.code}
-            className={`flex cursor-pointer items-center px-3 py-1.5 text-[13px] leading-5 transition-colors focus-within:ring-2 focus-within:ring-brand-green/40 ${
-              index > 0 ? "border-l border-surface-border" : ""
-            } ${on ? "bg-brand-green font-semibold text-white" : "text-ink-900 hover:bg-surface-card"}`}
+            className={`inline-flex cursor-pointer items-center gap-1.5 rounded-md border px-2.5 py-1 text-[13px] leading-5 transition-colors focus-within:ring-2 focus-within:ring-brand-green/30 ${
+              on
+                ? "border-brand-green bg-brand-green-tint font-medium text-brand-green-dark"
+                : "border-surface-border bg-surface-card text-ink-700 hover:border-ink-500"
+            }`}
           >
             <input
               type="radio"
@@ -359,6 +358,15 @@ function SegmentedChoices({
               checked={on}
               onChange={() => onChange(option.code)}
             />
+            {on && (
+              <svg
+                aria-hidden
+                viewBox="0 0 16 16"
+                className="h-3.5 w-3.5 fill-none stroke-current stroke-2"
+              >
+                <path d="M3.5 8.5l3 3 6-7" />
+              </svg>
+            )}
             {option.display}
           </label>
         );
