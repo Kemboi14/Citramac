@@ -1,3 +1,4 @@
+import { useState } from "react";
 import type { IntakeField, IntakeSections } from "../../../../lib/carePathwayApi";
 import { INTAKE_LABEL, INPUT } from "../../shared/styles";
 import { CheckChoices, RadioChoices, SelectChoices } from "../../shared/ui";
@@ -83,10 +84,18 @@ export function FieldControl({
     case "multi": {
       const options = vs.options(field.valueset ?? "");
       // "None" stands alone: ticking it clears the rest, ticking another clears it.
+      // Codes served as exclusive (e.g. insomnia / hypersomnia) can't be ticked
+      // together: the one just ticked replaces the other.
       const pick = (codes: string[]) => {
         const before = list(value);
-        if (!codes.includes("NONE") || codes.length === 1) return onChange(codes);
-        onChange(before.includes("NONE") ? codes.filter((c) => c !== "NONE") : ["NONE"]);
+        const added = codes.find((c) => !before.includes(c));
+        if (!added) return onChange(codes);
+        if (added === "NONE") return onChange(["NONE"]);
+        let next = codes.filter((c) => c !== "NONE");
+        for (const set of field.exclusive ?? []) {
+          if (set.includes(added)) next = next.filter((c) => c === added || !set.includes(c));
+        }
+        onChange(next);
       };
       if (pills) {
         control = (
@@ -123,6 +132,9 @@ export function FieldControl({
         </label>
       );
       break;
+    case "number":
+      control = <NumberInput id={id} field={field} value={text(value)} onChange={onChange} />;
+      break;
     default:
       control = (
         <div className="flex items-center gap-2">
@@ -145,8 +157,6 @@ export function FieldControl({
                     : "text"
               }
               className={INPUT}
-              min={field.min}
-              max={field.max}
               value={text(value)}
               required={field.required}
               onChange={(e) => onChange(e.target.value)}
@@ -230,4 +240,69 @@ function PillChoices({
       })}
     </div>
   );
+}
+
+/** A number field: narrow, and a value outside the served range (or not on its
+ * step) is shown as an error and never saved, so an impossible figure such as
+ * -4 or 30 hours of sleep can't reach the record. The server refuses it too. */
+function NumberInput({
+  id,
+  field,
+  value,
+  onChange,
+}: {
+  id: string;
+  field: IntakeField;
+  value: string;
+  onChange: (value: string) => void;
+}) {
+  const [draft, setDraft] = useState(value);
+  const [saved, setSaved] = useState(value);
+  if (value !== saved) {
+    // A new value from outside (another tab, a reload): show it.
+    setSaved(value);
+    setDraft(value);
+  }
+  const problem = numberProblem(field, draft);
+  return (
+    <div className="flex flex-wrap items-center gap-2">
+      <input
+        id={id}
+        type="number"
+        inputMode="decimal"
+        className={INPUT.replace("w-full", "w-24")}
+        min={field.min}
+        max={field.max}
+        step={field.step ?? "any"}
+        value={draft}
+        required={field.required}
+        aria-invalid={problem ? true : undefined}
+        aria-describedby={problem ? `${id}-range` : undefined}
+        onChange={(e) => {
+          setDraft(e.target.value);
+          if (!numberProblem(field, e.target.value)) onChange(e.target.value);
+        }}
+      />
+      {field.unit && <span className="text-xs text-ink-500">{field.unit}</span>}
+      {problem && (
+        <span id={`${id}-range`} role="alert" className="text-xs text-priority-red">
+          {problem}
+        </span>
+      )}
+    </div>
+  );
+}
+
+function numberProblem(field: IntakeField, raw: string): string | null {
+  if (raw.trim() === "") return null;
+  const n = Number(raw);
+  const unit = field.unit ? ` ${field.unit}` : "";
+  if (!Number.isFinite(n)) return "Enter a number";
+  if ((field.min !== undefined && n < field.min) || (field.max !== undefined && n > field.max)) {
+    return `Enter ${field.min ?? ""}–${field.max ?? ""}${unit}`;
+  }
+  if (field.step && Math.abs(n / field.step - Math.round(n / field.step)) > 1e-9) {
+    return `Use steps of ${field.step}${unit}`;
+  }
+  return null;
 }

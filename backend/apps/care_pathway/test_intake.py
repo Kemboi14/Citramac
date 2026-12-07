@@ -549,8 +549,18 @@ class SleepGroupTests(IntakeTestCase):
     def test_hours_of_sleep_out_of_range_are_refused(self):
         self.draft()
         self.assertEqual(self.save(sections={"sx": {"sleep_hours": "-4"}}).status_code, 400)
-        self.assertEqual(self.save(sections={"sx": {"sleep_hours": "25"}}).status_code, 400)
-        self.assertEqual(self.save(sections={"sx": {"sleep_hours": "4"}}).status_code, 200)
+        self.assertEqual(self.save(sections={"sx": {"sleep_hours": "21"}}).status_code, 400)
+        self.assertEqual(self.save(sections={"sx": {"sleep_hours": "4.3"}}).status_code, 400)
+        self.assertEqual(self.save(sections={"sx": {"sleep_hours": "4.5"}}).status_code, 200)
+
+    def test_sleep_problems_that_contradict_are_refused(self):
+        self.draft()
+        both = {"sleep_problems": ["INSOMNIA", "HYPERSOMNIA"]}
+        self.assertEqual(self.save(sections={"sx": both}).status_code, 400)
+        none = {"sleep_problems": ["NONE", "NIGHTMARES"]}
+        self.assertEqual(self.save(sections={"sx": none}).status_code, 400)
+        fine = {"sleep_problems": ["INSOMNIA", "NIGHTMARES"]}
+        self.assertEqual(self.save(sections={"sx": fine}).status_code, 200)
 
 
 class WhyNowMergedTests(IntakeTestCase):

@@ -2231,6 +2231,9 @@ export interface IntakeField {
   valueset?: string;
   unit?: string;
   min?: number;
+  step?: number;
+  /** Codes of a multi-choice answer that can't be ticked together. */
+  exclusive?: string[][];
   max?: number;
   hint?: string;
   rows?: number;
