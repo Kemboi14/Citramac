@@ -276,7 +276,8 @@ function TherapyEpisode({
                   <td className={TD}>
                     {s.withheld ? (
                       <span className="text-ink-500">
-                        Withheld — only the author or the client&apos;s care team may read this note.
+                        Withheld — only the author or the client&apos;s care team may read this
+                        note.
                       </span>
                     ) : s.notes.length > 120 ? (
                       `${s.notes.slice(0, 120)}…`
