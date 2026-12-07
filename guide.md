@@ -2549,6 +2549,10 @@ labels are shown in sentence case, not capitals.
    sleep problems, medical conditions, employment status, living situation, strengths and
    barriers to care. (Forensic history already has its detail box.) A `show_when` rule may now depend on a
    multi-choice answer (any ticked code), on the form and on the server (`intake_schema.shown`).
+6. **Labels.** "Onset / duration" is now "Duration of presenting problem", a text box like the
+   others (same key, so earlier answers are unchanged). Each question in a schema section is its
+   own row; an answer of three options or fewer is shown as radio buttons; a follow-up question is
+   indented under the one that opens it.
 7. **Describe current symptoms, severity, frequency, triggers and impact.** Under the
    current-symptoms list, each ticked symptom has its own compact row
    (the symptom's name and a box: severity, frequency, triggers and impact), stored as
@@ -2561,10 +2565,6 @@ labels are shown in sentence case, not capitals.
 9. **Tools recommended from symptoms** (`tools.py`, owner's decision): "Racing thoughts" now also
    recommends GAD-7 (it already recommended MDQ), and "Mood swings" recommends MDQ. A recommendation
    only; the clinician decides. Signed intakes and recorded tool decisions are unchanged.
-6. **Labels.** "Onset / duration" is now "Duration of presenting problem", a text box like the
-   others (same key, so earlier answers are unchanged). Each question in a schema section is its
-   own row; an answer of three options or fewer is shown as radio buttons; a follow-up question is
-   indented under the one that opens it.
 
 FHIR: unchanged (QuestionnaireResponse; the field had no code). Reversibility: cheap — a form
 change; restoring the field means removing `retired`.
