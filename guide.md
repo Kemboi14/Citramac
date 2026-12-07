@@ -2549,6 +2549,10 @@ labels are shown in sentence case, not capitals.
    sleep problems, medical conditions, employment status, living situation, strengths and
    barriers to care. (Forensic history already has its detail box.) A `show_when` rule may now depend on a
    multi-choice answer (any ticked code), on the form and on the server (`intake_schema.shown`).
+7. **Symptoms listed for description.** Ticking a current symptom adds a line "Symptom: " to
+   "Describe current symptoms…" (`sx.hpi`) for the clinician to complete; unticking removes the
+   line only while it is still empty (`intake/symptomLines.ts`). The system writes only the
+   symptom's own label, never a description, and never changes text already typed.
 6. **Labels.** "Onset / duration" is now "Duration of presenting problem", a text box like the
    others (same key, so earlier answers are unchanged). Each question in a schema section is its
    own row; an answer of three options or fewer is shown as radio buttons; a follow-up question is

@@ -28,6 +28,7 @@ import { BTN, BTN_GHOST, BTN_SM, INTAKE_LABEL, INPUT } from "../shared/styles";
 import { Callout, Card, ErrorNote, PageHeader, Tag } from "../shared/ui";
 import { useAutosaveDraft } from "../shared/useAutosaveDraft";
 import { useValueSets } from "../shared/useValueSets";
+import { symptomLines } from "./intake/symptomLines";
 import { errorText } from "../triage/helpers";
 import { InformationTrail } from "./InformationTrail";
 import { IntakeDiagnosisTab } from "./IntakeDiagnosisTab";
@@ -371,6 +372,14 @@ function IntakeWorkspace({
     patch(spec.key, { [key]: value });
     if (spec.key === "mh" && key in PAST_HISTORY_LINKS)
       setSections((prev) => linkPastHistory(prev, key, value));
+    if (spec.key === "sx" && key === "list") {
+      const label = (code: string) => vs.label("intake-symptoms", code);
+      const before = Array.isArray(values.list) ? (values.list as string[]).map(label) : [];
+      const after = Array.isArray(value) ? (value as string[]).map(label) : [];
+      const hpi = typeof values.hpi === "string" ? values.hpi : "";
+      const next = symptomLines(hpi, before, after);
+      if (next !== hpi) patch("sx", { hpi: next });
+    }
   };
   const setState = (state: IntakeSectionState) =>
     setStates((prev) => ({ ...prev, [spec.key]: state }));
