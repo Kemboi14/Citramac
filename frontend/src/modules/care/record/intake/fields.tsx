@@ -1,6 +1,6 @@
 import type { IntakeField, IntakeSections } from "../../../../lib/carePathwayApi";
 import { INTAKE_LABEL, INPUT } from "../../shared/styles";
-import { CheckChoices, SelectChoices } from "../../shared/ui";
+import { CheckChoices, RadioChoices, SelectChoices } from "../../shared/ui";
 import type { ValueSetsApi } from "../../shared/useValueSets";
 import { ListTextarea } from "./ListTextarea";
 import DateInput from "../../../../components/DateInput";
@@ -56,17 +56,30 @@ export function FieldControl({
         />
       );
       break;
-    case "select":
-      control = (
-        <SelectChoices
-          id={id}
-          options={vs.options(field.valueset ?? "")}
-          placeholder="— select —"
-          value={text(value)}
-          onChange={onChange}
-        />
-      );
+    case "select": {
+      const options = vs.options(field.valueset ?? "");
+      // A short answer (Yes / No, three options or fewer) is answered with one
+      // click and shows every choice at once; longer lists stay a drop-down.
+      control =
+        options.length > 0 && options.length <= 3 ? (
+          <RadioChoices
+            name={id}
+            labelledBy={`${id}-label`}
+            options={options}
+            value={text(value)}
+            onChange={onChange}
+          />
+        ) : (
+          <SelectChoices
+            id={id}
+            options={options}
+            placeholder="— select —"
+            value={text(value)}
+            onChange={onChange}
+          />
+        );
       break;
+    }
     case "multi": {
       const options = vs.options(field.valueset ?? "");
       if (pills) {

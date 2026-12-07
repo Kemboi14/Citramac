@@ -1079,7 +1079,12 @@ function SectionBody({
     default:
       if (spec.key === "sx") {
         // Mockup: the triggered chips sit right under the symptom list.
-        const at = spec.fields.findIndex((f) => f.key === "list") + 1;
+        // ("Describe the other symptom" stays with the list it belongs to.)
+        const at =
+          spec.fields.findIndex(
+            (f) =>
+              f.key === (spec.fields.some((g) => g.key === "list_other") ? "list_other" : "list"),
+          ) + 1;
         return (
           <div>
             <SchemaSection

@@ -599,6 +599,18 @@ def multi(key, label, vs, **extra):
     return F(key, label, "multi", valueset=vs, **extra)
 
 
+def other(parent, what):
+    """The description an "Other" answer needs, shown only while Other is chosen."""
+    return F(
+        f"{parent}_other",
+        f"Describe the other {what}",
+        "textarea",
+        rows=2,
+        full=True,
+        show_when={"field": parent, "in": ["OTHER"]},
+    )
+
+
 SECTIONS = [
     {
         "key": "hdr",
@@ -627,14 +639,20 @@ SECTIONS = [
                 full=True,
                 required=True,
             ),
+            sel(
+                "referral_concern",
+                "Is there a concern from a referrer, family or another source?",
+                "yes-no",
+            ),
             F(
                 "referral",
                 "Referral concern / concern described by family or other source",
                 "textarea",
                 rows=2,
                 full=True,
+                show_when={"field": "referral_concern", "in": ["yes"]},
             ),
-            F("onset", "Onset / duration"),
+            F("onset", "Duration of presenting problem", "textarea", rows=2, full=True),
             # Merged into "own" (owner, 2026-12-07). Kept only so intakes signed
             # before then still show their answer; never served to the form.
             F(
@@ -645,6 +663,7 @@ SECTIONS = [
                 retired=True,
             ),
             multi("type", "Type of presentation", "intake-presentation-type"),
+            other("type", "type of presentation"),
             F(
                 "goals",
                 "Client’s goals and expectations — “What would you like to be different?”",
@@ -674,6 +693,7 @@ SECTIONS = [
                     )
                 ],
             ),
+            other("list", "symptom"),
             F(
                 "hpi",
                 "Describe current symptoms, severity, frequency, triggers and impact",
@@ -691,6 +711,7 @@ SECTIONS = [
             sel("work", "Work / school functioning", "intake-work-function"),
             sel("social", "Social / relationship functioning", "intake-social-function"),
             multi("sleep_problems", "Sleep problems", "intake-sleep-problems"),
+            other("sleep_problems", "sleep problem"),
         ],
     },
     {
@@ -810,6 +831,7 @@ SECTIONS = [
         "core": False,
         "fields": [
             multi("conditions", "Medical conditions", "intake-medical-conditions"),
+            other("conditions", "medical condition"),
             F(
                 "history",
                 "Medical conditions, surgeries, hospitalisations",
@@ -1037,6 +1059,7 @@ SECTIONS = [
             sel("sen", "Learning difficulties / special educational needs", "intake-sen"),
             F("occupation", "Current employment / occupation"),
             sel("status", "Employment status", "intake-employment"),
+            other("status", "employment status"),
             F("impact", "Work / school impact of current condition"),
             sel("financial", "Financial stress / debt / basic-needs concern", "intake-financial"),
             F(
@@ -1057,6 +1080,7 @@ SECTIONS = [
             sel("marital", "Relationship / marital status", "intake-marital"),
             F("children", "Children / dependants"),
             sel("living", "Living situation", "intake-living"),
+            other("living", "living situation"),
             sel("housing", "Housing stability / safety", "intake-housing"),
             F("supports", "Main support people"),
             sel("isolation", "Social isolation / loneliness", "intake-isolation"),
@@ -1123,6 +1147,7 @@ SECTIONS = [
         "core": False,
         "fields": [
             multi("items", "Strengths and protective factors", "intake-strengths"),
+            other("items", "strength or protective factor"),
             F(
                 "client",
                 "Client-identified strengths: “What has helped you get through difficult times before?”",
@@ -1138,6 +1163,7 @@ SECTIONS = [
                 full=True,
             ),
             multi("barriers", "Barriers to care", "intake-barriers"),
+            other("barriers", "barrier to care"),
         ],
     },
     {
@@ -1281,6 +1307,14 @@ def risk_rows_served():
         {**row, "valueset": None, "optionCodes": {o: _code(o) for o in row["options"]}}
         for row in RISK_ROWS
     ]
+
+
+def shown(rule, values):
+    """Whether a `show_when` field is shown: the controlling answer (one code, or
+    any code of a multi-choice answer) is one of the listed codes."""
+    answer = values.get(rule["field"])
+    answers = answer if isinstance(answer, list) else [answer]
+    return any(a in rule["in"] for a in answers)
 
 
 def _form_sections():

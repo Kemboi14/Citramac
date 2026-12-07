@@ -2539,6 +2539,20 @@ labels are shown in sentence case, not capitals.
 3. **From triage.** The description is pre-filled from the signed triage's main concern (`c_concern`)
    followed by its brief description (`c_description`), which is where triage records what has
    happened. The triage form itself is unchanged.
+4. **Concern from another source** is asked first: *"Is there a concern from a referrer, family or
+   another source?"* (`pres.referral_concern`, served `yes-no`). The concern itself (`pres.referral`)
+   is shown and kept only after Yes; No removes it (X-08). An editable intake that already holds
+   concern text is answered Yes when it opens or is saved (`intake.mark_referral_concern`), so
+   nothing written is lost. Signed intakes are unchanged.
+5. **Every "Other" has a place to describe it.** Choosing Other opens *"Describe the other …"*
+   (`<field>_other`), kept only while Other is chosen: type of presentation, current symptoms,
+   sleep problems, medical conditions, employment status, living situation, strengths and
+   barriers to care. (Forensic history already has its detail box.) A `show_when` rule may now depend on a
+   multi-choice answer (any ticked code), on the form and on the server (`intake_schema.shown`).
+6. **Labels.** "Onset / duration" is now "Duration of presenting problem", a text box like the
+   others (same key, so earlier answers are unchanged). Each question in a schema section is its
+   own row; an answer of three options or fewer is shown as radio buttons; a follow-up question is
+   indented under the one that opens it.
 
 FHIR: unchanged (QuestionnaireResponse; the field had no code). Reversibility: cheap — a form
 change; restoring the field means removing `retired`.
