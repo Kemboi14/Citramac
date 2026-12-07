@@ -2568,7 +2568,7 @@ labels are shown in sentence case, not capitals.
 10. **Sleep problems: None** is an option (first, `care_pathway 0081`). On any multi-choice
     answer, None stands alone: ticking it clears the others and ticking another clears it.
 11. **Sleep in one place.** Hours of sleep, sleep quality and sleep problems are one group headed
-    "Sleep", first after the symptom notes (then "Appetite, energy and functioning"), each a panel with a plain heading. Hours of sleep must be
+    "Sleep", first after the symptom notes (then "Appetite, energy and functioning"), each a panel with a plain heading whose short questions sit side by side (text boxes and follow-ups take a full row). Hours of sleep must be
     0–20 in half hours; the form shows the limit and never saves a value outside it, and the server
     refuses one (`intake._validate_numbers`). Insomnia and Hypersomnia can't be recorded together
     (`exclusive`), nor None with anything; Nightmares and Other combine with either.
