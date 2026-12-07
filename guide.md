@@ -2629,7 +2629,6 @@ labels are shown in sentence case, not capitals.
 
 FHIR: unchanged (QuestionnaireResponse; the field had no code). Reversibility: cheap — a form
 change; restoring the field means removing `retired`.
-||||||| parent of 65c679d (Fix audit findings: therapy note access, medicine checks, signing races, sign-in, SHR and billing)
 
 ### 2026-12-07 — audit fixes: confidentiality, medicines, signing races, sign-in, money
 
@@ -2671,3 +2670,51 @@ captured except where named.
 
 FHIR: unchanged. Reversibility: cheap. Additive fields; no signed record changes.
 
+### 2026-12-07 (cont.) — audit fixes, second pass: races, money, reports, messages, access
+
+From the same audit report. Each item is a fix of existing behaviour. No migration and no new field.
+
+1. **Races.** The row is locked first for each of these: signing a care plan (two signers would get
+   the same version), completing a care-plan action, amending a statutory form, a co-sign request,
+   starting a psychiatric review, a triage re-check (a double click records one), a shift handover,
+   compiling an MOH 705 (the branch is locked, so a first compile of a month happens once) and
+   editing a lab result (an edit can't undo a validation). Signing a psychiatric assessment sends the
+   draft's id. A second click on a draft that is already signed is refused instead of signing an
+   empty note.
+2. **Sign-in.**
+   - A failed attempt is counted before the password is checked, so guesses sent together can't all
+     pass.
+   - Of two refreshes sent with the same token, only the first gets a new token.
+   - A one-time code or setup token can't be renewed once it is used. It can't renew a withdrawn
+     invite, and it can't renew a deactivated account. Only an open invite activates an account.
+3. **Branch access.** With no working branch chosen, only organisation-wide roles count; a role held
+   at one branch no longer opens another branch's records.
+4. **Money.**
+   - An order on the bill covers the quantity billed. Units dispensed beyond it are charged at that
+     bill line's service. Before this, every repeat dispense was free.
+   - In the billing overview, insurer remittances pay the claimed share first and the client's own
+     payments the unbilled share first. A client payment is limited to what the client owes. A
+     remittance is limited to what its claim still owes.
+5. **Reports.** The NACADA NDO report and the Clinical Report cover whole calendar months only.
+   Without this, two overlapping periods could reveal a withheld "<5" count by subtraction. Their
+   pages ask for From / To month.
+6. **Messages.**
+   - When the SMS gateway gives no answer in time, the SMS is marked failed and is never resent. It
+     may already have arrived, and a repeat would tell whoever reads the phone again.
+   - A delivery is not attempted before its backoff time.
+   - The retry sweep now queues deliveries instead of sending them one after another.
+7. **Ended episodes.** A care plan whose episode has ended can't be changed through the plan or
+   action endpoints, and an action in a signed plan is changed only through the next version.
+   Psychiatry and withdrawal deliveries complete actions in open episodes only.
+8. **Access.**
+   - Data-subject requests and erasure requests are open to the Org Admin, the compliance officer,
+     the Auditor (subject requests only), and holders of `records.registration` or
+     `clinical.care.record`. Before this, any signed-in account had access.
+   - Django admin now also hides the SHR cache, the HIE call log, the v3 offline archive,
+     notifications and their deliveries.
+9. **Dates.** Triage text and the NACADA "not in the future" check use the facility's time zone.
+   Frontend "today" and month ranges use local time, not UTC (`frontend/src/lib/dates.ts`).
+10. **Removed** (no caller): unused helpers in care_pathway, the SHR and SHA modules, retention and
+    notifications, and unused frontend API wrappers. `react-router-dom` is a runtime dependency.
+
+FHIR: unchanged. Reversibility: cheap. No record changes. Signed records and issued charges are untouched.

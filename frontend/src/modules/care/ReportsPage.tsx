@@ -5,6 +5,7 @@ import { ApiError } from "../../lib/apiClient";
 import { getCareReports, type CareReports, type Priority } from "../../lib/carePathwayApi";
 import { TABLE, TD, TH } from "./shared/styles";
 import { Card, ErrorNote, PageHeader, PriorityPill } from "./shared/ui";
+import { todayIso } from "../../lib/dates";
 
 // Operational overview: figures as they stand now. Period counts are the
 // Clinical report (ClinicalReportPage).
@@ -57,7 +58,7 @@ export function ReportsPage() {
         actions={
           <DocumentActions
             path="/care/reports/print/"
-            filename={`operational-overview-${new Date().toISOString().slice(0, 10)}`}
+            filename={`operational-overview-${todayIso()}`}
             label="Operational overview"
             disabled={!data}
             formats={["pdf", "xlsx", "csv"]}

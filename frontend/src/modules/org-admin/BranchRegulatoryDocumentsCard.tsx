@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { FileText, Loader2, Plus, Upload } from "lucide-react";
 import { useAuth } from "../../auth/useAuth";
-import { ApiError } from "../../lib/apiClient";
 import type { Branch } from "../../lib/branchesApi";
 import {
   BRANCH_REGULATOR_OPTIONS,
@@ -19,6 +18,7 @@ import {
 import { SaveButton } from "../../components/SaveButton";
 import { StatusPill } from "../care/shared/ui";
 import DateInput from "../../components/DateInput";
+import { errorText } from "../care/triage/helpers";
 
 const FIELD_CLASS =
   "rounded-sm border border-surface-border bg-surface-card px-3 py-2 text-sm text-ink-900 outline-none transition-colors duration-150 focus:border-brand-green";
@@ -70,10 +70,6 @@ function ExpiryPill({ record }: { record: BranchRegulatoryRecord }) {
     default:
       return <StatusPill tone="neutral">No expiry date</StatusPill>;
   }
-}
-
-function errorText(err: unknown, fallback: string) {
-  return err instanceof ApiError ? err.message : fallback;
 }
 
 /**

@@ -17,7 +17,7 @@ from rest_framework.exceptions import ValidationError
 
 from . import episode_scope, instruments
 from .intake_schema import _code
-from .models import AssessmentAttempt, OutcomeScore
+from .models import AssessmentAttempt, EpisodeOfCare, OutcomeScore
 
 CODES = [code for code, spec in instruments.INSTRUMENTS.items() if spec.get("withdrawal")]
 # How soon after an unscorable attempt to try again (clinical-neutral nudge, not a dose rule).
@@ -249,7 +249,11 @@ def complete_management(patient, user, note=""):
     from .models import CarePlanActivity
 
     activity = (
-        CarePlanActivity.objects.filter(care_plan__patient=patient, action_key="detox")
+        CarePlanActivity.objects.filter(
+            care_plan__patient=patient,
+            care_plan__episode__status__in=EpisodeOfCare.OPEN_STATUSES,
+            action_key="detox",
+        )
         .exclude(status="COMPLETED")
         .exclude(decision="DECLINED")
         .order_by("-created_at")

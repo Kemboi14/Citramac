@@ -251,6 +251,7 @@ def request_cosign(patient, user, kind, what, subject_type="", subject_id=""):
 
 @transaction.atomic
 def decide_cosign(req, user, action, note=""):
+    req.refresh_from_db(from_queryset=type(req).objects.select_for_update())
     if req.status != "REQUESTED":
         raise ValidationError({"detail": "This request has already been decided."})
     order_confirmation = req.subject_type == "PrescriptionItem" and req.kind in (

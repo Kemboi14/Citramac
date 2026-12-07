@@ -1,12 +1,12 @@
 import { useEffect, useMemo, useState } from "react";
 import { useAuth } from "../../auth/useAuth";
-import { ApiError } from "../../lib/apiClient";
 import {
   createServiceCatalogueItem,
   listServiceCatalogue,
   updateServiceCatalogueItem,
   type ServiceCatalogueItem,
 } from "../../lib/carePathwayApi";
+import { errorText } from "../care/triage/helpers";
 
 const CARD_CLASS = "rounded-lg border border-surface-border bg-surface-card shadow-sm";
 const TH =
@@ -18,10 +18,6 @@ const BTN =
   "inline-flex items-center justify-center rounded-[9px] border border-brand-green bg-brand-green px-3 py-1 text-xs font-semibold text-on-primary transition-colors duration-150 hover:border-brand-green-dark hover:bg-brand-green-dark disabled:cursor-not-allowed disabled:opacity-50";
 const SECONDARY_BTN =
   "inline-flex items-center justify-center rounded-[9px] border border-surface-border bg-surface-card px-3 py-1 text-xs font-semibold text-ink-700 transition-colors duration-150 hover:bg-surface-bg disabled:cursor-not-allowed disabled:opacity-50";
-
-function errorText(err: unknown, fallback: string) {
-  return err instanceof ApiError ? err.message : fallback;
-}
 
 const isMedication = (category: string) => category.trim().toLowerCase() === "medication";
 

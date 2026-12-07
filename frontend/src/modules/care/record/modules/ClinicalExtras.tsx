@@ -1,13 +1,9 @@
 import { useState, type ReactNode } from "react";
 import {
-  getLegalForms,
   getOat,
-  prepareLegalForm,
   recordNaloxone,
   referOat,
-  signLegalForm,
   updateOatStatus,
-  type LegalFormsState,
   type OatState,
 } from "../../../../lib/carePathwayApi";
 import { formatDateTime } from "../../shared/format";
@@ -214,55 +210,6 @@ export function OatModule({ patientId }: { patientId: string }) {
           Offered and declined
         </button>
       </Row>
-    </div>
-  );
-}
-
-export function LegalFormsModule({ patientId }: { patientId: string }) {
-  const { data, error, act, busy } = useModule<LegalFormsState>(patientId, getLegalForms);
-  return (
-    <div className="flex flex-col gap-3">
-      <ErrorNote>{error}</ErrorNote>
-      {data && data.catalogue.length === 0 && (
-        <Callout tone="warning">
-          No statutory forms are configured for this facility yet. Form numbers and titles must come
-          from the regulator.
-        </Callout>
-      )}
-      {data?.catalogue.map((f) => (
-        <Row key={f.key}>
-          {f.title}
-          <button
-            type="button"
-            className={`${BTN_GHOST} ${BTN_SM}`}
-            onClick={() => void act((t) => prepareLegalForm(t, patientId, f.key))}
-          >
-            Prepare
-          </button>
-        </Row>
-      ))}
-      {data?.results.map((f) => (
-        <Row key={f.id}>
-          <Tag tone={f.status === "SIGNED" ? "brand" : "warn"}>
-            {f.status === "SIGNED"
-              ? "Signed"
-              : f.status === "COSIGN_REQUESTED"
-                ? "Awaiting co-signature"
-                : "Draft"}
-          </Tag>
-          {data.catalogue.find((c) => c.key === f.form_key)?.title ?? f.form_key}
-          {f.status === "DRAFT" && (
-            <button
-              type="button"
-              className={`${BTN} ${BTN_SM}`}
-              disabled={busy}
-              onClick={() => void act((t) => signLegalForm(t, f.id))}
-            >
-              Sign
-            </button>
-          )}
-        </Row>
-      ))}
     </div>
   );
 }

@@ -27,6 +27,7 @@ import { formatDateTime } from "../../shared/format";
 import { BTN, BTN_GHOST, BTN_SM, INPUT, TABLE, TD, TH } from "../../shared/styles";
 import { Callout, Card, CheckChoices, ErrorNote, Field, RadioChoices, Tag } from "../../shared/ui";
 import { useRecordData } from "../useRecordData";
+import { errorText } from "../../triage/helpers";
 
 const VISIT_TYPES = [
   { code: "OP", display: "Outpatient" },
@@ -42,10 +43,6 @@ const STATUS_TONE: Record<ShrConsentStatus, "neutral" | "risk" | "brand" | "warn
   CLOSING: "warn",
   CLOSED: "neutral",
 };
-
-function errorText(err: unknown, fallback: string) {
-  return err instanceof ApiError ? err.message : fallback;
-}
 
 /** GET 403s for anyone outside the client's care team — shown as a note, not an error. */
 async function loadConsents(token: string, patientId: string) {

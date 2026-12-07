@@ -2,7 +2,6 @@ import { useEffect, useMemo, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { CheckCircle2, FileText, Save } from "lucide-react";
 import { useAuth } from "../../auth/useAuth";
-import { ApiError } from "../../lib/apiClient";
 import {
   decidePlanAction,
   getCarePlanCatalogue,
@@ -41,6 +40,7 @@ import type { SectionValues } from "./record/intake/fields";
 import { IntakeDiagnosisTab } from "./record/IntakeDiagnosisTab";
 import { PsychiatryMedicationPanel } from "./psychiatry/MedicationPanel";
 import { clientRecordPath } from "./shared/recordRoutes";
+import { errorText } from "./triage/helpers";
 
 const STRUCTURED_FIELDS: { key: string; label: string; hint: string; required?: boolean }[] = [
   {
@@ -222,10 +222,6 @@ function normalizedStructuredAssessment(value: Record<string, unknown>) {
     delete structured.formulation;
   }
   return structured;
-}
-
-function errorText(error: unknown, fallback: string) {
-  return error instanceof ApiError ? error.message : fallback;
 }
 
 function signedLocked(workspace: PsychiatryWorkspace | null) {
@@ -521,7 +517,7 @@ export function PsychiatryAssessmentPage() {
   };
 
   const run = async (action: "save" | "sign", payload = body): Promise<boolean> => {
-    if (!accessToken || !patientId) return false;
+    if (!accessToken || !patientId || saving) return false;
     setSaving(true);
     setActionError(null);
     setNotice(null);
@@ -1413,9 +1409,14 @@ export function PsychiatryAssessmentPage() {
             setActionError("Choose the outcome of the withdrawal review to sign.");
             return;
           }
-          const payload = withdrawal
-            ? { ...body, review_outcome: reviewOutcome, review_outcome_note: reviewOutcomeNote }
-            : body;
+          const draft = workspace.assessment;
+          const payload = {
+            ...body,
+            ...(withdrawal
+              ? { review_outcome: reviewOutcome, review_outcome_note: reviewOutcomeNote }
+              : {}),
+            ...(draft?.status === "DRAFT" ? { draft_id: draft.id } : {}),
+          };
           if (await run("sign", payload)) {
             setConfirmingSign(false);
             setReviewOutcome("");

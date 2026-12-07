@@ -104,6 +104,7 @@ def start(triage_encounter):
 
 @transaction.atomic
 def complete(task, user, outcome, note=""):
+    task.refresh_from_db(from_queryset=type(task).objects.select_for_update())
     if task.focus_type != FOCUS:
         raise ValidationError({"outcome": "Only a psychiatric review records an outcome."})
     if task.status == "COMPLETED":

@@ -1,7 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { Copy, Loader2, Plus, Search, Users } from "lucide-react";
 import { useAuth } from "../auth/useAuth";
-import { ApiError } from "../lib/apiClient";
 import {
   createRole,
   listPermissions,
@@ -19,6 +18,7 @@ import { Callout, StatusPill } from "../modules/care/shared/ui";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { Drawer } from "./Drawer";
 import { PermissionChangeDialog, PermissionMatrix } from "./PermissionMatrix";
+import { errorText } from "../modules/care/triage/helpers";
 
 const FIELD_CLASS =
   "w-full rounded-sm border border-surface-border bg-surface-card px-3 py-2 text-sm text-ink-900 outline-none transition-colors duration-150 focus:border-brand-green disabled:bg-surface-bg disabled:text-ink-500";
@@ -45,10 +45,6 @@ const KIND_LABEL: Record<RoleKind, string> = {
 
 function groupOf(role: Role): RoleKind | "retired" {
   return role.is_active ? role.kind : "retired";
-}
-
-function errorText(err: unknown, fallback: string) {
-  return err instanceof ApiError ? err.message : fallback;
 }
 
 /**

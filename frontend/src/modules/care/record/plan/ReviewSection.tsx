@@ -7,14 +7,10 @@ import { BTN, BTN_GHOST, BTN_SM, FIELD_LABEL, INPUT } from "../../shared/styles"
 import { ErrorNote } from "../../shared/ui";
 import { useValueSets } from "../../shared/useValueSets";
 import { errorText } from "../../triage/helpers";
+import { todayIso } from "../../../../lib/dates";
 
 const DECISION = "care-plan-review-decision";
 const SECTION_TITLE = "text-[11px] font-bold uppercase tracking-[.5px] text-ink-500";
-
-function todayIso() {
-  const d = new Date();
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
-}
 
 /** When the plan is next reviewed, and the reviews so far. A review records the
  * team's decision; changing the plan is done above and signed as a new version. */

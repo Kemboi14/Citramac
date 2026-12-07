@@ -48,6 +48,7 @@ export function AllergySection({
     criticality: "",
   });
   const [removing, setRemoving] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
 
   useEffect(() => {
     if (!accessToken) return;
@@ -61,13 +62,16 @@ export function AllergySection({
   }, [accessToken, patientId]);
 
   async function run(action: (token: string) => Promise<IntakeAllergy>) {
-    if (!accessToken) return;
+    if (!accessToken || busy) return;
+    setBusy(true);
     setError(null);
     try {
       setData(await action(accessToken));
       onChanged();
     } catch (e) {
       setError(errorText(e, "Couldn't save the allergy change."));
+    } finally {
+      setBusy(false);
     }
   }
 
@@ -418,7 +422,7 @@ export function AllergySection({
             <button
               type="button"
               className={BTN}
-              disabled={!draft.substance.trim() || !draft.criticality}
+              disabled={!draft.substance.trim() || !draft.criticality || busy}
               onClick={() =>
                 void run(async (token) => {
                   const next = await addIntakeAllergy(token, patientId, {

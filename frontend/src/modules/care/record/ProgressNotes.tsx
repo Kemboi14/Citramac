@@ -27,6 +27,7 @@ export function ProgressNotes({ patientId }: { patientId: string }) {
   const [savedText, setSavedText] = useState("");
   const [amends, setAmends] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
 
   const load = useCallback(() => {
     if (!accessToken) return;
@@ -56,6 +57,8 @@ export function ProgressNotes({ patientId }: { patientId: string }) {
   const UNSAVED_TITLE = "Save or sign the note you're writing first.";
 
   async function act(sign: boolean) {
+    if (busy) return;
+    setBusy(true);
     setError(null);
     try {
       const id = await persist();
@@ -70,6 +73,8 @@ export function ProgressNotes({ patientId }: { patientId: string }) {
       load();
     } catch (e) {
       setError(errorText(e, "Couldn't save the note."));
+    } finally {
+      setBusy(false);
     }
   }
 
@@ -102,7 +107,7 @@ export function ProgressNotes({ patientId }: { patientId: string }) {
           <button
             type="button"
             className={`${BTN_GHOST} ${BTN_SM}`}
-            disabled={!type}
+            disabled={!type || busy}
             onClick={() => void act(false)}
           >
             Save draft
@@ -110,7 +115,7 @@ export function ProgressNotes({ patientId }: { patientId: string }) {
           <button
             type="button"
             className={`${BTN} ${BTN_SM}`}
-            disabled={!type || !text.trim()}
+            disabled={!type || !text.trim() || busy}
             onClick={() => void act(true)}
           >
             Sign note

@@ -78,6 +78,28 @@ class DispensingTests(PharmacyFixture, APITestCase):
                 self.assertEqual(movement.movement_type, "DISPENSE")
                 self.assertEqual(movement.quantity, -row["quantity_dispensed"])
 
+    def test_an_order_on_the_bill_covers_its_quantity_and_more_is_charged(self):
+        """Audit 2026-12-07: every dispense after the bill line went uncharged."""
+        from apps.care_pathway.models import BillingService, ChargeItem
+
+        with platform_admin_context():
+            line = BillingService.objects.create(
+                organization=self.org, name="Fluoxetine", rate="10.00"
+            )
+            ChargeItem.objects.create(
+                organization=self.org,
+                patient=self.patient,
+                service=line,
+                quantity=2,
+                unit_price="10.00",
+                prescription_item=self.prescription_item,
+            )
+        self.assertEqual(self.dispense(2).status_code, 201)
+        self.assertEqual(self.dispense(3).status_code, 201)
+        with platform_admin_context():
+            extra = ChargeItem.objects.filter(dispense_record__isnull=False)
+            self.assertEqual([(c.quantity, c.service_id) for c in extra], [(3, line.id)])
+
     def test_a_dispense_in_error_goes_back_to_its_batch_and_its_charge_is_voided(self):
         from apps.care_pathway.models import BillingService, ChargeItem
         from apps.sysadmin_audit.models import AuditLogEntry
