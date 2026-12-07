@@ -60,12 +60,12 @@ export function SchemaSection({
               {group.name}
             </h4>
           )}
-          {/* A named group lays short questions side by side to keep the form short;
+          {/* A named group lays short questions out in aligned columns to keep the form short;
               text boxes and follow-ups take the full width. */}
           <div
             className={
               group.name
-                ? "flex flex-wrap items-start gap-x-10 gap-y-5 px-4 py-4"
+                ? "grid grid-cols-1 items-start gap-x-8 gap-y-5 px-4 py-4 sm:grid-cols-2 xl:grid-cols-3"
                 : "divide-y divide-surface-border"
             }
           >
@@ -79,8 +79,8 @@ export function SchemaSection({
                   className={
                     group.name
                       ? followUp || field.type === "textarea" || field.full
-                        ? "basis-full"
-                        : "min-w-[14rem]"
+                        ? "col-span-full"
+                        : "min-w-0"
                       : followUp
                         ? "!border-t-0 pb-4 pl-4 sm:ml-1"
                         : "py-4 first:pt-1 last:pb-1"
