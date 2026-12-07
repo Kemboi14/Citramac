@@ -1,5 +1,5 @@
 import type { IntakeField } from "../../../../lib/carePathwayApi";
-import { INPUT, INTAKE_LABEL } from "../../shared/styles";
+import { INTAKE_LABEL } from "../../shared/styles";
 import { AutoResizeTextarea } from "../../shared/AutoResizeTextarea";
 import type { ValueSetsApi } from "../../shared/useValueSets";
 
@@ -38,18 +38,13 @@ export function KeyedNotes({
           {chosen.map((code) => {
             const rowId = `${id}-${code}`;
             return (
-              <li
-                key={code}
-                className="grid grid-cols-1 gap-1 px-3 py-2 sm:grid-cols-[11rem_1fr] sm:items-center sm:gap-3"
-              >
+              <li key={code} className="flex flex-col gap-1.5 px-4 py-3">
                 <label htmlFor={rowId} className="text-[13px] font-medium text-ink-900">
                   {vs.label(valueset, code)}
                 </label>
                 <AutoResizeTextarea
                   id={rowId}
-                  plain
-                  rows={1}
-                  className={`${INPUT} w-full resize-none py-1.5 text-[13px]`}
+                  rows={2}
                   placeholder={field.placeholder}
                   // eslint-disable-next-line security/detect-object-injection -- served code.
                   value={notes[code] ?? ""}
