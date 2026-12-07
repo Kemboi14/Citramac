@@ -2549,11 +2549,12 @@ labels are shown in sentence case, not capitals.
    sleep problems, medical conditions, employment status, living situation, strengths and
    barriers to care. (Forensic history already has its detail box.) A `show_when` rule may now depend on a
    multi-choice answer (any ticked code), on the form and on the server (`intake_schema.shown`).
-7. **About each symptom.** Under the current-symptoms list, each ticked symptom has its own row
+7. **Describe current symptoms, severity, frequency, triggers and impact.** Under the
+   current-symptoms list, each ticked symptom has its own compact row
    (the symptom's name and a box: severity, frequency, triggers and impact), stored as
    `sx.symptom_notes` keyed by the symptom code (field type `keyed_notes`). A note is kept only
    while its symptom is ticked (`intake_schema.prune_keyed_notes`, X-08). The overall
-   "Describe current symptoms…" box stays as it is. Summaries name each note by its symptom.
+   free-text box (`sx.hpi`) is now "Additional notes on current symptoms". Summaries name each note by its symptom.
 6. **Labels.** "Onset / duration" is now "Duration of presenting problem", a text box like the
    others (same key, so earlier answers are unchanged). Each question in a schema section is its
    own row; an answer of three options or fewer is shown as radio buttons; a follow-up question is

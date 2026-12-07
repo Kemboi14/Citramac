@@ -628,4 +628,10 @@ class SymptomNotesTests(IntakeTestCase):
             rows = client_report._intake_sections(
                 intake, {("intake-symptoms", "LOW_MOOD"): "Low mood"}
             )[0]["rows"]
-        self.assertIn({"label": "About each symptom", "value": "Low mood: Most days"}, rows)
+        self.assertIn(
+            {
+                "label": "Describe current symptoms, severity, frequency, triggers and impact",
+                "value": "Low mood: Most days",
+            },
+            rows,
+        )
