@@ -215,10 +215,8 @@ USE_TZ = True
 STATIC_URL = "static/"
 STATIC_ROOT = BASE_DIR / "staticfiles"
 
-# Local filesystem in dev; production uses S3 via django-storages (already in
-# requirements/production.txt) per docs/12-DEVOPS-DEPLOYMENT.md §12.1's
-# "S3/GCS/equivalent object storage ... for attachments, lab PDFs, imaging
-# references" — swap DEFAULT_FILE_STORAGE in production.py when that's wired up.
+# Uploaded files live on the local filesystem (a persistent volume in production).
+# Object storage is not wired up; add django-storages and set STORAGES when it is.
 MEDIA_URL = "media/"
 MEDIA_ROOT = BASE_DIR / "mediafiles"
 
@@ -303,6 +301,9 @@ CELERY_RESULT_SERIALIZER = "json"
 # dispatch always goes through the real worker there.
 CELERY_TASK_ALWAYS_EAGER = env.bool("CELERY_TASK_ALWAYS_EAGER", default=False)
 CELERY_TASK_EAGER_PROPAGATES = CELERY_TASK_ALWAYS_EAGER
+# Backstop: a task stuck on any network call is killed rather than holding a
+# worker for good (each task's own timeouts should fire long before this).
+CELERY_TASK_TIME_LIMIT = env.int("CELERY_TASK_TIME_LIMIT", default=1800)
 
 CELERY_BEAT_SCHEDULE = {
     # Durable HIE outbox (guide.md §4): deliver queued / retry-due resources.
@@ -445,6 +446,10 @@ EMAIL_HOST_USER = env("EMAIL_HOST_USER", default="")
 EMAIL_HOST_PASSWORD = env("EMAIL_HOST_PASSWORD", default="")
 EMAIL_USE_TLS = env.bool("EMAIL_USE_TLS", default=False)
 EMAIL_USE_SSL = env.bool("EMAIL_USE_SSL", default=False)
+# Seconds. Django's SMTP backend reads this for every connection (the
+# organisations' own servers too), so a server that accepts and then goes
+# silent fails the send instead of hanging a Celery worker forever.
+EMAIL_TIMEOUT = env.int("EMAIL_TIMEOUT", default=20)
 DEFAULT_FROM_EMAIL = env("DEFAULT_FROM_EMAIL", default="no-reply@citramac.local")
 
 # ── SMS (OTP + appointment reminders via Onfon Media, see apps/notifications/sms.py) ──

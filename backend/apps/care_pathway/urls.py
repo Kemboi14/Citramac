@@ -870,7 +870,6 @@ urlpatterns = [
         name="platform-service-catalogue-item",
     ),
     path("care/dashboard/", views.DashboardView.as_view(), name="care-dashboard"),
-    path("care/outpatients/", views.OutpatientsView.as_view(), name="care-outpatients"),
     path("care/reports/", views.ReportsView.as_view(), name="care-reports"),
     path("care/reports/print/", views.ReportsPrintView.as_view(), name="care-reports-print"),
     path("care/clinical-report/", crview.ClinicalReportView.as_view(), name="care-clinical-report"),

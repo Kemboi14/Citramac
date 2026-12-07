@@ -1578,6 +1578,8 @@ def _previous(note, user):
         .first()
     )
     if legacy:
+        if not therapy.session_readable(user, legacy):
+            return {"restricted": True, "at": legacy.session_date.isoformat()}
         return {
             "id": None,
             "at": legacy.session_date.isoformat(),

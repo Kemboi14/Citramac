@@ -235,6 +235,7 @@ class MarAdministerView(APIView):
             witness=d.get("witness") or "",
             own_supply=d.get("own_supply", False),
             override_reason=d.get("override_reason", ""),
+            allergy_override_reason=d.get("allergy_override_reason", ""),
         )
         return Response(iv.mar_today(entry.admission.patient))
 
@@ -266,6 +267,7 @@ class MarOrderAdministerView(APIView):
             witness=d.get("witness") or "",
             own_supply=d.get("own_supply", False),
             override_reason=d.get("override_reason", ""),
+            allergy_override_reason=d.get("allergy_override_reason", ""),
         )
         return Response(iv.mar_today(patient), status=status.HTTP_201_CREATED)
 

@@ -41,6 +41,7 @@ interface DoseForm {
   witness: string;
   own: boolean;
   override: string;
+  allergy: string;
 }
 const EMPTY: DoseForm = {
   slot: "",
@@ -49,6 +50,7 @@ const EMPTY: DoseForm = {
   witness: "",
   own: false,
   override: "",
+  allergy: "",
 };
 
 const openSlots = (o: MarOrder) => o.slots.filter((s) => OPEN_STATES.includes(s.state));
@@ -112,6 +114,7 @@ export function MarModule({ patientId }: { patientId: string }) {
     witness: x.witness,
     own_supply: x.own,
     override_reason: x.override,
+    allergy_override_reason: x.allergy,
   });
 
   const witnesses = (mar?.witnesses ?? []).filter((p) => p.id !== profile?.id);
@@ -249,6 +252,21 @@ export function MarModule({ patientId }: { patientId: string }) {
                     value={x.notes}
                     onChange={(e) => patch(o.id, defaultSlot(o), { notes: e.target.value })}
                   />
+                  {o.allergy_alerts.length > 0 && (
+                    <div className="sm:col-span-2">
+                      <Callout tone="danger" role="alert">
+                        {o.allergy_alerts.join(" ")} Recorded after this order was placed — check
+                        with the prescriber. Giving it needs the reason recorded.
+                      </Callout>
+                      <input
+                        className={`${INPUT} mt-2`}
+                        aria-label="Reason for giving despite the allergy"
+                        placeholder="Reason for giving despite the allergy"
+                        value={x.allergy}
+                        onChange={(e) => patch(o.id, defaultSlot(o), { allergy: e.target.value })}
+                      />
+                    </div>
+                  )}
                   {o.at_max && (
                     <div className="sm:col-span-2">
                       <Callout tone="danger" role="alert">
@@ -278,7 +296,11 @@ export function MarModule({ patientId }: { patientId: string }) {
                         key={outcome}
                         type="button"
                         className={`${cls} ${BTN_SM}`}
-                        disabled={outcome === "ADMINISTERED" && o.at_max && !x.override.trim()}
+                        disabled={
+                          outcome === "ADMINISTERED" &&
+                          ((o.at_max && !x.override.trim()) ||
+                            (o.allergy_alerts.length > 0 && x.allergy.trim().length < 5))
+                        }
                         onClick={() =>
                           void chart(
                             o.id,

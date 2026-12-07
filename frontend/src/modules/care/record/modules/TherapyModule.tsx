@@ -274,7 +274,15 @@ function TherapyEpisode({
                   <td className={TD}>{s.n}</td>
                   <td className={TD}>{formatDate(s.at)}</td>
                   <td className={TD}>
-                    {s.notes.length > 120 ? `${s.notes.slice(0, 120)}…` : s.notes}
+                    {s.withheld ? (
+                      <span className="text-ink-500">
+                        Withheld — only the author or the client&apos;s care team may read this note.
+                      </span>
+                    ) : s.notes.length > 120 ? (
+                      `${s.notes.slice(0, 120)}…`
+                    ) : (
+                      s.notes
+                    )}
                     {s.activity && linkTitle(s.activity) && (
                       <div className="text-[11px] text-ink-500">for {linkTitle(s.activity)}</div>
                     )}

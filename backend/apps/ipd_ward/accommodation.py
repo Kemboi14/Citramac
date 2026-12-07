@@ -196,8 +196,6 @@ def close_stay(admission, at):
 
 
 def _void_nights_after(admission, ended_at):
-    from apps.billing.models import InvoiceLine
-
     now = timezone.now()
     for night in BedNight.objects.filter(admission=admission).select_related("charge"):
         if census_instant(night.night) <= ended_at:
@@ -205,8 +203,8 @@ def _void_nights_after(admission, ended_at):
         charge = night.charge
         if charge is None or charge.voided_at is not None:
             continue
-        if InvoiceLine.objects.filter(charge_item=charge).exists():
-            continue  # already billed: finance corrects it on the invoice
+        if charge.billed_as():
+            continue  # invoiced or claimed: finance corrects it there
         charge.voided_at = now
         charge.save(update_fields=["voided_at", "updated_at"])
 

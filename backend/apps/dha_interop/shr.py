@@ -727,9 +727,10 @@ def send_visit(consent, user):
         retry_safe=False,
         resend=True,
     )
-    if entry.status in ("CACHED", "RETRY", "REJECTED"):
-        hie_client.deliver(entry)
-        entry.refresh_from_db()
+    claimed = hie_client.claim(entry)
+    if claimed is not None:
+        hie_client.deliver(claimed)
+    entry.refresh_from_db()
     return entry
 
 

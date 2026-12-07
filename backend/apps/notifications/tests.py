@@ -481,7 +481,6 @@ EMAIL_TEMPLATES = [
     "notifications/emails/otp_email.html",
     "notifications/emails/notice_email.html",
     "notifications/emails/nacada_report_email.html",
-    "notifications/emails/risk_alert_email.html",
 ]
 
 

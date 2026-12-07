@@ -360,6 +360,9 @@ def _recalculate(claim):
 def create_claim(user, patient, charge_ids=None):
     """Draft a claim from the client's unclaimed, priced charges. Conditional:
     an existing draft for this client is extended rather than duplicated."""
+    # One cashier at a time per client: two at once each saw the full balance
+    # (or the same unclaimed charges) and both went through (audit 2026-12-07).
+    type(patient).objects.select_for_update().filter(pk=patient.pk).exists()
     payer = claim_payer(patient)
     if not payer:
         raise BillingError(
@@ -855,6 +858,9 @@ def _outstanding(patient):
 
 @transaction.atomic
 def record_payment(user, patient, data):
+    # One cashier at a time per client: two at once each saw the full balance
+    # (or the same unclaimed charges) and both went through (audit 2026-12-07).
+    type(patient).objects.select_for_update().filter(pk=patient.pk).exists()
     key = str(data.get("idempotency_key") or "").strip()[:64]
     if key:
         existing = Payment.objects.filter(idempotency_key=key).first()

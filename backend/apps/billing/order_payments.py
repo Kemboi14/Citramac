@@ -71,11 +71,12 @@ def _patient(kind, order):
     return order.encounter.patient
 
 
-def _clearance(kind, order, events=None):
+def _clearance(kind, order, events=None, **known):
     return order_clearance(
         prescription_item=order if kind == "medication" else None,
         lab_order=order if kind == "lab" else None,
         events=events,
+        **known,
     )
 
 
@@ -83,7 +84,7 @@ def _name(user):
     return (user.get_full_name() or user.get_username()) if user else ""
 
 
-def _row(kind, order, clearance):
+def _row(kind, order, clearance, lines=None):
     patient = _patient(kind, order)
     if kind == "medication":
         what = f"{order.drug} — {order.dose}, {order.route}".strip(" ,—")
@@ -94,7 +95,7 @@ def _row(kind, order, clearance):
         when = order.ordered_at
         by = order.ordered_by
     charge = getattr(order, "charge_item", None)
-    line = tariff_line_for(kind, order)
+    line = tariff_line_for(kind, order, lines)
     return {
         "linked_service": str(line.pk) if line else "",
         "kind": kind,
@@ -128,7 +129,7 @@ def awaiting():
             "drug",
             "prescription__prescribed_by",
             "prescription__encounter__patient__insurer",
-            "payment_override",
+            "payment_override__overridden_by",
             "charge_item",
         )
         .order_by("-prescription__prescribed_at")
@@ -139,11 +140,27 @@ def awaiting():
             "loinc_code",
             "ordered_by",
             "encounter__patient__insurer",
-            "payment_override",
+            "payment_override__overridden_by",
             "charge_item",
         )
         .order_by("-ordered_at")
     )
+    from apps.care_pathway.models import BillingService
+    from apps.insurance_claims.models import PreAuthorization
+
+    # Read once for the page, not once per row.
+    preauth_encounters = set(
+        PreAuthorization.objects.filter(status="APPROVED", encounter__isnull=False).values_list(
+            "encounter_id", flat=True
+        )
+    )
+    lines = {}
+    for line in BillingService.objects.filter(active=True).exclude(
+        drug__isnull=True, lab_test__isnull=True
+    ):
+        for key in (("drug", line.drug_id), ("lab", line.lab_test_id)):
+            if key[1] is not None:
+                lines.setdefault(key, line)
     payers, events, rows = {}, {}, []
     for kind, orders in (("medication", medication), ("lab", labs)):
         for order in orders[:300]:
@@ -154,9 +171,15 @@ def awaiting():
                 continue  # cleared by payer or admission
             if patient.pk not in events:
                 events[patient.pk] = billing_events(patient)
-            clearance = _clearance(kind, order, events[patient.pk])
+            clearance = _clearance(
+                kind,
+                order,
+                events[patient.pk],
+                payer=None,
+                preauth_encounters=preauth_encounters,
+            )
             if not clearance["cleared"]:
-                rows.append(_row(kind, order, clearance))
+                rows.append(_row(kind, order, clearance, lines))
     rows.sort(key=lambda r: r["ordered_at"], reverse=True)
     return rows
 
@@ -260,15 +283,19 @@ def override(user, kind, pk, reason):
 # ── charging at hand-over ──────────────────────────────────────────────────
 
 
-def tariff_line_for(kind, order):
-    """The active tariff line linked to this order's medicine or test, if any."""
+def tariff_line_for(kind, order, known=None):
+    """The active tariff line linked to this order's medicine or test, if any.
+    `known` is {("drug" | "lab", id): line}, already read for a whole list."""
     from apps.care_pathway.models import BillingService
 
-    lines = BillingService.objects.filter(active=True)
     if kind in ("medication", "dispense"):
         drug_id = order.drug_id if kind == "medication" else order.prescription_item.drug_id
-        return lines.filter(drug_id=drug_id).first()
-    return lines.filter(lab_test_id=order.loinc_code_id).first()
+        if known is not None:
+            return known.get(("drug", drug_id))
+        return BillingService.objects.filter(active=True, drug_id=drug_id).first()
+    if known is not None:
+        return known.get(("lab", order.loinc_code_id))
+    return BillingService.objects.filter(active=True, lab_test_id=order.loinc_code_id).first()
 
 
 def _create_charge(user, patient, service, quantity, **link):
@@ -289,8 +316,12 @@ def _create_charge(user, patient, service, quantity, **link):
 
 def charge_dispense(user, prescription_item, records, clearance):
     """Charge each dispense record of a cleared order at the linked tariff line.
-    An order the client paid for upfront (PAID) is already charged."""
+    An order already on the bill (paid upfront, or added by the cashier before
+    an override or an admission cleared it) is not charged again."""
     if clearance["basis"] == "PAID":
+        return []
+    on_bill = getattr(prescription_item, "charge_item", None)
+    if on_bill is not None and on_bill.voided_at is None:
         return []
     service = tariff_line_for("medication", prescription_item)
     if service is None:
@@ -305,7 +336,8 @@ def charge_dispense(user, prescription_item, records, clearance):
 def charge_collection(user, lab_order, clearance):
     """Charge a collected sample's test at the linked tariff line, unless the
     order is already on the bill (paid upfront, or added by the cashier)."""
-    if clearance["basis"] == "PAID" or getattr(lab_order, "charge_item", None) is not None:
+    on_bill = getattr(lab_order, "charge_item", None)
+    if clearance["basis"] == "PAID" or (on_bill is not None and on_bill.voided_at is None):
         return None
     service = tariff_line_for("lab", lab_order)
     if service is None:

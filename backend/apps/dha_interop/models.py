@@ -204,6 +204,9 @@ class ShaCallbackEvent(models.Model):
     processed_at = models.DateTimeField(null=True, blank=True)
     # Why it could not be applied (unknown visit, from_state mismatch, …).
     outcome = models.TextField(blank=True)
+    # Failed tries to apply it (the re-read from the HIE failed); it is retried
+    # until sha_callbacks.MAX_ATTEMPTS, then recorded as given up.
+    attempts = models.PositiveSmallIntegerField(default=0)
 
     class Meta:
         ordering = ["-received_at"]

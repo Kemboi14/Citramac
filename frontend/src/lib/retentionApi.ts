@@ -209,12 +209,6 @@ export function listArchivedPatients(accessToken: string, q = "", page = 1) {
   });
 }
 
-export function getPatientRetentionStatus(accessToken: string, patientId: string) {
-  return apiRequest<PatientRetentionStatus>(`/retention/patients/${patientId}/`, {
-    accessToken,
-  });
-}
-
 export function restorePatient(accessToken: string, patientId: string, reason: string) {
   return apiRequest<ArchivedPatient>(`/retention/patients/${patientId}/restore/`, {
     method: "POST",

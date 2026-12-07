@@ -931,7 +931,7 @@ class JourneyAndBillingTests(CarePathwayApiTestCase):
         self.assertEqual(banner.data["priority"], "ORANGE")
 
     def test_dashboard_reports_and_record_views_respond(self):
-        for name in ("care-dashboard", "care-reports", "care-outpatients", "care-documents"):
+        for name in ("care-dashboard", "care-reports", "care-documents"):
             self.assertEqual(self.client.get(reverse(name), **self.auth).status_code, 200, name)
         for name in (
             "care-client-snapshot",

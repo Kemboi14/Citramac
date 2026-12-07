@@ -52,6 +52,10 @@ export function PharmacyPage() {
 
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  // An allergy recorded after the order was placed: the server asks for the
+  // clinical reason before it dispenses.
+  const [allergyPrompt, setAllergyPrompt] = useState<string | null>(null);
+  const [allergyReason, setAllergyReason] = useState("");
 
   useEffect(() => {
     if (!accessToken) return;
@@ -89,9 +93,25 @@ export function PharmacyPage() {
     setError(null);
     setBusy(true);
     try {
-      setDispensed(await dispenseMedication(accessToken, order.id, storeId, quantity, requestId));
+      setDispensed(
+        await dispenseMedication(
+          accessToken,
+          order.id,
+          storeId,
+          quantity,
+          requestId,
+          allergyReason,
+        ),
+      );
       setRequestId(crypto.randomUUID());
+      setAllergyPrompt(null);
+      setAllergyReason("");
     } catch (err) {
+      const allergy = err instanceof ApiError ? err.fields?.allergy_override_reason : undefined;
+      if (allergy) {
+        setAllergyPrompt(String(Array.isArray(allergy) ? allergy[0] : allergy));
+        return;
+      }
       setError(
         err instanceof ApiError ? err.message : "Couldn't reach the server. Nothing was dispensed.",
       );
@@ -149,6 +169,8 @@ export function PharmacyPage() {
                   setOrderId(e.target.value);
                   setDispensed(null);
                   setRequestId(crypto.randomUUID());
+                  setAllergyPrompt(null);
+                  setAllergyReason("");
                 }}
               >
                 <option value="">Choose an order…</option>
@@ -186,12 +208,33 @@ export function PharmacyPage() {
             </label>
             <button
               type="button"
-              disabled={busy || !order || !storeId || blocked || overQuantity || quantity < 1}
+              disabled={
+                busy ||
+                !order ||
+                !storeId ||
+                blocked ||
+                overQuantity ||
+                quantity < 1 ||
+                (allergyPrompt !== null && allergyReason.trim().length < 5)
+              }
               className={BUTTON_CLASS}
               onClick={dispense}
             >
               Dispense
             </button>
+          </div>
+        )}
+        {allergyPrompt && (
+          <div className="mt-3" role="alert">
+            <p className="text-sm font-semibold text-priority-red">{allergyPrompt}</p>
+            <label className={LABEL_CLASS}>
+              Reason for dispensing despite the allergy
+              <input
+                className={FIELD_CLASS}
+                value={allergyReason}
+                onChange={(e) => setAllergyReason(e.target.value)}
+              />
+            </label>
           </div>
         )}
         {remaining !== null && (

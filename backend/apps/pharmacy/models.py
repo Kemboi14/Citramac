@@ -377,6 +377,9 @@ class DispenseRecord(TenantScopedModel):
         "accounts.User", on_delete=models.SET_NULL, null=True, blank=True, related_name="+"
     )
     reversal_reason = models.TextField(blank=True)
+    # Why it was dispensed although an allergy recorded after the order was
+    # placed matches it (care_pathway.interventions.require_allergy_reason).
+    allergy_override_reason = models.CharField(max_length=400, blank=True)
 
     def __str__(self):
         return f"Dispensed {self.quantity_dispensed} of {self.prescription_item}"

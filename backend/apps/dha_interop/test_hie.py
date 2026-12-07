@@ -813,6 +813,24 @@ class ShrOutboxTests(HieFixture):
             self.assertEqual(FhirResourceCache.objects.get(pk=entry.pk).attempts, 0)
 
 
+class ShrClaimTests(HieFixture):
+    def test_a_queued_bundle_is_claimed_once_and_a_resend_does_not_unclaim_it(self):
+        """Audit 2026-12-07: a click and the drain (or two clicks) both sent it."""
+        with platform_admin_context():
+            entry = hie_client.enqueue(
+                self.org.id, hie_client.SHR_BUNDLE, {"resourceType": "Bundle"}, "k-claim"
+            )
+            self.assertIsNotNone(hie_client.claim(entry))
+            self.assertIsNone(hie_client.claim(entry))
+            # A second Send while the first is delivering queues the same row
+            # without making it due again.
+            again = hie_client.enqueue(
+                self.org.id, hie_client.SHR_BUNDLE, {"resourceType": "Bundle"}, "k-claim"
+            )
+            self.assertEqual(again.pk, entry.pk)
+            self.assertIsNone(hie_client.claim(again))
+
+
 class FhirR4ConformanceShrExamplesTests(SimpleTestCase):
     """Published SHR examples (guide.md §3 item 8): a routine visit, an edge
     case (inpatient, substance use) and an omission. Each must be valid base

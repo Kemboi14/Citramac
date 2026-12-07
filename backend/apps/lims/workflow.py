@@ -70,7 +70,6 @@ def require_open_for_result(order, specimen=None):
 
 @transaction.atomic
 def cancel_order(order, user, reason):
-    from apps.billing.models import InvoiceLine
     from apps.care_pathway.models import ChargeItem
 
     reason = str(reason or "").strip()
@@ -94,7 +93,7 @@ def cancel_order(order, user, reason):
     charge = ChargeItem.objects.filter(lab_order=order, voided_at__isnull=True).first()
     invoiced = False
     if charge is not None:
-        invoiced = InvoiceLine.objects.filter(charge_item=charge).exists()
+        invoiced = bool(charge.billed_as())
         if not invoiced:
             charge.voided_at = now
             charge.save(update_fields=["voided_at", "updated_at"])

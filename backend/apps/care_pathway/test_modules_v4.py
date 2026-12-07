@@ -136,6 +136,33 @@ class PrescribingOrderTests(ModulesTestCase):
         self.assertEqual(response.status_code, 400)
         self.assertIn("Prescribing locked", str(response.data))
 
+    def test_a_double_click_places_the_order_once(self):
+        first = self.order(client_request_id="req-dbl-1")
+        self.assertEqual(first.status_code, 201, first.data)
+        again = self.order(client_request_id="req-dbl-1")
+        self.assertEqual(again.status_code, 201, again.data)
+        with platform_admin_context():
+            self.assertEqual(
+                PrescriptionItem.objects.filter(
+                    prescription__client_request_id="req-dbl-1"
+                ).count(),
+                1,
+            )
+
+    def test_an_unconfirmed_or_declined_telephone_order_is_not_dispensed(self):
+        from rest_framework.exceptions import ValidationError
+
+        from apps.pharmacy import dispensing
+
+        placed = self.order(order_type="TELEPHONE", authorised_by=str(self.doctor.pk))
+        self.assertEqual(placed.status_code, 201, placed.data)
+        with platform_admin_context():
+            item = PrescriptionItem.objects.get(order_type="TELEPHONE")
+            self.psych.is_superuser = True  # a dispenser, for this check only
+            with self.assertRaises(ValidationError) as caught:
+                dispensing.dispense(self.psych, item, None, 1)
+        self.assertIn("confirmed", str(caught.exception.detail))
+
     def test_only_prescribers_place_orders_and_the_order_is_structured(self):
         state = self.as_(self.auth, "care-prescribing").data
         self.assertFalse(state["can_prescribe"])
@@ -393,7 +420,8 @@ class MarOrderTests(ModulesTestCase):
 
     def test_regular_orders_show_todays_dose_times_and_a_slot_dose_is_charted_on_it(self):
         row = self.order_row(self.get("care-mar").data, self.regular)
-        self.assertEqual(len(row["slots"]), 4)
+        # Today's four QDS times, plus any of yesterday's still inside 24 h.
+        self.assertTrue(set(iv.slot_times(self.regular)) <= {s["time"] for s in row["slots"]})
         self.assertTrue(all(s["entry"] is None for s in row["slots"]))
         first = row["slots"][0]["time"]
         done = self.give(self.regular, slot=first.isoformat())
@@ -456,6 +484,136 @@ class MarOrderTests(ModulesTestCase):
             **self.auth,
         )
         self.assertEqual(response.status_code, 400)  # the other client is not admitted
+
+    # ── audit 2026-12-07 ──
+    def test_a_dose_missed_before_midnight_stays_chartable_after_it(self):
+        from datetime import time
+
+        from . import facility_time
+
+        today = facility_time.local_date()
+        yesterday_22 = facility_time.combine_local(today - timedelta(days=1), time(22, 0))
+        just_after_midnight = facility_time.combine_local(today, time(0, 30))
+        slots = iv.open_slot_times(self.regular, now=just_after_midnight)
+        self.assertIn(yesterday_22, slots)  # QDS 22:00, not recorded yesterday
+        # A day later it has left the MAR (older than 24 h).
+        late_tonight = facility_time.combine_local(today, time(23, 0))
+        self.assertNotIn(yesterday_22, iv.open_slot_times(self.regular, now=late_tonight))
+
+    def test_the_legacy_mar_route_cannot_skip_the_witness_or_prn_checks(self):
+        made = self.client.post(
+            reverse("ipd-mar-list"),
+            {
+                "admission": str(self.admission.pk),
+                "prescription_item": str(self.prn.pk),
+                "scheduled_time": timezone.now().isoformat(),
+            },
+            format="json",
+            **self.auth,
+        )
+        self.assertEqual(made.status_code, 201, made.data)
+        given = self.client.post(
+            reverse("ipd-mar-administer", args=[made.data["id"]]),
+            {"status": "ADMINISTERED"},
+            format="json",
+            **self.auth,
+        )
+        self.assertEqual(given.status_code, 400)  # controlled drug: witness required
+        with platform_admin_context():
+            entry = MedicationAdministration.objects.get(pk=made.data["id"])
+        self.assertEqual(
+            (entry.status, entry.controlled_drug, entry.is_prn), ("SCHEDULED", True, True)
+        )
+
+    def test_the_legacy_mar_route_refuses_another_clients_order(self):
+        other_id = self.other_client()
+        with platform_admin_context():
+            other = Patient.objects.get(pk=other_id)
+            enc = Encounter.objects.create(
+                organization=self.org, patient=other, opened_by=self.nurse
+            )
+            rx = Prescription.objects.create(
+                organization=self.org, encounter=enc, prescribed_by=self.psych
+            )
+            theirs = PrescriptionItem.objects.create(
+                organization=self.org,
+                prescription=rx,
+                drug=self.regular.drug,
+                dose="1 mg",
+                route="Oral",
+                frequency="BD",
+            )
+        made = self.client.post(
+            reverse("ipd-mar-list"),
+            {
+                "admission": str(self.admission.pk),
+                "prescription_item": str(theirs.pk),
+                "scheduled_time": timezone.now().isoformat(),
+            },
+            format="json",
+            **self.auth,
+        )
+        self.assertEqual(made.status_code, 400)
+
+    def test_an_unconfirmed_telephone_order_is_not_given_through_either_route(self):
+        with platform_admin_context():
+            PrescriptionItem.objects.filter(pk=self.regular.pk).update(order_type="TELEPHONE")
+            entry = MedicationAdministration.objects.create(
+                organization=self.org,
+                admission=self.admission,
+                prescription_item=self.regular,
+                scheduled_time=timezone.now(),
+            )
+        self.assertEqual(self.give(self.regular).status_code, 400)
+        legacy = self.client.post(
+            reverse("ipd-mar-administer", args=[entry.pk]),
+            {"status": "ADMINISTERED"},
+            format="json",
+            **self.auth,
+        )
+        self.assertEqual(legacy.status_code, 400)
+        self.assertIn("confirmed", str(legacy.data))
+
+    def test_an_allergy_recorded_after_the_order_needs_a_reason_to_give_it(self):
+        self.assertEqual(
+            self.order_row(self.get("care-mar").data, self.regular)["allergy_alerts"], []
+        )
+        with platform_admin_context():
+            AllergyRecord.objects.create(
+                organization=self.org,
+                patient=self.patient(),
+                substance="Calmazine",
+                allergy_type="ALLERGY",
+            )
+        row = self.order_row(self.get("care-mar").data, self.regular)
+        self.assertEqual(len(row["allergy_alerts"]), 1)
+        refused = self.give(self.regular)
+        self.assertEqual(refused.status_code, 400)
+        self.assertIn("allergy_override_reason", refused.data)
+        given = self.give(
+            self.regular, allergy_override_reason="Prescriber reviewed: not a true allergy"
+        )
+        self.assertEqual(given.status_code, 201, given.data)
+        with platform_admin_context():
+            entry = MedicationAdministration.objects.get(prescription_item=self.regular)
+        self.assertTrue(entry.allergy_override_reason)
+
+    def test_the_prn_maximum_counts_doses_given_under_the_order_it_replaced(self):
+        first = self.give(self.prn, prn_indication="Agitation", witness=str(self.psych.pk))
+        self.assertEqual(first.status_code, 201, first.data)
+        with platform_admin_context():
+            replacement = PrescriptionItem.objects.create(
+                organization=self.org,
+                prescription=self.prn.prescription,
+                drug=self.prn.drug,
+                dose="2.5 mg",
+                route="Oral",
+                is_prn=True,
+                prn_max_per_24h=1,
+                indication="Agitation",
+                replaces=self.prn,
+            )
+        self.assertEqual(iv.prn_given_24h(replacement), 1)
 
 
 class RestrictivePracticeV4Tests(ModulesTestCase):
