@@ -597,3 +597,35 @@ class ReferralConcernQuestionTests(IntakeTestCase):
         self.assertEqual(self.draft().data["sections"]["pres"]["type_other"], "Court order")
         self.save(sections={"pres": {"type": ["RELAPSE"]}})
         self.assertNotIn("type_other", self.draft().data["sections"]["pres"])
+
+
+class SymptomNotesTests(IntakeTestCase):
+    """Each ticked symptom has its own note; an unticked one's note is not kept."""
+
+    def test_notes_follow_the_ticked_symptoms(self):
+        self.draft()
+        self.save(
+            sections={
+                "sx": {
+                    "list": ["LOW_MOOD", "PANIC"],
+                    "symptom_notes": {"LOW_MOOD": "Most days", "PANIC": "Twice a week"},
+                }
+            }
+        )
+        self.save(sections={"sx": {"list": ["LOW_MOOD"]}})
+        sx = self.draft().data["sections"]["sx"]
+        self.assertEqual(sx["symptom_notes"], {"LOW_MOOD": "Most days"})
+
+    def test_summary_names_each_note_by_its_symptom(self):
+        from . import client_report
+
+        with platform_admin_context():
+            intake = IntakeAssessment.objects.create(
+                organization=self.org,
+                patient_id=self.pid,
+                sections={"sx": {"symptom_notes": {"LOW_MOOD": "Most days"}}},
+            )
+            rows = client_report._intake_sections(
+                intake, {("intake-symptoms", "LOW_MOOD"): "Low mood"}
+            )[0]["rows"]
+        self.assertIn({"label": "About each symptom", "value": "Low mood: Most days"}, rows)

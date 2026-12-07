@@ -115,9 +115,13 @@ def _display_value(value, valueset, labels):
     if isinstance(value, dict):
         parts = []
         for key, child in value.items():
-            shown = _display_value(child, valueset, labels)
+            # A note keyed by a code (e.g. one per symptom) is named by that code's
+            # label and shown as written.
+            keyed = bool(valueset and (valueset, key) in labels)
+            shown = _display_value(child, None if keyed else valueset, labels)
+            name = labels[(valueset, key)] if keyed else key.replace("_", " ").capitalize()
             if shown:
-                parts.append(f"{key.replace('_', ' ').capitalize()}: {shown}")
+                parts.append(f"{name}: {shown}")
         return "; ".join(parts)
     if isinstance(value, bool):
         return "Yes" if value else "No"

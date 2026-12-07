@@ -1,6 +1,7 @@
 import type { IntakeField, IntakeSectionSpec } from "../../../../lib/carePathwayApi";
 import { GROUP_LABEL } from "../../shared/styles";
 import type { ValueSetsApi } from "../../shared/useValueSets";
+import { KeyedNotes } from "./KeyedNotes";
 import { FieldControl, type SectionValues } from "./fields";
 
 /** Renders every field of a section from the served schema. `skip` hides
@@ -73,18 +74,33 @@ export function SchemaSection({
                           : "max-w-md"
                     }
                   >
-                    <FieldControl
-                      idPrefix={`intake-${spec.key}`}
-                      field={field}
-                      value={values[field.key]}
-                      vs={vs}
-                      onChange={(value) => change(field.key, value)}
-                      carriedFrom={
-                        source
-                          ? `${source.stage ?? "an earlier step"}${source.version ? ` v${source.version}` : ""}`
-                          : undefined
-                      }
-                    />
+                    {field.type === "keyed_notes" ? (
+                      <KeyedNotes
+                        idPrefix={`intake-${spec.key}`}
+                        field={field}
+                        chosen={
+                          Array.isArray(values[field.keyed_on ?? ""])
+                            ? (values[field.keyed_on ?? ""] as string[])
+                            : []
+                        }
+                        value={values[field.key]}
+                        vs={vs}
+                        onChange={(value) => change(field.key, value)}
+                      />
+                    ) : (
+                      <FieldControl
+                        idPrefix={`intake-${spec.key}`}
+                        field={field}
+                        value={values[field.key]}
+                        vs={vs}
+                        onChange={(value) => change(field.key, value)}
+                        carriedFrom={
+                          source
+                            ? `${source.stage ?? "an earlier step"}${source.version ? ` v${source.version}` : ""}`
+                            : undefined
+                        }
+                      />
+                    )}
                   </div>
                 </div>
               );

@@ -694,13 +694,23 @@ SECTIONS = [
                 ],
             ),
             other("list", "symptom"),
+            # One note per ticked symptom (keyed by its code); notes for a symptom
+            # that is unticked are not kept (X-08).
+            F(
+                "symptom_notes",
+                "About each symptom",
+                "keyed_notes",
+                valueset="intake-symptoms",
+                keyed_on="list",
+                placeholder="Severity, frequency, triggers and impact",
+                full=True,
+            ),
             F(
                 "hpi",
                 "Describe current symptoms, severity, frequency, triggers and impact",
                 "textarea",
                 rows=4,
                 full=True,
-                hint="Each symptom ticked above is listed here — complete its line.",
             ),
             F("sleep_hours", "Sleep — hours / night", "number", unit="h"),
             sel("sleep_quality", "Sleep quality", "intake-sleep-quality"),
@@ -1316,6 +1326,24 @@ def shown(rule, values):
     answer = values.get(rule["field"])
     answers = answer if isinstance(answer, list) else [answer]
     return any(a in rule["in"] for a in answers)
+
+
+def prune_keyed_notes(sections):
+    """A `keyed_notes` field keeps a note only for an answer still chosen."""
+    for section in SECTIONS:
+        values = sections.get(section["key"])
+        if not isinstance(values, dict):
+            continue
+        for field in section["fields"]:
+            notes = values.get(field["key"])
+            if field["type"] != "keyed_notes" or not isinstance(notes, dict):
+                continue
+            chosen = values.get(field["keyed_on"]) or []
+            values[field["key"]] = {
+                code: str(text)
+                for code, text in notes.items()
+                if code in chosen and str(text or "").strip()
+            }
 
 
 def _form_sections():
