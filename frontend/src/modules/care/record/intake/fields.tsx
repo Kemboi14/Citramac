@@ -163,13 +163,7 @@ export function FieldControl({
           ) : (
             <input
               id={id}
-              type={
-                field.type === "datetime"
-                  ? "datetime-local"
-                  : field.type === "number"
-                    ? "number"
-                    : "text"
-              }
+              type={field.type === "datetime" ? "datetime-local" : "text"}
               className={INPUT}
               value={text(value)}
               required={field.required}
