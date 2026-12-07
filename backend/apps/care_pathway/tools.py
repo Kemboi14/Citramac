@@ -158,13 +158,14 @@ def triggers(patient):
         )
     if low_affect:
         add("PHQA" if age is not None and age < 18 else "PHQ9", "MSE: low affect / hopelessness")
-    anxious = [x for x in ("Anxiety/worry", "Panic") if _code(x) in sx]
+    anxious = [x for x in ("Anxiety/worry", "Panic", "Racing thoughts") if _code(x) in sx]
     if anxious:
         add("GAD7", "Symptoms: " + ", ".join(x.lower() for x in anxious))
     manic = [
         x
         for x in (
             "Elevated/expansive mood",
+            "Mood swings",
             "Reduced need for sleep",
             "Racing thoughts",
             "Impulsivity",

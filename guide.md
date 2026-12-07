@@ -2558,6 +2558,9 @@ labels are shown in sentence case, not capitals.
 8. **"Additional notes on current symptoms" is no longer asked** (`sx.hpi` marked `retired`). An
    editable intake that still holds text there has it moved under the client's own description,
    headed "Notes on current symptoms" (`intake.fold_hpi`). Signed intakes keep and show it.
+9. **Tools recommended from symptoms** (`tools.py`, owner's decision): "Racing thoughts" now also
+   recommends GAD-7 (it already recommended MDQ), and "Mood swings" recommends MDQ. A recommendation
+   only; the clinician decides. Signed intakes and recorded tool decisions are unchanged.
 6. **Labels.** "Onset / duration" is now "Duration of presenting problem", a text box like the
    others (same key, so earlier answers are unchanged). Each question in a schema section is its
    own row; an answer of three options or fewer is shown as radio buttons; a follow-up question is

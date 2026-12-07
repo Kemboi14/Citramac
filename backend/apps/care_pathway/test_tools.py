@@ -137,6 +137,15 @@ class ToolsApiTests(IntakeTestCase):
         self.assertEqual(tools["SAFETY"]["status"], "Recommended")
         self.assertEqual(tools["PAWSS"]["status"], "Not indicated")
 
+    def test_racing_thoughts_and_mood_swings_recommend_gad7_and_mdq(self):
+        self.draft()
+        self.save(sections={"sx": {"list": [_code("Racing thoughts"), _code("Mood swings")]}})
+        tools = self.tools()
+        self.assertEqual(tools["GAD7"]["status"], "Recommended")
+        self.assertIn("racing thoughts", tools["GAD7"]["why"][0])
+        self.assertEqual(tools["MDQ"]["status"], "Recommended")
+        self.assertIn("mood swings", tools["MDQ"]["why"][0])
+
     def test_an_adolescent_gets_the_adolescent_depression_tool(self):
         from apps.client_registry.models import Patient
 
