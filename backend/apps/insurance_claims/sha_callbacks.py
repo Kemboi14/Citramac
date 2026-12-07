@@ -128,12 +128,13 @@ class _Retry(Exception):
 
 def _failed_attempt(event, outcome):
     event.attempts += 1
+    event.save(update_fields=["attempts"])
     if event.attempts >= MAX_ATTEMPTS:
         return _finish(
             event, event.organization_id, f"{outcome} Gave up after {event.attempts} tries."
         )
     event.outcome = outcome[:2000]
-    event.save(update_fields=["attempts", "outcome"])
+    event.save(update_fields=["outcome"])
     return event
 
 

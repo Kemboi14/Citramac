@@ -697,6 +697,11 @@ class ShrTests(HieFixture):
                 consent_type=HIE_MENTAL_HEALTH,
                 decision="NO",
             )
+        with platform_admin_context():
+            # The send claimed the row for 10 minutes; the next drain comes after that.
+            FhirResourceCache.objects.filter(related_object_id=consent_id).update(
+                next_attempt_at=timezone.now()
+            )
         with FakeHie() as hie:
             hie.on("POST", "/shr/bundles", {"mediator_id": "x", "status": "accepted"})
             hie_client.drain_outbox()
