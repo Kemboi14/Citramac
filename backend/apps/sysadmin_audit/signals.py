@@ -52,6 +52,36 @@ MODEL_CONTENT_FIELDS = {
     # the audit trail keeps them only as a hash (security review 2026-12-03).
     "dha_interop.shatransactionlog": {"request_payload", "response_payload"},
     "dha_interop.shacallbackevent": {"payload"},
+    # Clinical narrative, saved on every autosave: the append-only trail keeps
+    # each draft only as a hash, never the words (audit 2026-12-07).
+    "care_pathway.psychotherapynote": {
+        "sections",
+        "generated_sections",
+        "section_edits",
+        "safety_detail",
+        "safety_ack_reason",
+        "history",
+    },
+    "mhp_program.psychotherapysession": {"session_notes", "goals", "extra"},
+    "care_pathway.progressnote": {"text", "data"},
+    "care_pathway.intakeassessment": {
+        "presenting_concern",
+        "history",
+        "symptoms",
+        "risk_notes",
+        "formulation",
+        "care_needs",
+        "sections",
+    },
+    "care_pathway.careplan": {
+        "formulation",
+        "crisis_plan",
+        "rationale",
+        "what_matters",
+        "disagreements",
+        "family_involvement",
+        "advance_statement",
+    },
 }
 
 

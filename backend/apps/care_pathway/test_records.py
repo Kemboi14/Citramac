@@ -139,6 +139,27 @@ class NoteAndEpisodeTests(RecordsTestCase):
         self.assertEqual(signed.data["status"], "SIGNED")
         self.assertEqual(signed.data["author"], author)
 
+    def test_note_text_reaches_the_audit_trail_only_as_a_hash(self):
+        from apps.sysadmin_audit.models import AuditLogEntry
+
+        n = self.post("care-client-notes", {"note_type": "WARD_ROUND", "text": "Heard voices"})
+        self.client.put(
+            reverse("care-note", args=[n.data["id"]]),
+            {"text": "Heard voices at night"},
+            format="json",
+            **self.auth,
+        )
+        with platform_admin_context():
+            diffs = str(
+                list(
+                    AuditLogEntry.objects.filter(
+                        model="care_pathway.progressnote", object_id=n.data["id"]
+                    ).values_list("field_diff", flat=True)
+                )
+            )
+        self.assertIn("text", diffs)  # the change is still recorded
+        self.assertNotIn("Heard voices", diffs)
+
     def test_closing_an_episode_needs_a_reason_when_unplanned_and_writes_status_history(self):
         self.assertEqual(
             self.post("care-client-episode-outcome", {"outcome": "LOST"}).status_code, 400

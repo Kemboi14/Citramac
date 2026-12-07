@@ -20,6 +20,13 @@ SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
 # alert (apps.security.evaluate.default_secret_problems) and a startup error log.
 ALERT_ON_DEFAULT_SECRETS = True
 
+# The committed SECRET_KEY would let anyone mint a valid Super Admin token, so
+# production refuses to start with it. (The field-encryption key only alerts:
+# changing it would make stored secrets unreadable, while a new SECRET_KEY only
+# signs everyone out.)
+if SECRET_KEY == DEFAULT_SECRET_KEY:  # noqa: F405
+    raise ImproperlyConfigured("DJANGO_SECRET_KEY must be set in production.")
+
 # No EMAIL_HOST env var means no SMTP server is configured for platform mail
 # (organisations may still have their own). Nothing is sent, and only the fact
 # that a message was withheld is logged: the console backend used here before

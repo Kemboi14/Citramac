@@ -154,6 +154,29 @@ def _count_failure(key, timeout):
     cache.touch(key, timeout)
 
 
+# A code allows 5 wrong tries, but a new code can be requested; this caps
+# wrong codes per account across codes (audit 2026-12-07).
+OTP_FAILURES_PER_DAY = 10
+
+
+def _otp_failure_key(user):
+    return f"otp-failures:{user.pk}"
+
+
+def _otp_locked(user):
+    from django.core.cache import cache
+
+    return cache.get(_otp_failure_key(user), 0) >= OTP_FAILURES_PER_DAY
+
+
+def _otp_too_many():
+    return _error(
+        "RATE_LIMITED",
+        "Too many incorrect codes for this account. Try again tomorrow.",
+        status.HTTP_429_TOO_MANY_REQUESTS,
+    )
+
+
 def _log_auth_event(user, action, request, extra_object_id=None):
     AuditLogEntry.objects.create(
         organization_id=getattr(user, "organization_id", None) if user else None,
@@ -479,6 +502,8 @@ class VerifyOtpView(APIView):
                 # token reveals nothing about which tokens exist.
                 return _error("OTP_INCORRECT", "Incorrect code.")
 
+            if _otp_locked(otp.user):
+                return _otp_too_many()
             result = otp.consume(data["otp"])
             if result == OneTimePassword.RESULT_EXPIRED:
                 return _error(
@@ -486,6 +511,7 @@ class VerifyOtpView(APIView):
                     "This code has expired or is no longer valid. Request a new one.",
                 )
             if result == OneTimePassword.RESULT_INCORRECT:
+                _count_failure(_otp_failure_key(otp.user), 24 * 3600)
                 return _error("OTP_INCORRECT", "Incorrect code.")
 
             if otp.purpose == OneTimePassword.PURPOSE_ACTIVATION:
@@ -830,12 +856,15 @@ class LoginVerifyOtpView(APIView):
             except OneTimePassword.DoesNotExist:
                 return _generic_error()
 
+            if _otp_locked(otp.user):
+                return _otp_too_many()
             result = otp.consume(data["otp"])
             if result == OneTimePassword.RESULT_EXPIRED:
                 return _error(
                     "OTP_EXPIRED", "This code has expired. Log in again to get a new one."
                 )
             if result == OneTimePassword.RESULT_INCORRECT:
+                _count_failure(_otp_failure_key(otp.user), 24 * 3600)
                 return _error("OTP_INCORRECT", "Incorrect code.")
 
             # Re-validate account/org state and the lockout counter, closing
@@ -932,6 +961,18 @@ class RefreshView(APIView):
 
         policy = SecurityPolicy.get_solo()
 
+        from .models import User
+        from .tokens import apply_identity_claims, issued_before_password_change
+
+        with platform_admin_context():
+            user = User.all_objects.filter(pk=refresh.get("user_id")).first()
+        if user is None or not user.is_active or issued_before_password_change(user, refresh):
+            return _error(
+                "INVALID_REFRESH_TOKEN",
+                "Refresh token is invalid or expired.",
+                status.HTTP_401_UNAUTHORIZED,
+            )
+
         try:
             refresh.blacklist()
         except (TokenError, AttributeError):
@@ -943,18 +984,11 @@ class RefreshView(APIView):
 
         # Re-read identity claims (branches, role) rather than carrying the
         # old token's forward — see tokens.apply_identity_claims.
-        from .models import User
-        from .tokens import apply_identity_claims
-
-        with platform_admin_context():
-            user = User.all_objects.filter(pk=refresh.get("user_id")).first()
-        if user is None or not user.is_active:
-            return _error(
-                "INVALID_REFRESH_TOKEN",
-                "Refresh token is invalid or expired.",
-                status.HTTP_401_UNAUTHORIZED,
-            )
         apply_identity_claims(refresh, user)
+        # Record the rotated token, so logout, the session cap and a password
+        # reset can revoke it (only the first login token was recorded).
+        with platform_admin_context():
+            refresh.outstand()
 
         access = refresh.access_token
         access.set_exp(lifetime=timedelta(minutes=policy.token_expiry_minutes))

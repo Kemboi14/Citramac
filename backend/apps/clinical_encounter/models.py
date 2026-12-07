@@ -222,6 +222,18 @@ class Prescription(TenantScopedModel):
         "accounts.User", on_delete=models.SET_NULL, null=True, blank=True, related_name="+"
     )
     prescribed_at = models.DateTimeField(default=timezone.now)
+    # Sent by the prescribing form so a double click or a retry places the
+    # order once (care_pathway.interventions.place_order).
+    client_request_id = models.CharField(max_length=64, blank=True, default="")
+
+    class Meta(TenantScopedModel.Meta):
+        constraints = [
+            models.UniqueConstraint(
+                fields=["organization", "client_request_id"],
+                condition=~models.Q(client_request_id=""),
+                name="unique_prescription_request",
+            )
+        ]
 
     def __str__(self):
         return f"Prescription for {self.encounter}"

@@ -1662,10 +1662,6 @@ export interface CarePlan {
   suggestions: { title: string; goal: string; module: string }[];
 }
 
-export function getCarePlan(accessToken: string, patientId: string) {
-  return apiRequest<CarePlan>(`/care/clients/${patientId}/care-plan/`, { accessToken });
-}
-
 export interface InterventionCorrection {
   at: string;
   by: string;
@@ -2155,10 +2151,6 @@ export interface OutpatientRow {
   last_visit: string | null;
   next_appointment: string | null;
   status: string;
-}
-
-export function getOutpatients(accessToken: string) {
-  return apiRequest<{ results: OutpatientRow[] }>("/care/outpatients/", { accessToken });
 }
 
 export interface CareReports {
@@ -2768,14 +2760,6 @@ export function updatePlanDetails(
   });
 }
 
-export function setPlanTaskDone(accessToken: string, taskId: string, done: boolean) {
-  return apiRequest<PlanAction>(`/care/plan-tasks/${taskId}/`, {
-    method: "PATCH",
-    body: { done },
-    accessToken,
-  });
-}
-
 export function listSeniors(accessToken: string) {
   return apiRequest<{ results: { id: string; name: string }[] }>("/care/seniors/", { accessToken });
 }
@@ -2856,38 +2840,6 @@ export interface MdtReviewRow {
   next_review: string | null;
 }
 
-export function listMdt(accessToken: string, patientId: string) {
-  return apiRequest<{ results: MdtReviewRow[] }>(`/care/clients/${patientId}/care-plan/mdt/`, {
-    accessToken,
-  });
-}
-
-export function scheduleMdt(accessToken: string, patientId: string, scheduledFor: string) {
-  return apiRequest<MdtReviewRow>(`/care/clients/${patientId}/care-plan/mdt/`, {
-    method: "POST",
-    body: { scheduled_for: scheduledFor },
-    accessToken,
-  });
-}
-
-export function recordMdt(
-  accessToken: string,
-  reviewId: string,
-  body: {
-    notes: string;
-    attendees?: string;
-    outcome?: string;
-    dissent?: string;
-    next_review?: string;
-  },
-) {
-  return apiRequest<MdtReviewRow>(`/care/mdt/${reviewId}/record/`, {
-    method: "POST",
-    body,
-    accessToken,
-  });
-}
-
 export interface CosignRow {
   id: string;
   patient_id: string;
@@ -2913,14 +2865,6 @@ export interface CosignRow {
 
 export function listCosign(accessToken: string, patientId: string) {
   return apiRequest<{ results: CosignRow[] }>(`/care/clients/${patientId}/cosign/`, {
-    accessToken,
-  });
-}
-
-export function requestCosign(accessToken: string, patientId: string, what: string) {
-  return apiRequest<CosignRow>(`/care/clients/${patientId}/cosign/`, {
-    method: "POST",
-    body: { what, kind: "GENERAL" },
     accessToken,
   });
 }
@@ -3080,6 +3024,7 @@ export interface MarEntry {
   administered_at: string | null;
   by: string;
   prn_max_override_reason: string;
+  allergy_override_reason?: string;
 }
 export interface MedicationOrder {
   id: string;
@@ -3146,6 +3091,9 @@ export interface MarOrder extends MedicationOrder {
   /** PRN only: doses given in the last 24 h, and whether the written maximum is reached. */
   given_24h: number | null;
   at_max: boolean;
+  /** Allergies recorded after the order was placed that match it: giving a
+   * dose needs the clinical reason (allergy_override_reason). */
+  allergy_alerts: string[];
 }
 export interface MarState {
   admission: string | null;
@@ -3163,6 +3111,7 @@ export interface DoseDocumentation {
   witness?: string;
   own_supply?: boolean;
   override_reason?: string;
+  allergy_override_reason?: string;
 }
 export const getMar = (t: string, id: string) =>
   apiRequest<MarState>(`/care/clients/${id}/mar/`, { accessToken: t });
@@ -3226,6 +3175,8 @@ export interface PrnDoseGiven {
   over_max_reason: string;
 }
 export interface OrderPayload {
+  /** One id per order being placed, so a double click or a retry places it once. */
+  client_request_id?: string;
   drug: string;
   dose: string;
   route: string;
@@ -3535,6 +3486,7 @@ export interface TherapySessionRow {
   activity: string;
   measure: { score_id: string; instrument: string; name: string; total: number } | null;
   has_process_notes: boolean;
+  withheld?: boolean;
   /** Present only for roles that may see restricted content. */
   process_notes?: string;
   /** The structured psychotherapy note (psychotherapyNoteApi), when written through it. */
@@ -3653,8 +3605,6 @@ export const setPlannedSessions = (t: string, episodeId: string, planned: number
   });
 export const agreeConfidentiality = (t: string, episodeId: string) =>
   post(t, `/care/therapy/${episodeId}/confidentiality/`);
-export const recordTherapySession = (t: string, id: string, body: Record<string, unknown>) =>
-  post(t, `/care/clients/${id}/therapy/sessions/`, body);
 export const getOat = (t: string, id: string) =>
   apiRequest<OatState>(`/care/clients/${id}/oat/`, { accessToken: t });
 export const referOat = (t: string, id: string, body: Record<string, unknown>) =>
@@ -3707,10 +3657,6 @@ export const prepareLegalForm = (t: string, id: string, formKey: string) =>
   post(t, `/care/clients/${id}/legal-forms/`, { form_key: formKey });
 export const signLegalForm = (t: string, formId: string) =>
   post(t, `/care/legal-forms/${formId}/sign/`);
-export const getModuleRecommendations = (t: string, id: string) =>
-  apiRequest<{ recommended: Record<string, string[]> }>(`/care/clients/${id}/modules/`, {
-    accessToken: t,
-  });
 export const markAppointmentMissed = (t: string, apptId: string, reason: string) =>
   post(t, `/care/appointments/${apptId}/missed/`, { reason });
 export const markRecontacted = (t: string, apptId: string) =>

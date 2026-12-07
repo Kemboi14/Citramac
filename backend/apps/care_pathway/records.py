@@ -220,6 +220,7 @@ def _check_type(note_type):
         raise ValidationError({"note_type": "Choose the note type."})
 
 
+@transaction.atomic
 def save_note(patient, user, data, note=None):
     if note is None:
         _check_type(data.get("note_type"))
@@ -233,6 +234,9 @@ def save_note(patient, user, data, note=None):
             author=user,
             amends=data.get("amends"),
         )
+    else:
+        # Waits for a signing in progress, so it never saves over a signed note.
+        note.refresh_from_db(from_queryset=type(note).objects.select_for_update())
     if note.status == "SIGNED":
         raise ValidationError({"detail": "A signed note cannot be edited — add an addendum."})
     note.text = str(data.get("text", ""))

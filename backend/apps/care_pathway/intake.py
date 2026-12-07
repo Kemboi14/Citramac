@@ -510,6 +510,8 @@ def _validate_mse(mse):
 
 @transaction.atomic
 def save_draft(draft, user, data):
+    # Waits for a signing in progress, so it never saves over a signed intake.
+    draft.refresh_from_db(from_queryset=type(draft).objects.select_for_update())
     if draft.status != IntakeAssessment.STATUS_DRAFT:
         raise ValidationError({"detail": "A signed intake cannot be edited — start a new version."})
     sections = data.get("sections") or {}
@@ -768,10 +770,12 @@ def set_edit_reason(patient, reason):
     return draft
 
 
+@transaction.atomic
 def sign_intake(draft, user, completeness, data=None):
     from apps.accounts.practitioner_profile import require_current_licence
 
     require_current_licence(user)
+    draft.refresh_from_db(from_queryset=type(draft).objects.select_for_update())
     if draft.status != IntakeAssessment.STATUS_DRAFT:
         raise ValidationError({"detail": "This intake is already signed."})
     if completeness not in dict(IntakeAssessment.COMPLETENESS_CHOICES):

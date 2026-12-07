@@ -54,6 +54,16 @@ class LegalDocumentCopyTests(LegalStatusTestCase):
         row = next(d for d in self.ws()["documents"] if d["id"] == doc_id)
         self.assertEqual([c["id"] for c in row["copies"]], [copy["id"]])
 
+    def test_the_generic_attachment_edit_cannot_archive_or_rename_a_signed_copy(self):
+        doc_id = self.start("VOLUNTARY")
+        copy_id = self.upload(doc_id).data["copies"][0]["id"]
+        url = reverse("attachment-detail", args=[copy_id])
+        for body in ({"doc_status": "ARCHIVED"}, {"description": "renamed"}):
+            response = self.client.patch(url, body, format="json", **self.auth)
+            self.assertEqual(response.status_code, 400, response.data)
+        with platform_admin_context():
+            self.assertNotEqual(Attachment.objects.get(pk=copy_id).doc_status, "ARCHIVED")
+
     def test_download_returns_the_file_and_is_audited(self):
         doc_id = self.start("VOLUNTARY")
         copy_id = self.upload(doc_id).data["copies"][0]["id"]

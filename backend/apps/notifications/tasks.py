@@ -106,53 +106,6 @@ def send_otp_email(email, code, purpose, organization_id=None):
     )
 
 
-@shared_task
-def notify_supervisors_of_risk(organization_id, encounter_id, patient_name):
-    """
-    Positive suicide/homicide-ideation flags escalate to a supervisor alert
-    — docs/07-CLINICAL-MODULES-SPEC.md §7.14.2 — sent to everyone whose role
-    carries clinical.risk_alerts.receive (any branch). Runs with platform_admin_context()
-    since Celery tasks have no request-bound tenant context of their own
-    (see apps.tenancy.context module docstring).
-    """
-    from apps.accounts.access import users_with_permission
-
-    with platform_admin_context():
-        supervisors = list(users_with_permission(["clinical.risk_alerts.receive"], organization_id))
-    if not supervisors:
-        return
-
-    for supervisor in supervisors:
-        create_notification(
-            recipient=supervisor,
-            category="RISK_ALERT",
-            title="Risk flag raised on a Mental Status Exam",
-            body=(
-                f"A Mental Status Exam for {patient_name} flagged positive suicidal or "
-                "homicidal ideation. Please review immediately."
-            ),
-            link="/clinical/encounter",
-            organization_id=organization_id,
-        )
-
-    # Email leaves the platform's access controls, so it never names the
-    # client (dispatch.py content rule); the in-app notice above does.
-    supervisor_emails = [s.email for s in supervisors]
-    connection, from_email = _resolve_connection(organization_id)
-    send_html_email(
-        subject="URGENT: Risk flag raised on a Mental Status Exam",
-        template_name="notifications/emails/risk_alert_email.html",
-        context={"encounter_id": encounter_id},
-        plain_message=(
-            f"A Mental Status Exam (encounter {encounter_id}) flagged positive suicidal "
-            "or homicidal ideation. Sign in to review it immediately."
-        ),
-        from_email=from_email,
-        recipient_list=supervisor_emails,
-        connection=connection,
-    )
-
-
 DELIVERY_MAX_ATTEMPTS = 5
 DELIVERY_BACKOFF_BASE_SECONDS = 300
 

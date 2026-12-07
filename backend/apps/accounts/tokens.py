@@ -54,6 +54,13 @@ def apply_identity_claims(token, user):
     token["last_name"] = user.last_name
 
 
+def issued_before_password_change(user, token):
+    """A token minted before the user's last password change: a reset must sign
+    out every session it was meant to end (audit 2026-12-07)."""
+    changed, iat = user.password_changed_at, token.get("iat")
+    return bool(changed and iat and int(iat) < int(changed.timestamp()))
+
+
 def issue_tokens(user, remember=False):
     """
     Embeds organization_id, branch_ids[], and role in the JWT claims so

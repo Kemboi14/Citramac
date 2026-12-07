@@ -644,7 +644,13 @@ class DispenseRecordViewSet(AuditedReadMixin, NoHardDeleteMixin, viewsets.ModelV
 
         try:
             records = dispensing.dispense(
-                request.user, prescription_item, store, quantity, request_id, clearance
+                request.user,
+                prescription_item,
+                store,
+                quantity,
+                request_id,
+                clearance,
+                allergy_override_reason=str(request.data.get("allergy_override_reason") or ""),
             )
         except InsufficientStock as exc:
             return Response(

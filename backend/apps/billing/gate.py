@@ -75,8 +75,15 @@ def billing_events(patient):
     return {event["id"]: event for event in billing_overview(patient)["events"]}
 
 
-def order_clearance(*, prescription_item=None, lab_order=None, events=None):
-    """Whether this medication or lab order may be handed over now."""
+_ASK = object()
+
+
+def order_clearance(
+    *, prescription_item=None, lab_order=None, events=None, payer=_ASK, preauth_encounters=None
+):
+    """Whether this medication or lab order may be handed over now. A list of many
+    orders passes what it already read once: `payer` (payer_clearance of the
+    client) and `preauth_encounters` (ids of encounters with an approved pre-auth)."""
     order = prescription_item or lab_order
     if order is None:
         raise ValueError("order_clearance needs a prescription item or a lab order")
@@ -95,13 +102,17 @@ def order_clearance(*, prescription_item=None, lab_order=None, events=None):
             f"Override by {by or 'a senior clinician'}: {override.reason}",
         )
 
-    by_payer = payer_clearance(patient)
+    by_payer = payer_clearance(patient) if payer is _ASK else payer
     if by_payer is not None:
         return by_payer
 
     from apps.insurance_claims.models import PreAuthorization
 
-    if PreAuthorization.objects.filter(encounter=encounter, status="APPROVED").exists():
+    if (
+        encounter.pk in preauth_encounters
+        if preauth_encounters is not None
+        else PreAuthorization.objects.filter(encounter=encounter, status="APPROVED").exists()
+    ):
         return _result(True, "PREAUTH", "Pre-authorisation approved")
 
     charge = getattr(order, "charge_item", None)

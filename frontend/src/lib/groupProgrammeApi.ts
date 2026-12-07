@@ -324,19 +324,6 @@ export function correctGroupEntry(
   });
 }
 
-export function completeGroupFollowUp(accessToken: string, entryId: string) {
-  return apiRequest<{ results: ClientGroupEntry[] }>(
-    `${BASE}/entries/${entryId}/follow-up/complete/`,
-    { method: "POST", accessToken },
-  );
-}
-
 export function getGroupUtilisation(accessToken: string) {
   return apiRequest<GroupUtilisation>(`${BASE}/utilisation/`, { accessToken });
-}
-
-export function getClientGroupEntries(accessToken: string, patientId: string) {
-  return apiRequest<{ results: ClientGroupEntry[] }>(`/care/clients/${patientId}/group-entries/`, {
-    accessToken,
-  });
 }

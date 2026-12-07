@@ -428,6 +428,7 @@ export function dispenseMedication(
   storeId: string,
   quantity: number,
   requestId: string,
+  allergyOverrideReason = "",
 ) {
   return apiRequest<DispenseRecord[]>("/pharmacy/dispense/", {
     method: "POST",
@@ -436,6 +437,7 @@ export function dispenseMedication(
       store: storeId,
       quantity_dispensed: quantity,
       client_request_id: requestId,
+      allergy_override_reason: allergyOverrideReason,
     },
     accessToken,
   });

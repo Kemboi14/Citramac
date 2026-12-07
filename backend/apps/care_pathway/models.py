@@ -1426,6 +1426,19 @@ class ChargeItem(TenantScopedModel):
     class Meta(TenantScopedModel.Meta):
         ordering = ["-delivered_at"]
 
+    def billed_as(self):
+        """Why this charge can't simply be voided: it is on an invoice, or on a
+        claim the payer has not rejected — finance corrects those, so the bill,
+        the claim and any payment stay in agreement. '' when it can be voided."""
+        from apps.billing.models import InvoiceLine
+        from apps.insurance_claims.models import ClaimLine
+
+        if InvoiceLine.objects.filter(charge_item=self).exists():
+            return "invoiced"
+        if ClaimLine.objects.filter(charge_item=self).exclude(claim__status="REJECTED").exists():
+            return "on a claim"
+        return ""
+
 
 class ConsentTemplate(TenantScopedModel):
     """Facility-approved consent wording (docs/15 §1.9 Legal & consent). Legal

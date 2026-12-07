@@ -364,12 +364,6 @@ export function listEligibleAdmissionPatients(accessToken: string, options?: { a
   );
 }
 
-export function getAdmissionFhirBundle(accessToken: string, admissionId: string) {
-  return apiRequest<Record<string, unknown>>(`/ipd/admissions/${admissionId}/fhir/`, {
-    accessToken,
-  });
-}
-
 // Psychiatric Nursing — MAR + nursing notes, docs/07-CLINICAL-MODULES-SPEC.md §7.7.
 
 export type MarStatus = "SCHEDULED" | "ADMINISTERED" | "MISSED" | "REFUSED";

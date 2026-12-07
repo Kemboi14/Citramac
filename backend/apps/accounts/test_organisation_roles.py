@@ -295,32 +295,3 @@ class OrganisationOwnedRolesTests(APITestCase):
                 **self.auth(self.super_token),
             )
             self.assertEqual(response.status_code, expected, role.name)
-
-    def test_risk_alerts_go_to_whoever_holds_the_permission(self):
-        from apps.notifications.models import Notification
-        from apps.notifications.tasks import notify_supervisors_of_risk
-
-        with platform_admin_context():
-            supervisor = User.objects.create_user(
-                email="sup@amani.test", organization=self.org, is_active=True
-            )
-            set_assignments(supervisor, [(self.own("clinical_supervisor"), None)])
-            nurse = User.objects.create_user(
-                email="n@amani.test", organization=self.org, is_active=True
-            )
-            set_assignments(nurse, [(self.own("nurse"), None)])
-        notify_supervisors_of_risk(str(self.org.id), "enc-1", "A Client")
-        with platform_admin_context():
-            told = set(
-                Notification.objects.filter(category="RISK_ALERT").values_list(
-                    "recipient__email", flat=True
-                )
-            )
-        self.assertEqual(told, {"sup@amani.test"})
-        from django.core import mail
-
-        # Email leaves the platform: it never names the client.
-        for message in mail.outbox:
-            self.assertNotIn("A Client", message.body)
-            for alternative, _ in getattr(message, "alternatives", []):
-                self.assertNotIn("A Client", alternative)

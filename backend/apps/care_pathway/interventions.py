@@ -14,7 +14,7 @@ import uuid
 from datetime import time, timedelta
 
 from django.conf import settings
-from django.db import transaction
+from django.db import IntegrityError, transaction
 from django.utils import timezone
 from rest_framework.exceptions import PermissionDenied, ValidationError
 
@@ -261,24 +261,21 @@ def record_observation_set(patient, user, data):
 # ── prescribing checks ──
 
 
-def prescribing_checks(patient, drug_name, drug=None):
-    """Allergy and duplicate checks, honest about what was not checked.
-
-    An allergy matches by name (as before) or, when the allergy is coded and the
-    medicine's ingredients are known, by Kenya Core ingredient code: the medicine
-    is that ingredient, or the pharmacist linked it to the ingredient
-    (pharmacy.ProductIngredient)."""
+def allergy_matches(patient, drug_name, drug=None, allergies=None):
+    """(hard stops, warnings, ingredient codes) for one medicine against the
+    client's recorded allergies. ``allergies`` may be passed in, already loaded,
+    when many orders are checked at once (the MAR)."""
     from apps.pharmacy.models import ingredient_codes
 
     name = (drug_name or "").strip().lower()
-    if not name:
-        raise ValidationError({"drug": "Name the medicine."})
     hard, warn = [], []
     ingredients = ingredient_codes(drug, patient.organization_id)
+    if allergies is None:
+        allergies = patient.allergy_records.exclude(verification_status="REFUTED").exclude(
+            clinical_status="RESOLVED"
+        )
     # INT-06: a true allergy hard-stops; an intolerance or ADR warns but does not block.
-    for allergy in patient.allergy_records.exclude(verification_status="REFUTED").exclude(
-        clinical_status="RESOLVED"
-    ):
+    for allergy in allergies:
         substance = allergy.substance.strip().lower()
         by_code = bool(allergy.substance_code_id) and allergy.substance_code_id in ingredients
         if by_code or (substance and (substance in name or name in substance)):
@@ -296,6 +293,20 @@ def prescribing_checks(patient, drug_name, drug=None):
                 warn.append(
                     f"Recorded {allergy.get_allergy_type_display().lower()} to {allergy.substance} ({tag}) matches {drug_name} ({how})."
                 )
+    return hard, warn, ingredients
+
+
+def prescribing_checks(patient, drug_name, drug=None):
+    """Allergy and duplicate checks, honest about what was not checked.
+
+    An allergy matches by name (as before) or, when the allergy is coded and the
+    medicine's ingredients are known, by Kenya Core ingredient code: the medicine
+    is that ingredient, or the pharmacist linked it to the ingredient
+    (pharmacy.ProductIngredient)."""
+    name = (drug_name or "").strip().lower()
+    if not name:
+        raise ValidationError({"drug": "Name the medicine."})
+    hard, warn, ingredients = allergy_matches(patient, drug_name, drug)
     if patient.allergy_status == "UNKNOWN":
         warn.append("Allergy status is unknown — assess before prescribing.")
     elif patient.allergy_records.filter(verification_status="UNCONFIRMED").exists():
@@ -394,10 +405,11 @@ def _confirmation_state(item):
         return {"state": ""}
     if item.cosigned_at:
         return {"state": "CONFIRMED"}
-    declined = confirmation_request(item, status="DECLINED")
-    if declined is not None and confirmation_request(item) is None:
-        return {"state": "DECLINED", "reason": declined.decline_reason}
     pending = confirmation_request(item)
+    if pending is None:
+        declined = confirmation_request(item, status="DECLINED")
+        if declined is not None:
+            return {"state": "DECLINED", "reason": declined.decline_reason}
     # The open request, so the confirming clinician can sign or decline it.
     return {"state": "AWAITING", "request_id": str(pending.pk) if pending else ""}
 
@@ -546,6 +558,11 @@ def place_order(patient, user, data):
     from . import plan_extras, services
     from .models import LocalConcept
 
+    request_id = str(data.get("client_request_id") or "").strip()[:64]
+    if request_id:
+        already = _order_for_request(patient, request_id)
+        if already is not None:
+            return already
     order_type = str(data.get("order_type") or "PRESCRIPTION").upper()
     if not LocalConcept.objects.filter(
         valueset_id=ORDER_TYPE_VALUESET_ID, code=order_type, active=True
@@ -650,9 +667,20 @@ def place_order(patient, user, data):
         encounter = services.clinical_encounter_for(
             patient, services.get_or_open_episode(patient, user), user
         )
-    rx = Prescription.objects.create(
-        organization_id=patient.organization_id, encounter=encounter, prescribed_by=user
-    )
+    try:
+        with transaction.atomic():
+            rx = Prescription.objects.create(
+                organization_id=patient.organization_id,
+                encounter=encounter,
+                prescribed_by=user,
+                client_request_id=request_id,
+            )
+    except IntegrityError:
+        # The same click arrived twice at once: the other request placed it.
+        already = _order_for_request(patient, request_id)
+        if already is None:
+            raise
+        return already
     item = PrescriptionItem.objects.create(
         organization_id=patient.organization_id,
         prescription=rx,
@@ -705,6 +733,19 @@ def place_order(patient, user, data):
             subject_id=item.pk,
         )
     return item
+
+
+def _order_for_request(patient, request_id):
+    from apps.clinical_encounter.models import PrescriptionItem
+
+    return (
+        PrescriptionItem.objects.filter(
+            prescription__client_request_id=request_id,
+            prescription__encounter__patient=patient,
+        )
+        .order_by("created_at")
+        .first()
+    )
 
 
 CONFIRMATION_KINDS = ("TELEPHONE_ORDER", "PRN_ORDER")
@@ -877,8 +918,15 @@ def prn_given_24h(item, now=None):
     from apps.ipd_ward.models import MedicationAdministration
 
     since = (now or timezone.now()) - timedelta(hours=24)
+    # A dose change replaces the order (medication_orders), so doses given
+    # under the orders it replaced count against the same 24 h maximum.
+    ids, current, seen = [item.pk], item, 0
+    while getattr(current, "replaces_id", None) and seen < 20:
+        ids.append(current.replaces_id)
+        current = type(item).objects.only("pk", "replaces_id").get(pk=current.replaces_id)
+        seen += 1
     return MedicationAdministration.objects.filter(
-        prescription_item=item, status="ADMINISTERED", administered_at__gte=since
+        prescription_item_id__in=ids, status="ADMINISTERED", administered_at__gte=since
     ).count()
 
 
@@ -894,7 +942,42 @@ def slot_times(item, now=None):
     return times
 
 
-def _order_mar(item, entries, now):
+def open_slot_times(item, now=None):
+    """Dose times a nurse can still chart: today's, plus yesterday's from the
+    last 24 h, so a 22:00 dose not recorded by midnight stays on the MAR as
+    missed instead of disappearing (audit 2026-12-07)."""
+    now = now or timezone.now()
+    times = slot_times(item, now) + slot_times(item, now - timedelta(days=1))
+    return sorted(t for t in set(times) if t >= now - timedelta(hours=24))
+
+
+def new_allergy_matches(item, allergies=None):
+    """Allergy hard stops for this order that the prescriber did not already
+    override when placing it: an allergy recorded after the order was placed.
+    Checked again on the MAR and at dispensing (audit 2026-12-07)."""
+    patient = item.prescription.encounter.patient
+    blocking, _, _ = allergy_matches(patient, item.drug.generic_name, item.drug, allergies)
+    overridden = {f.get("text") for f in (item.check_findings or []) if f.get("level") == "HARD"}
+    return [t for t in blocking if t not in overridden]
+
+
+def require_allergy_reason(item, reason):
+    """A dose or dispense against a newly recorded allergy needs the clinical
+    reason, as an override does when the order is placed. Returns the matches."""
+    matches = new_allergy_matches(item)
+    if matches and len((reason or "").strip()) < 5:
+        raise ValidationError(
+            {
+                "allergy_override_reason": (
+                    " ".join(matches)
+                    + " Recorded after this order was placed — check with the prescriber, and give the reason if it is still given."
+                )
+            }
+        )
+    return matches
+
+
+def _order_mar(item, entries, now, allergies=None):
     """One order on today's MAR: its dose times (charted or not yet) and, for a
     PRN, how many doses were given in the last 24 h against the written maximum."""
     by_time = {e.scheduled_time: e for e in entries if e.prescription_item_id == item.pk}
@@ -902,7 +985,7 @@ def _order_mar(item, entries, now):
     # An order that is not active has no doses to give: only what was already
     # recorded today is shown (medication_orders).
     if item.status == "active":
-        times = set(slot_times(item, now)) | {
+        times = set(open_slot_times(item, now)) | {
             t for t, e in by_time.items() if e.status == "SCHEDULED"
         }
     else:
@@ -919,6 +1002,7 @@ def _order_mar(item, entries, now):
     given = prn_given_24h(item, now) if item.is_prn else None
     return {
         **_order_row(item),
+        "allergy_alerts": (new_allergy_matches(item, allergies) if item.status == "active" else []),
         "slots": slots,
         "given_24h": given,
         "at_max": bool(item.is_prn and item.prn_max_per_24h and given >= item.prn_max_per_24h),
@@ -943,11 +1027,23 @@ def mar_today(patient):
         .order_by("scheduled_time")
     )
     rows = [_mar_row(e, now) for e in entries]
+    # Loaded once for every order's allergy re-check, not once per order.
+    allergies = list(
+        patient.allergy_records.exclude(verification_status="REFUTED").exclude(
+            clinical_status="RESOLVED"
+        )
+    )
     return {
         "admission": str(admission.id),
         "orders": [
-            _order_mar(item, entries, now)
-            for item in admission_orders(admission).select_related("prescription__prescribed_by")
+            _order_mar(item, entries, now, allergies)
+            for item in admission_orders(admission).select_related(
+                "prescription__prescribed_by",
+                "prescription__encounter__patient",
+                "cosigned_by",
+                "authorised_by",
+                "status_changed_by",
+            )
         ],
         "entries": rows,
         "pending_effects": [
@@ -985,6 +1081,7 @@ def _mar_row(e, now):
         "administered_at": e.administered_at,
         "by": _name(e.administered_by),
         "prn_max_override_reason": e.prn_max_override_reason,
+        "allergy_override_reason": e.allergy_override_reason,
     }
 
 
@@ -1020,6 +1117,19 @@ def resolve_witness(admission, user, witness_id):
     return User.objects.get(pk=wanted)
 
 
+def require_confirmed(item):
+    """A telephone or PRN order is given or dispensed only once confirmed
+    (2026-11-13); a declined one never is."""
+    if getattr(item, "order_type", "PRESCRIPTION") != "PRESCRIPTION" and not getattr(
+        item, "cosigned_at", None
+    ):
+        raise ValidationError(
+            {
+                "detail": "This order is not administerable until it is confirmed by the psychiatrist."
+            }
+        )
+
+
 @transaction.atomic
 def administer_order(admission, item, user, outcome, *, slot="", **documentation):
     """Record a dose against an order: at one of today's dose times, or — with
@@ -1037,14 +1147,7 @@ def administer_order(admission, item, user, outcome, *, slot="", **documentation
     from .medication_orders import require_active
 
     require_active(item, "given")
-    if getattr(item, "order_type", "PRESCRIPTION") != "PRESCRIPTION" and not getattr(
-        item, "cosigned_at", None
-    ):
-        raise ValidationError(
-            {
-                "detail": "This order is not administerable until it is confirmed by the psychiatrist."
-            }
-        )
+    require_confirmed(item)
     if slot:
         when = parse_datetime(str(slot))
         if when is None:
@@ -1053,8 +1156,10 @@ def administer_order(admission, item, user, outcome, *, slot="", **documentation
         entry = MedicationAdministration.objects.filter(
             admission=admission, prescription_item=item, scheduled_time=when
         ).first()
-        if entry is None and when not in slot_times(item, now):
-            raise ValidationError({"slot": "That is not one of today's dose times for this order."})
+        if entry is None and when not in open_slot_times(item, now):
+            raise ValidationError(
+                {"slot": "That is not one of this order's dose times in the last 24 hours."}
+            )
     else:
         entry = None
         when = now
@@ -1081,6 +1186,7 @@ def record_administration(
     witness="",
     own_supply=False,
     override_reason="",
+    allergy_override_reason="",
 ):
     """Given / Declined / Withheld — each with the documentation it needs.
 
@@ -1091,10 +1197,19 @@ def record_administration(
     entry = type(entry).objects.select_for_update().get(pk=entry.pk)
     if entry.status not in ("SCHEDULED", "MISSED"):
         raise ValidationError({"detail": "This dose has already been recorded."})
-    if outcome == "ADMINISTERED" and entry.prescription_item_id:
+    order = entry.prescription_item if entry.prescription_item_id else None
+    if order is not None:
+        # The order decides the checks, whichever route created the MAR row
+        # (ipd/mar/ rows were created with these flags off).
+        entry.is_prn = entry.is_prn or order.is_prn
+        entry.controlled_drug = entry.controlled_drug or order.controlled_drug
+    if outcome == "ADMINISTERED" and order is not None:
         from .medication_orders import require_active
 
-        require_active(entry.prescription_item, "given")
+        require_active(order, "given")
+        require_confirmed(order)
+        if require_allergy_reason(order, allergy_override_reason):
+            entry.allergy_override_reason = allergy_override_reason.strip()[:400]
     notes = (notes or "").strip()
     if outcome not in ("ADMINISTERED", "REFUSED", "WITHHELD"):
         raise ValidationError({"outcome": "Use ADMINISTERED, REFUSED or WITHHELD."})
@@ -1108,7 +1223,6 @@ def record_administration(
             witness_user = resolve_witness(entry.admission, user, witness)
         if entry.is_prn and not (indication or "").strip():
             raise ValidationError({"prn_indication": "Say why the PRN dose is being given now."})
-        order = entry.prescription_item
         if entry.is_prn and order:
             order = type(order).objects.select_for_update().get(pk=order.pk)
         if (

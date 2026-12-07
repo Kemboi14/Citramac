@@ -21,23 +21,24 @@ class RateLimitExceeded(Exception):
 def enforce_rate_limit(key, max_attempts, window_seconds):
     """Raise RateLimitExceeded once `key` is hit `max_attempts` times within `window_seconds`."""
     cache_key = f"ratelimit:{key}"
-    count = cache.get(cache_key, 0)
-    if count >= max_attempts:
+    # add + incr are each atomic, so concurrent requests can't all read 0.
+    cache.add(cache_key, 0, timeout=window_seconds)
+    try:
+        count = cache.incr(cache_key)
+    except ValueError:  # expired between add and incr
+        cache.add(cache_key, 1, timeout=window_seconds)
+        count = 1
+    if count > max_attempts:
         ttl = cache.ttl(cache_key) if hasattr(cache, "ttl") else window_seconds
         raise RateLimitExceeded(retry_after_seconds=ttl or window_seconds)
-    if count == 0:
-        cache.set(cache_key, 1, timeout=window_seconds)
-    else:
-        cache.incr(cache_key)
 
 
 def enforce_cooldown(key, cooldown_seconds):
     """Raise RateLimitExceeded if `key` was hit within the last `cooldown_seconds`."""
     cache_key = f"cooldown:{key}"
-    if cache.get(cache_key):
+    if not cache.add(cache_key, True, timeout=cooldown_seconds):
         ttl = cache.ttl(cache_key) if hasattr(cache, "ttl") else cooldown_seconds
         raise RateLimitExceeded(retry_after_seconds=ttl or cooldown_seconds)
-    cache.set(cache_key, True, timeout=cooldown_seconds)
 
 
 def enforce_general_rate_limit(client_ip):

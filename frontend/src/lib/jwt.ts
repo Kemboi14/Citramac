@@ -30,7 +30,3 @@ export function decodeAccessToken(token: string): AccessTokenClaims | null {
     return null;
   }
 }
-
-export function isTokenExpired(claims: AccessTokenClaims): boolean {
-  return claims.exp * 1000 <= Date.now();
-}

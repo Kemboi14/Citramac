@@ -85,6 +85,9 @@ export function PrescribingModule({
     [onOrdersChange],
   );
   const [error, setError] = useState<string | null>(null);
+  // Kept until the order is placed, so a double click or a retry places it once.
+  const [requestId, setRequestId] = useState(() => crypto.randomUUID());
+  const [placing, setPlacing] = useState(false);
   // The order being confirmed, so a double click sends one co-sign, not two.
   const [confirmingId, setConfirmingId] = useState<string | null>(null);
   const [query, setQuery] = useState("");
@@ -160,11 +163,13 @@ export function PrescribingModule({
   }
 
   async function place() {
-    if (!accessToken || !drug) return;
+    if (!accessToken || !drug || placing) return;
     setError(null);
+    setPlacing(true);
     try {
       setState(
         await placeOrder(accessToken, patientId, {
+          client_request_id: requestId,
           drug: drug.code,
           dose: form.dose.trim(),
           route: form.route,
@@ -181,6 +186,7 @@ export function PrescribingModule({
           ...(replacing ? { replaces: replacing.id } : {}),
         }),
       );
+      setRequestId(crypto.randomUUID());
       setReplacing(null);
       setDrug(null);
       setQuery("");
@@ -189,6 +195,8 @@ export function PrescribingModule({
       resetChecks();
     } catch (e) {
       setError(errorText(e, "Couldn't place the order."));
+    } finally {
+      setPlacing(false);
     }
   }
 
@@ -543,7 +551,7 @@ export function PrescribingModule({
               <button
                 type="button"
                 className={`${hard.length ? BTN_DANGER : BTN} ${BTN_SM} self-start`}
-                disabled={!canPlace}
+                disabled={!canPlace || placing}
                 onClick={() => void place()}
               >
                 {hard.length

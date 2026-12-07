@@ -82,10 +82,12 @@ class DispenseRecordSerializer(serializers.ModelSerializer):
             "reversed_at",
             "reversed_by",
             "reversal_reason",
+            "allergy_override_reason",
             "batch_number",
             "dispensed_by_name",
         ]
         read_only_fields = [
+            "allergy_override_reason",
             "stock_item",
             "dispensed_by",
             "dispensed_at",

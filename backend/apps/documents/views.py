@@ -404,6 +404,10 @@ class ReleaseAuthorizationView(APIView):
     (client_registry.ConsentRecord)."""
 
     def get(self, request):
+        # Who a client lets their information go to is as sensitive as the
+        # record itself: read only by those who may record it (audit 2026-12-07).
+        if not workflow.in_groups(request.user, AUTHORIZATION_RECORDERS):
+            raise PermissionDenied("Your role may not read release authorizations.")
         patient = _patient(request.query_params.get("patient"))
         rows = ConsentRecord.objects.filter(
             patient=patient, consent_type__in=RELEASE_CONSENT_TYPES

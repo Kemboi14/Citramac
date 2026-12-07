@@ -53,7 +53,15 @@ def previous(client_request_id):
 
 
 @transaction.atomic
-def dispense(user, prescription_item, store, quantity, client_request_id="", clearance=None):
+def dispense(
+    user,
+    prescription_item,
+    store,
+    quantity,
+    client_request_id="",
+    clearance=None,
+    allergy_override_reason="",
+):
     """Take `quantity` units FEFO from `store` against the order. Returns the
     DispenseRecords (one per batch). Raises InsufficientStock, ValidationError."""
     from apps.care_pathway.medication_orders import dispensed_quantity, require_active
@@ -70,6 +78,14 @@ def dispense(user, prescription_item, store, quantity, client_request_id="", cle
             )
         return already
     require_active(item, "dispensed")
+    from apps.care_pathway.interventions import require_allergy_reason, require_confirmed
+
+    # A telephone / PRN order the prescriber has not confirmed (or declined)
+    # is not dispensed, as it is not given (2026-11-13).
+    require_confirmed(item)
+    allergy_reason = ""
+    if require_allergy_reason(item, allergy_override_reason):
+        allergy_reason = allergy_override_reason.strip()[:400]
     if quantity < 1:
         raise ValidationError({"quantity_dispensed": "Dispense at least one unit."})
     if item.dispense_quantity is not None:
@@ -101,6 +117,7 @@ def dispense(user, prescription_item, store, quantity, client_request_id="", cle
             quantity_dispensed=taken,
             dispensed_by=user,
             client_request_id=client_request_id,
+            allergy_override_reason=allergy_reason,
         )
         movement.dispense_record = record
         movement.save(update_fields=["dispense_record", "updated_at"])
@@ -174,14 +191,13 @@ def _void_charge(user, record, reason):
     (finance corrects an invoiced charge), as a cancelled lab order does. A
     self-pay order's charge belongs to the order, paid before dispensing, and is
     left for finance. Returns what happened, for the audit entry."""
-    from apps.billing.models import InvoiceLine
     from apps.care_pathway.models import ChargeItem
 
     charge = ChargeItem.objects.filter(dispense_record=record, voided_at__isnull=True).first()
     if charge is None:
         return "none"
-    if InvoiceLine.objects.filter(charge_item=charge).exists():
-        return "invoiced — finance to correct"
+    if billed := charge.billed_as():
+        return f"{billed} — finance to correct"
     charge.voided_at = timezone.now()
     charge.save(update_fields=["voided_at", "updated_at"])
     return "voided"

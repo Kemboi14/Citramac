@@ -63,8 +63,37 @@ def _by(user):
     return (user.get_full_name() or str(user)) if user else ""
 
 
-def _session_row(session, number, show_process):
+def session_readable(user, session, full_access=None):
+    """Whether ``user`` may read this session's text: the note's own rule
+    (psychotherapy.can_read) when it has one, else its therapist or someone with
+    full MHP access to the client — as the client report decides."""
+    from apps.mhp_program.permissions import has_full_mhp_access
+
+    from . import psychotherapy
+
+    note = getattr(session, "psy_note", None)
+    if note is not None:
+        return psychotherapy.can_read(user, note)
+    if session.therapist_id == user.pk:
+        return True
+    if full_access is None:
+        full_access = has_full_mhp_access(user, session.patient)
+    return full_access
+
+
+def _session_row(session, number, show_process, readable=True):
     extra = session.extra or {}
+    if not readable:
+        return {
+            "id": str(session.pk),
+            "n": number,
+            "at": session.session_date,
+            "session_type": session.session_type,
+            "by": _by(session.therapist),
+            "notes": "",
+            "withheld": True,
+            "note_id": None,
+        }
     row = {
         "id": str(session.pk),
         "n": number,
@@ -86,8 +115,12 @@ def _session_row(session, number, show_process):
 
 def overview(patient, user):
     """Therapy episodes with their numbered sessions. Process notes are only
-    sent to roles that may see restricted content (intake.can_view_restricted)."""
+    sent to roles that may see restricted content (intake.can_view_restricted);
+    a session's text only to those who may read its note (session_readable)."""
+    from apps.mhp_program.permissions import has_full_mhp_access
+
     show_process = intake.can_view_restricted(user)
+    full_access = has_full_mhp_access(user, patient)
     episodes = []
     for e in episode_scope.in_current_episode(
         TherapyEpisode.objects.filter(patient=patient), patient
@@ -101,7 +134,7 @@ def overview(patient, user):
                 "psy_note__episode",
             )
             .exclude(psy_note__status="DRAFT")
-            .select_related("therapist")
+            .select_related("therapist", "psy_note")
             .order_by("session_date")
         )
         episodes.append(
@@ -118,7 +151,8 @@ def overview(patient, user):
                 "activity_title": e.activity.title if e.activity else "",
                 "ended": bool(e.ended_at),
                 "sessions": [
-                    _session_row(s, n, show_process) for n, s in enumerate(sessions, start=1)
+                    _session_row(s, n, show_process, session_readable(user, s, full_access))
+                    for n, s in enumerate(sessions, start=1)
                 ],
             }
         )

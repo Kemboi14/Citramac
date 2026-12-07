@@ -174,6 +174,23 @@ class AttachmentSerializer(serializers.ModelSerializer):
             raise serializers.ValidationError(
                 {f: "This can't be changed once uploaded." for f in changed}
             )
+        if instance.legal_document_id:
+            # A signed statutory copy is removed only by its uploader or an Org
+            # Admin with a reason (legal_copies.remove), and keeps its name.
+            locked = [
+                f
+                for f in validated_data
+                if f not in ("is_favorite", "tags")
+                and validated_data[f] != getattr(instance, f, None)
+            ]
+            if locked:
+                raise serializers.ValidationError(
+                    {
+                        f: "A signed statutory copy can't be changed here; remove it from the "
+                        "admission with a reason."
+                        for f in locked
+                    }
+                )
         return super().update(instance, validated_data)
 
     def get_name(self, obj):

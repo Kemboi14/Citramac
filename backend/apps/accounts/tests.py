@@ -2375,6 +2375,52 @@ class SecurityPolicyEnforcementTests(APITestCase):
         self.assertEqual(token["role"], "Ward Nurse")
         self.assertEqual(token["branch_ids"], [str(branch.id)])
 
+    def test_a_password_change_ends_sessions_signed_in_before_it(self):
+        from rest_framework_simplejwt.token_blacklist.models import OutstandingToken
+        from rest_framework_simplejwt.tokens import RefreshToken
+
+        access, refresh = issue_tokens(self.user)
+        rotated = self.client.post(reverse("auth-refresh"), {"refresh": refresh}, format="json")
+        self.assertEqual(rotated.status_code, 200, rotated.data)
+        # The rotated token is recorded, so logout and the session cap can revoke it.
+        new_refresh = self.client.cookies["refresh_token"].value
+        self.assertTrue(
+            OutstandingToken.objects.filter(jti=RefreshToken(new_refresh)["jti"]).exists()
+        )
+        with platform_admin_context():
+            User.objects.filter(pk=self.user.pk).update(
+                password_changed_at=timezone.now() + timedelta(seconds=2)
+            )
+        self.assertEqual(
+            self.client.post(
+                reverse("auth-refresh"), {"refresh": new_refresh}, format="json"
+            ).status_code,
+            401,
+        )
+        self.assertEqual(
+            self.client.get(
+                reverse("me-profile"), HTTP_AUTHORIZATION=f"Bearer {access}"
+            ).status_code,
+            401,
+        )
+
+    def test_wrong_codes_are_capped_per_account_across_codes(self):
+        from .auth_views import OTP_FAILURES_PER_DAY
+
+        with platform_admin_context():
+            for _ in range(OTP_FAILURES_PER_DAY // OneTimePassword.MAX_ATTEMPTS):
+                otp, code = OneTimePassword.issue(self.user, OneTimePassword.PURPOSE_RESET)
+                for _ in range(OneTimePassword.MAX_ATTEMPTS):
+                    self.client.post(
+                        reverse("auth-verify-otp"), {"otp_token": otp.token, "otp": "000000"}
+                    )
+            otp, code = OneTimePassword.issue(self.user, OneTimePassword.PURPOSE_RESET)
+        # Even the right code is refused once the account has had its wrong ones.
+        response = self.client.post(
+            reverse("auth-verify-otp"), {"otp_token": otp.token, "otp": code}
+        )
+        self.assertEqual(response.status_code, 429)
+
     def test_nth_plus_one_login_evicts_oldest_session(self):
         from rest_framework_simplejwt.token_blacklist.models import (
             BlacklistedToken,
