@@ -300,15 +300,17 @@ export function RadioChoices({
   value,
   onChange,
   disabled,
+  labelledBy,
 }: {
   name: string;
   options: ValueSetConcept[];
   value: string;
   onChange: (code: string) => void;
   disabled?: boolean;
+  labelledBy?: string;
 }) {
   return (
-    <div className="flex flex-wrap gap-x-4 gap-y-1" role="radiogroup">
+    <div className="flex flex-wrap gap-x-4 gap-y-1" role="radiogroup" aria-labelledby={labelledBy}>
       {options.map((option) => (
         <label
           key={option.code}

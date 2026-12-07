@@ -320,13 +320,14 @@ def open_draft(patient, user):
     episode = services.get_or_open_episode(patient, user)
     draft = current_draft(patient, episode)
     if draft:
-        if fold_why_now(draft.sections):
+        if fold_why_now(draft.sections) | mark_referral_concern(draft.sections):
             draft.save(update_fields=["sections", "updated_at"])
         return draft
     previous = latest_signed(patient, episode)
     if previous:
         sections = copy.deepcopy(previous.sections)
         fold_why_now(sections)
+        mark_referral_concern(sections)
         state = copy.deepcopy(previous.section_state)
         version = previous.version + 1
     else:
@@ -362,6 +363,20 @@ def fold_why_now(sections):
     if why_now:
         own = str(pres.get("own") or "").strip()
         pres["own"] = f"{own}\n\n{WHY_NOW_HEADING}\n{why_now}" if own else why_now
+    return True
+
+
+def mark_referral_concern(sections):
+    """Section 1 asks whether there is a concern from another source before the
+    concern itself (2026-12-07). An editable intake written before then that
+    already holds one is answered "yes", so the text stays shown and is kept.
+    Returns True when the sections changed."""
+    pres = sections.get("pres")
+    if not isinstance(pres, dict) or pres.get("referral_concern"):
+        return False
+    if not str(pres.get("referral") or "").strip():
+        return False
+    pres["referral_concern"] = "yes"
     return True
 
 
@@ -459,6 +474,7 @@ def save_draft(draft, user, data):
         _apply_formulation_signature(merged.setdefault("risk", {}), user, sign_formulation)
     _stamp_resolved_carried(merged.get("risk", {}), previous_risk, user)
     _link_past_history(merged)
+    mark_referral_concern(merged)  # before hiding: text from before the question is kept
     _drop_hidden(merged)
     fold_why_now(merged)  # a form opened before the merge may still send it
     draft.sections = merged
@@ -534,7 +550,7 @@ def _drop_hidden(sections):
             continue
         for field in spec["fields"]:
             rule = field.get("show_when")
-            if rule and field["key"] in values and values.get(rule["field"]) not in rule["in"]:
+            if rule and field["key"] in values and not schema.shown(rule, values):
                 del values[field["key"]]
 
 

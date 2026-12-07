@@ -558,3 +558,42 @@ class WhyNowMergedTests(IntakeTestCase):
             rows,
         )
         self.assertEqual(signed.sections["pres"]["why_now"], "Lost his job")
+
+
+class ReferralConcernQuestionTests(IntakeTestCase):
+    """The referral concern is asked only after "Is there a concern from …?" Yes (2026-12-07)."""
+
+    def test_concern_is_shown_only_after_yes(self):
+        schema = self.client.get(reverse("care-intake-schema"), **self.auth).data
+        pres = next(s for s in schema["sections"] if s["key"] == "pres")
+        keys = [f["key"] for f in pres["fields"]]
+        self.assertLess(keys.index("referral_concern"), keys.index("referral"))
+        referral = next(f for f in pres["fields"] if f["key"] == "referral")
+        self.assertEqual(referral["show_when"], {"field": "referral_concern", "in": ["yes"]})
+
+    def test_answering_no_drops_the_concern_text(self):
+        self.draft()
+        self.save(sections={"pres": {"referral_concern": "yes", "referral": "Wife worried"}})
+        self.save(sections={"pres": {"referral_concern": "no"}})
+        pres = self.draft().data["sections"]["pres"]
+        self.assertEqual(pres["referral_concern"], "no")
+        self.assertNotIn("referral", pres)
+
+    def test_a_draft_with_concern_text_from_before_the_question_is_answered_yes(self):
+        self.draft()
+        with platform_admin_context():
+            draft = IntakeAssessment.objects.get(patient_id=self.pid)
+            draft.sections["pres"] = {"own": "Low mood", "referral": "Wife worried"}
+            draft.save()
+        pres = self.draft().data["sections"]["pres"]
+        self.assertEqual(pres["referral_concern"], "yes")
+        self.assertEqual(pres["referral"], "Wife worried")
+        self.save(sections={"pres": {"own": "Low mood, drinking"}})
+        self.assertEqual(self.draft().data["sections"]["pres"]["referral"], "Wife worried")
+
+    def test_other_type_of_presentation_has_its_own_description(self):
+        self.draft()
+        self.save(sections={"pres": {"type": ["RELAPSE", "OTHER"], "type_other": "Court order"}})
+        self.assertEqual(self.draft().data["sections"]["pres"]["type_other"], "Court order")
+        self.save(sections={"pres": {"type": ["RELAPSE"]}})
+        self.assertNotIn("type_other", self.draft().data["sections"]["pres"])
