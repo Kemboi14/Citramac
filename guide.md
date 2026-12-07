@@ -2568,7 +2568,7 @@ labels are shown in sentence case, not capitals.
 10. **Sleep problems: None** is an option (first, `care_pathway 0081`). On any multi-choice
     answer, None stands alone: ticking it clears the others and ticking another clears it.
 11. **Sleep in one place.** Hours of sleep, sleep quality and sleep problems are one group headed
-    "Sleep" (the other items are "Appetite, energy and functioning"). Hours of sleep must be 0–24,
+    "Sleep", first after the symptom notes (then "Appetite, energy and functioning"). Hours of sleep must be 0–24,
     on the form and on the server (`intake._validate_numbers`, for any number field with a range).
 
 FHIR: unchanged (QuestionnaireResponse; the field had no code). Reversibility: cheap — a form

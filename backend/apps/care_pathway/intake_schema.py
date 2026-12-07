@@ -716,6 +716,19 @@ SECTIONS = [
                 full=True,
                 retired=True,
             ),
+            # Sleep is asked in one place (2026-12-07).
+            F(
+                "sleep_hours",
+                "Hours of sleep a night",
+                "number",
+                unit="h",
+                min=0,
+                max=24,
+                group="Sleep",
+            ),
+            sel("sleep_quality", "Sleep quality", "intake-sleep-quality", group="Sleep"),
+            multi("sleep_problems", "Sleep problems", "intake-sleep-problems", group="Sleep"),
+            {**other("sleep_problems", "sleep problem"), "group": "Sleep"},
             sel(
                 "appetite",
                 "Appetite / weight",
@@ -743,19 +756,6 @@ SECTIONS = [
                 "intake-social-function",
                 group="Appetite, energy and functioning",
             ),
-            # Sleep is asked in one place (2026-12-07).
-            F(
-                "sleep_hours",
-                "Hours of sleep a night",
-                "number",
-                unit="h",
-                min=0,
-                max=24,
-                group="Sleep",
-            ),
-            sel("sleep_quality", "Sleep quality", "intake-sleep-quality", group="Sleep"),
-            multi("sleep_problems", "Sleep problems", "intake-sleep-problems", group="Sleep"),
-            {**other("sleep_problems", "sleep problem"), "group": "Sleep"},
         ],
     },
     {
