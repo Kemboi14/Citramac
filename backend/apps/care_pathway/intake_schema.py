@@ -698,7 +698,7 @@ SECTIONS = [
             # that is unticked are not kept (X-08).
             F(
                 "symptom_notes",
-                "About each symptom",
+                "Describe current symptoms, severity, frequency, triggers and impact",
                 "keyed_notes",
                 valueset="intake-symptoms",
                 keyed_on="list",
@@ -707,7 +707,7 @@ SECTIONS = [
             ),
             F(
                 "hpi",
-                "Describe current symptoms, severity, frequency, triggers and impact",
+                "Additional notes on current symptoms",
                 "textarea",
                 rows=4,
                 full=True,

@@ -1,5 +1,6 @@
 import type { IntakeField } from "../../../../lib/carePathwayApi";
 import { INPUT, INTAKE_LABEL } from "../../shared/styles";
+import { AutoResizeTextarea } from "../../shared/AutoResizeTextarea";
 import type { ValueSetsApi } from "../../shared/useValueSets";
 
 /** One note per chosen answer: each ticked symptom gets its own row, named,
@@ -33,21 +34,22 @@ export function KeyedNotes({
       {chosen.length === 0 ? (
         <p className="text-[13px] text-ink-500">Tick a symptom above to describe it.</p>
       ) : (
-        <ul className="divide-y divide-surface-border overflow-hidden rounded-lg border border-surface-border bg-surface-card">
+        <ul className="divide-y divide-surface-border rounded-lg border border-surface-border bg-surface-card">
           {chosen.map((code) => {
             const rowId = `${id}-${code}`;
             return (
               <li
                 key={code}
-                className="grid grid-cols-1 gap-2 px-4 py-3 sm:grid-cols-[13rem_1fr] sm:items-start sm:gap-4"
+                className="grid grid-cols-1 gap-1 px-3 py-2 sm:grid-cols-[11rem_1fr] sm:items-center sm:gap-3"
               >
-                <label htmlFor={rowId} className="pt-2 text-[13px] font-semibold text-ink-900">
+                <label htmlFor={rowId} className="text-[13px] font-medium text-ink-900">
                   {vs.label(valueset, code)}
                 </label>
-                <textarea
+                <AutoResizeTextarea
                   id={rowId}
-                  rows={2}
-                  className={`${INPUT} min-h-[3.25rem] resize-y`}
+                  plain
+                  rows={1}
+                  className={`${INPUT} w-full resize-none py-1.5 text-[13px]`}
                   placeholder={field.placeholder}
                   // eslint-disable-next-line security/detect-object-injection -- served code.
                   value={notes[code] ?? ""}
