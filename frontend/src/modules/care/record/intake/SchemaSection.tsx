@@ -56,7 +56,7 @@ export function SchemaSection({
           }
         >
           {group.name && (
-            <h4 className="border-b border-surface-border bg-surface-bg px-4 py-2.5 text-[14px] font-semibold text-brand-green-dark">
+            <h4 className="border-b border-surface-border bg-surface-bg px-4 py-2.5 text-[14px] font-semibold text-ink-900">
               {group.name}
             </h4>
           )}

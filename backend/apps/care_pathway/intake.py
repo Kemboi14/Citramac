@@ -423,12 +423,22 @@ def _validate_payload(sections, section_state):
 
 
 def _validate_numbers(sections):
-    """A number field with a served range is refused outside it (e.g. sleep 0–24 h)."""
+    """Served limits on an answer: a number outside its range or step (sleep
+    0–20 h in half hours), "None" with other choices, or two exclusive choices."""
     for spec in schema.SECTIONS:
         values = sections.get(spec["key"])
         if not isinstance(values, dict):
             continue
         for field in spec["fields"]:
+            chosen = values.get(field["key"])
+            if field.get("type") == "multi" and isinstance(chosen, list):
+                if "NONE" in chosen and len(chosen) > 1:
+                    raise ValidationError({spec["key"]: f"{field['label']}: “None” stands alone."})
+                for group in field.get("exclusive", []):
+                    if len(set(group) & set(chosen)) > 1:
+                        raise ValidationError(
+                            {spec["key"]: f"{field['label']}: these can't be chosen together."}
+                        )
             if field.get("type") != "number" or ("min" not in field and "max" not in field):
                 continue
             raw = values.get(field["key"])
@@ -437,15 +447,14 @@ def _validate_numbers(sections):
             try:
                 number = float(raw)
             except (TypeError, ValueError):
-                raise ValidationError({spec["key"]: f"{field['label']} must be a number."})
+                message = f"{field['label']} must be a number."
+                raise ValidationError({spec["key"]: message}) from None
             if number < field.get("min", number) or number > field.get("max", number):
-                raise ValidationError(
-                    {
-                        spec[
-                            "key"
-                        ]: f"{field['label']} must be between {field['min']} and {field['max']}."
-                    }
-                )
+                message = f"{field['label']} must be between {field['min']} and {field['max']}."
+                raise ValidationError({spec["key"]: message})
+            step = field.get("step")
+            if step and abs(number / step - round(number / step)) > 1e-9:
+                raise ValidationError({spec["key"]: f"{field['label']}: use steps of {step}."})
 
 
 def _validate_substances(cards):
