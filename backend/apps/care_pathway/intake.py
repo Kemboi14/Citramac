@@ -477,6 +477,7 @@ def save_draft(draft, user, data):
     mark_referral_concern(merged)  # before hiding: text from before the question is kept
     _drop_hidden(merged)
     fold_why_now(merged)  # a form opened before the merge may still send it
+    schema.prune_keyed_notes(merged)
     draft.sections = merged
     state = dict(draft.section_state)
     state.update(section_state)

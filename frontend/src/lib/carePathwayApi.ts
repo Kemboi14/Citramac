@@ -2215,7 +2215,19 @@ export function clinicalReportPrintPath(query: ClinicalReportQuery) {
 export interface IntakeField {
   key: string;
   label: string;
-  type: "text" | "textarea" | "number" | "date" | "datetime" | "select" | "multi" | "check";
+  type:
+    | "text"
+    | "textarea"
+    | "number"
+    | "date"
+    | "datetime"
+    | "select"
+    | "multi"
+    | "check"
+    /** One short note per answer chosen in `keyed_on` (e.g. per ticked symptom). */
+    | "keyed_notes";
+  keyed_on?: string;
+  placeholder?: string;
   valueset?: string;
   unit?: string;
   hint?: string;
