@@ -1,5 +1,4 @@
 import type { IntakeField, IntakeSectionSpec } from "../../../../lib/carePathwayApi";
-import { GROUP_LABEL } from "../../shared/styles";
 import type { ValueSetsApi } from "../../shared/useValueSets";
 import { KeyedNotes } from "./KeyedNotes";
 import { FieldControl, type SectionValues } from "./fields";
@@ -49,11 +48,19 @@ export function SchemaSection({
   return (
     <div>
       {groups.map((group, index) => (
-        <div key={`${group.name}-${index}`}>
+        <section
+          key={`${group.name}-${index}`}
+          aria-label={group.name || undefined}
+          className={
+            group.name ? "mt-5 overflow-hidden rounded-lg border border-surface-border" : undefined
+          }
+        >
           {group.name && (
-            <div className={`${GROUP_LABEL} text-xs leading-5 text-ink-700`}>{group.name}</div>
+            <h4 className="border-b border-surface-border bg-surface-bg px-4 py-2.5 text-[14px] font-semibold text-brand-green-dark">
+              {group.name}
+            </h4>
           )}
-          <div className="divide-y divide-surface-border">
+          <div className={`divide-y divide-surface-border ${group.name ? "px-4" : ""}`}>
             {group.fields.map((field) => {
               // eslint-disable-next-line security/detect-object-injection -- schema key.
               const source = sources?.[field.key];
@@ -106,7 +113,7 @@ export function SchemaSection({
               );
             })}
           </div>
-        </div>
+        </section>
       ))}
     </div>
   );
