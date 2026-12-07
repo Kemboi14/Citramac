@@ -1454,9 +1454,7 @@ def domain_findings(a, labels=None):
     behaviour = (
         _text(a, "f_behaviour_other")
         if _text(a, "f_behaviour") == "other"
-        else L("triage-behaviour", _text(a, "f_behaviour"))
-        if _text(a, "f_behaviour")
-        else ""
+        else L("triage-behaviour", _text(a, "f_behaviour")) if _text(a, "f_behaviour") else ""
     )
     observation = join(
         f"ACVPU {_text(a, 'acvpu')}" if _text(a, "acvpu") else "",
