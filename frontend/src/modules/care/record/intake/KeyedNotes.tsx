@@ -4,7 +4,8 @@ import { AutoResizeTextarea } from "../../shared/AutoResizeTextarea";
 import type { ValueSetsApi } from "../../shared/useValueSets";
 
 /** One note per chosen answer: each ticked symptom gets its own row, named,
- * with a box for what the clinician observed. Rows follow the ticks above. */
+ * with a box for what the clinician observed, in two columns. Rows follow the
+ * ticks above. */
 export function KeyedNotes({
   idPrefix,
   field,
@@ -34,17 +35,19 @@ export function KeyedNotes({
       {chosen.length === 0 ? (
         <p className="text-[13px] text-ink-500">Tick a symptom above to describe it.</p>
       ) : (
-        <ul className="divide-y divide-surface-border rounded-lg border border-surface-border bg-surface-card">
+        // Two columns on a wide screen; each box starts one line high and grows as
+        // the clinician writes, so many ticked symptoms don't lengthen the form.
+        <ul className="grid grid-cols-1 gap-x-6 gap-y-3 rounded-lg border border-surface-border bg-surface-card p-4 lg:grid-cols-2">
           {chosen.map((code) => {
             const rowId = `${id}-${code}`;
             return (
-              <li key={code} className="flex flex-col gap-1.5 px-4 py-3">
+              <li key={code} className="flex min-w-0 flex-col gap-1">
                 <label htmlFor={rowId} className="text-[13px] font-medium text-ink-900">
                   {vs.label(valueset, code)}
                 </label>
                 <AutoResizeTextarea
                   id={rowId}
-                  rows={2}
+                  rows={1}
                   placeholder={field.placeholder}
                   // eslint-disable-next-line security/detect-object-injection -- served code.
                   value={notes[code] ?? ""}
