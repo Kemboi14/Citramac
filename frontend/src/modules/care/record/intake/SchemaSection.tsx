@@ -60,7 +60,15 @@ export function SchemaSection({
               {group.name}
             </h4>
           )}
-          <div className={`divide-y divide-surface-border ${group.name ? "px-4" : ""}`}>
+          {/* A named group lays short questions side by side to keep the form short;
+              text boxes and follow-ups take the full width. */}
+          <div
+            className={
+              group.name
+                ? "flex flex-wrap items-start gap-x-10 gap-y-5 px-4 py-4"
+                : "divide-y divide-surface-border"
+            }
+          >
             {group.fields.map((field) => {
               // eslint-disable-next-line security/detect-object-injection -- schema key.
               const source = sources?.[field.key];
@@ -69,7 +77,13 @@ export function SchemaSection({
                 <div
                   key={field.key}
                   className={
-                    followUp ? "!border-t-0 pb-4 pl-4 sm:ml-1" : "py-4 first:pt-1 last:pb-1"
+                    group.name
+                      ? followUp || field.type === "textarea" || field.full
+                        ? "basis-full"
+                        : "min-w-[14rem]"
+                      : followUp
+                        ? "!border-t-0 pb-4 pl-4 sm:ml-1"
+                        : "py-4 first:pt-1 last:pb-1"
                   }
                 >
                   <div
