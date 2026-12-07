@@ -82,6 +82,12 @@ export function FieldControl({
     }
     case "multi": {
       const options = vs.options(field.valueset ?? "");
+      // "None" stands alone: ticking it clears the rest, ticking another clears it.
+      const pick = (codes: string[]) => {
+        const before = list(value);
+        if (!codes.includes("NONE") || codes.length === 1) return onChange(codes);
+        onChange(before.includes("NONE") ? codes.filter((c) => c !== "NONE") : ["NONE"]);
+      };
       if (pills) {
         control = (
           <PillChoices
@@ -89,7 +95,7 @@ export function FieldControl({
             options={options}
             highlight={field.highlight ?? []}
             value={list(value)}
-            onChange={onChange}
+            onChange={pick}
           />
         );
         break;
@@ -98,7 +104,7 @@ export function FieldControl({
         <CheckChoices
           options={options}
           value={list(value)}
-          onChange={onChange}
+          onChange={pick}
           columns={options.length > 6 ? 2 : undefined}
         />
       );

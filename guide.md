@@ -2565,6 +2565,8 @@ labels are shown in sentence case, not capitals.
 9. **Tools recommended from symptoms** (`tools.py`, owner's decision): "Racing thoughts" now also
    recommends GAD-7 (it already recommended MDQ), and "Mood swings" recommends MDQ. A recommendation
    only; the clinician decides. Signed intakes and recorded tool decisions are unchanged.
+10. **Sleep problems: None** is an option (first, `care_pathway 0081`). On any multi-choice
+    answer, None stands alone: ticking it clears the others and ticking another clears it.
 
 FHIR: unchanged (QuestionnaireResponse; the field had no code). Reversibility: cheap — a form
 change; restoring the field means removing `retired`.
