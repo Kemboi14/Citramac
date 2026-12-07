@@ -42,7 +42,7 @@ export function FieldControl({
   labelPrefix?: string;
   /** Column span of a full-width field in its grid. */
   wideClass?: string;
-  /** Always a drop-down, so a grid of questions reads evenly. */
+  /** In a grid of questions: a short answer is a segmented control, a long one a drop-down. */
   dropdown?: boolean;
 }) {
   const id = `${idPrefix}-${field.key}`;
@@ -65,7 +65,18 @@ export function FieldControl({
       // A short answer (Yes / No, three options or fewer) is answered with one
       // click and shows every choice at once; longer lists stay a drop-down.
       control =
-        !dropdown && options.length > 0 && options.length <= 3 ? (
+        dropdown &&
+        options.length > 0 &&
+        options.length <= 4 &&
+        options.reduce((n, o) => n + o.display.length, 0) <= 36 ? (
+          <SegmentedChoices
+            name={id}
+            labelledBy={`${id}-label`}
+            options={options}
+            value={text(value)}
+            onChange={onChange}
+          />
+        ) : !dropdown && options.length > 0 && options.length <= 3 ? (
           <RadioChoices
             name={id}
             labelledBy={`${id}-label`}
@@ -308,4 +319,50 @@ function numberProblem(field: IntakeField, raw: string): string | null {
     return `Use steps of ${field.step}${unit}`;
   }
   return null;
+}
+
+/** A short single-choice answer in a grid: the options as one row of joined
+ * buttons, the chosen one filled. Each is a real radio, so it is keyboard- and
+ * screen-reader-operable and state is never shown by colour alone (bold too). */
+function SegmentedChoices({
+  name,
+  labelledBy,
+  options,
+  value,
+  onChange,
+}: {
+  name: string;
+  labelledBy: string;
+  options: { code: string; display: string }[];
+  value: string;
+  onChange: (code: string) => void;
+}) {
+  return (
+    <div
+      role="radiogroup"
+      aria-labelledby={labelledBy}
+      className="inline-flex max-w-full flex-wrap overflow-hidden rounded-lg border border-surface-border bg-surface-bg"
+    >
+      {options.map((option, index) => {
+        const on = value === option.code;
+        return (
+          <label
+            key={option.code}
+            className={`flex cursor-pointer items-center px-3 py-1.5 text-[13px] leading-5 transition-colors focus-within:ring-2 focus-within:ring-brand-green/40 ${
+              index > 0 ? "border-l border-surface-border" : ""
+            } ${on ? "bg-brand-green font-semibold text-white" : "text-ink-900 hover:bg-surface-card"}`}
+          >
+            <input
+              type="radio"
+              name={name}
+              className="sr-only"
+              checked={on}
+              onChange={() => onChange(option.code)}
+            />
+            {option.display}
+          </label>
+        );
+      })}
+    </div>
+  );
 }
