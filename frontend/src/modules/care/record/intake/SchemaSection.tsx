@@ -117,6 +117,7 @@ export function SchemaSection({
                         value={values[field.key]}
                         vs={vs}
                         onChange={(value) => change(field.key, value)}
+                        dropdown={Boolean(group.name)}
                         carriedFrom={
                           source
                             ? `${source.stage ?? "an earlier step"}${source.version ? ` v${source.version}` : ""}`

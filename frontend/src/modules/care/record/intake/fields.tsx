@@ -27,6 +27,7 @@ export function FieldControl({
   pills = false,
   labelPrefix,
   wideClass = "sm:col-span-2",
+  dropdown = false,
 }: {
   idPrefix: string;
   field: IntakeField;
@@ -41,6 +42,8 @@ export function FieldControl({
   labelPrefix?: string;
   /** Column span of a full-width field in its grid. */
   wideClass?: string;
+  /** Always a drop-down, so a grid of questions reads evenly. */
+  dropdown?: boolean;
 }) {
   const id = `${idPrefix}-${field.key}`;
   const wide = field.full || field.type === "multi" || field.type === "textarea";
@@ -62,7 +65,7 @@ export function FieldControl({
       // A short answer (Yes / No, three options or fewer) is answered with one
       // click and shows every choice at once; longer lists stay a drop-down.
       control =
-        options.length > 0 && options.length <= 3 ? (
+        !dropdown && options.length > 0 && options.length <= 3 ? (
           <RadioChoices
             name={id}
             labelledBy={`${id}-label`}
