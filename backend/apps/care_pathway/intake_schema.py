@@ -86,7 +86,7 @@ _OPTIONS = {
         "Social / relationship functioning",
         ["Unaffected", "Mildly affected", "Significantly affected", "Isolated/withdrawn"],
     ),
-    "intake-sleep-problems": ("Sleep problems", ["Insomnia", "Hypersomnia", "Nightmares", "Other"]),
+    "intake-sleep-problems": ("Sleep problems", ["None", "Insomnia", "Hypersomnia", "Nightmares", "Other"]),
     "intake-risk-actions": (
         "Risk actions",
         [
