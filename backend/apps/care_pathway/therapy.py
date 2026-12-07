@@ -92,6 +92,8 @@ def _session_row(session, number, show_process, readable=True):
             "by": _by(session.therapist),
             "notes": "",
             "withheld": True,
+            # Only that process notes exist, never their content (as for readable rows).
+            "has_process_notes": bool(extra.get("process_notes")),
             "note_id": None,
         }
     row = {
