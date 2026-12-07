@@ -15,7 +15,7 @@ import {
   BTN,
   BTN_GHOST,
   BTN_SM,
-  FIELD_LABEL,
+  INTAKE_LABEL,
   GROUP_LABEL,
   INPUT,
   TABLE,
@@ -238,7 +238,7 @@ export function MedsSection({
         </p>
       )}
       <div className="rounded-lg border border-surface-border p-3">
-        <div className={FIELD_LABEL}>
+        <div className={INTAKE_LABEL}>
           {editingId ? "Confirm / update medication" : "Add a medication to the shared history"}
         </div>
         <div className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-3">
@@ -262,7 +262,7 @@ export function MedsSection({
             />
           ))}
           <label className="flex flex-col gap-1">
-            <span className={FIELD_LABEL}>Adherence / status</span>
+            <span className={INTAKE_LABEL}>Adherence / status</span>
             <select
               className={INPUT}
               aria-label="Adherence / status"

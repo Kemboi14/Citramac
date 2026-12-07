@@ -1,5 +1,5 @@
 import type { IntakeField, IntakeSections } from "../../../../lib/carePathwayApi";
-import { FIELD_LABEL, INPUT } from "../../shared/styles";
+import { INTAKE_LABEL, INPUT } from "../../shared/styles";
 import { CheckChoices, SelectChoices } from "../../shared/ui";
 import type { ValueSetsApi } from "../../shared/useValueSets";
 import { ListTextarea } from "./ListTextarea";
@@ -138,11 +138,7 @@ export function FieldControl({
   return (
     <div className={`flex min-w-0 flex-col gap-1 ${wide ? wideClass : ""}`}>
       {field.type !== "check" && (
-        <label
-          id={`${id}-label`}
-          htmlFor={id}
-          className={`${FIELD_LABEL} block text-xs leading-5 text-ink-700`}
-        >
+        <label id={`${id}-label`} htmlFor={id} className={`${INTAKE_LABEL} block`}>
           {labelPrefix ? `${labelPrefix} — ` : ""}
           {field.label}
           {field.required && <span className="ml-1 text-priority-red">*</span>}

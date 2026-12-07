@@ -24,7 +24,7 @@ import {
   SectionCompletionIcon,
   type SectionCompletionStatus,
 } from "../shared/SectionCompletionIcon";
-import { BTN, BTN_GHOST, BTN_SM, FIELD_LABEL, INPUT } from "../shared/styles";
+import { BTN, BTN_GHOST, BTN_SM, INTAKE_LABEL, INPUT } from "../shared/styles";
 import { Callout, Card, ErrorNote, PageHeader, Tag } from "../shared/ui";
 import { useAutosaveDraft } from "../shared/useAutosaveDraft";
 import { useValueSets } from "../shared/useValueSets";
@@ -1184,7 +1184,7 @@ function CloseSection({
         onChange={onChange}
       />
       <div>
-        <span className={FIELD_LABEL}>Clinician signing</span>
+        <span className={INTAKE_LABEL}>Clinician signing</span>
         <p className="text-[13px] text-ink-900">
           Your name and the time are recorded when you sign.
         </p>

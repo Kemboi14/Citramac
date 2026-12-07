@@ -148,6 +148,13 @@ class IntakeLifecycleTests(IntakeTestCase):
         self.assertEqual(sections["risk"]["rows"]["suicide"], ["Thoughts", "Access to means"])
         self.assertFalse(sections["risk"]["carried"]["suicide:Thoughts"]["confirmed"])
 
+    def test_presenting_concern_prefill_includes_the_triage_description(self):
+        self.sign_triage(
+            c_concern="Drinking every day", c_description="Worse since losing his job."
+        )
+        own = self.draft().data["sections"]["pres"]["own"]
+        self.assertEqual(own, "Drinking every day\n\nWorse since losing his job.")
+
     def test_autosave_merges_sections_and_rejects_unknown_ones(self):
         self.draft()
         self.save(sections={"sx": {"hpi": "Poor sleep"}}, section_state={"sx": "In progress"})
@@ -502,3 +509,52 @@ class RiskFormulationSignatureTests(IntakeTestCase):
         entry = self.risk()["carried"]["suicide:Thoughts"]
         self.assertTrue(entry["not_present"])
         self.assertTrue(entry["resolved_at"])
+
+
+class WhyNowMergedTests(IntakeTestCase):
+    """Section 1's "why now" is part of the client's own description (2026-12-07)."""
+
+    def test_form_no_longer_asks_why_now(self):
+        schema = self.client.get(reverse("care-intake-schema"), **self.auth).data
+        pres = next(s for s in schema["sections"] if s["key"] == "pres")
+        self.assertNotIn("why_now", [f["key"] for f in pres["fields"]])
+        self.assertIn(
+            "seek help now", next(f for f in pres["fields"] if f["key"] == "own")["label"]
+        )
+
+    def test_a_draft_holding_why_now_has_it_moved_under_the_description(self):
+        self.draft()
+        with platform_admin_context():
+            draft = IntakeAssessment.objects.get(patient_id=self.pid)
+            draft.sections["pres"] = {"own": "Low mood", "why_now": "Lost his job"}
+            draft.save()
+        pres = self.draft().data["sections"]["pres"]
+        self.assertEqual(pres["own"], "Low mood\n\nRecent changes\nLost his job")
+        self.assertNotIn("why_now", pres)
+
+    def test_why_now_sent_by_an_old_form_is_folded_in(self):
+        self.draft()
+        self.save(sections={"pres": {"own": "Low mood", "why_now": "Wife asked him to come"}})
+        pres = self.draft().data["sections"]["pres"]
+        self.assertEqual(pres["own"], "Low mood\n\nRecent changes\nWife asked him to come")
+
+    def test_a_signed_intake_keeps_and_shows_its_why_now_answer(self):
+        from . import client_report
+
+        with platform_admin_context():
+            signed = IntakeAssessment.objects.create(
+                organization=self.org,
+                patient_id=self.pid,
+                status=IntakeAssessment.STATUS_SIGNED,
+                sections={"pres": {"own": "Low mood", "why_now": "Lost his job"}},
+            )
+            rows = client_report._intake_sections(signed, {})[0]["rows"]
+            signed.refresh_from_db()
+        self.assertIn(
+            {
+                "label": "What has changed recently? What made the client seek care now?",
+                "value": "Lost his job",
+            },
+            rows,
+        )
+        self.assertEqual(signed.sections["pres"]["why_now"], "Lost his job")
