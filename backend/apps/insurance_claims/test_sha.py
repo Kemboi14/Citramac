@@ -551,6 +551,30 @@ class ShaCallbackTests(ShaFixture):
             claim = InsuranceClaim.objects.get(pk=self.claim.pk)
         self.assertNotEqual(claim.status, "REJECTED")
 
+    def test_a_failed_re_read_is_retried_then_given_up(self):
+        """Audit 2026-12-07: a failed re-read was marked processed and never retried."""
+        from .sha_callbacks import MAX_ATTEMPTS, apply_pending
+
+        payload = {
+            "subject_guid": "claim-guid-7",
+            "provider_claim_no": "CLM-TEST-1",
+            "to_state": "APPROVED",
+            "entity_type": "claim",
+        }
+        with FakeHie() as hie:
+            hie.on("GET", "/claims/preview/payer", {"error": "Unavailable"}, status=503)
+            with self.captureOnCommitCallbacks(execute=True):
+                self.deliver(payload)
+            event = ShaCallbackEvent.objects.get()
+            self.assertIsNone(event.processed_at)
+            self.assertEqual(event.attempts, 1)
+            for _ in range(MAX_ATTEMPTS):
+                apply_pending()
+        event.refresh_from_db()
+        self.assertIsNotNone(event.processed_at)
+        self.assertEqual(event.attempts, MAX_ATTEMPTS)
+        self.assertIn("Gave up", event.outcome)
+
     def test_a_callback_for_another_facility_is_not_acted_on(self):
         payload = {
             "subject_guid": "claim-guid-8",

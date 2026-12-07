@@ -863,6 +863,10 @@ def current_triage_draft(triage_encounter):
 
 @transaction.atomic
 def save_triage_draft(triage_encounter, user, answers):
+    # Waits for a signing in progress, so it never saves over a signed triage.
+    triage_encounter.refresh_from_db(
+        from_queryset=type(triage_encounter).objects.select_for_update()
+    )
     if triage_encounter.status not in (
         TriageEncounter.STATUS_AWAITING,
         TriageEncounter.STATUS_IN_TRIAGE,
@@ -1628,7 +1632,11 @@ def void_intervention(user, record, reason, after=None):
         },
     ]
     record.save(update_fields=["voided_at", "void_reason", "corrections", "updated_at"])
-    ChargeItem.objects.filter(intervention=record, voided_at__isnull=True).update(voided_at=now)
+    # An invoiced or claimed charge stays for finance to correct (ChargeItem.billed_as).
+    for charge in ChargeItem.objects.filter(intervention=record, voided_at__isnull=True):
+        if not charge.billed_as():
+            charge.voided_at = now
+            charge.save(update_fields=["voided_at", "updated_at"])
     return record
 
 

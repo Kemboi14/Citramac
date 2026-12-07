@@ -42,15 +42,6 @@ export interface Diagnosis {
   error_reason: string;
 }
 
-/** "6A70.0 — …", or the recorded text alone while the code is under review. */
-export function diagnosisLabel(
-  d: Pick<Diagnosis, "icd11_code" | "icd11_description" | "needs_recoding">,
-) {
-  return d.needs_recoding
-    ? `${d.icd11_description} (ICD-11 code under review)`
-    : `${d.icd11_code} — ${d.icd11_description}`;
-}
-
 export function listDiagnosesForPatient(accessToken: string, patientId: string) {
   return apiRequest<Paginated<Diagnosis>>(`/diagnoses/?patient=${patientId}`, { accessToken });
 }

@@ -86,6 +86,35 @@ class ClientReportTests(CarePathwayApiTestCase):
         self.assertEqual(len(sessions), 1)
         self.assertTrue(sessions[0]["records"][0]["restricted"])
 
+    def test_the_therapy_overview_withholds_notes_outside_the_care_team(self):
+        """Audit 2026-12-07: the session list carried every signed note's text."""
+        from .models import TherapyEpisode
+
+        self.make_clinical()
+        with platform_admin_context():
+            therapist = User.objects.create_user(
+                email=f"therapist-{uuid.uuid4().hex[:6]}@org.test",
+                password="Password123!",  # pragma: allowlist secret
+                organization=self.org,
+                is_active=True,
+            )
+            course = TherapyEpisode.objects.create(
+                organization=self.org, patient_id=self.pid, modality="CBT"
+            )
+            PsychotherapySession.objects.create(
+                organization=self.org,
+                patient_id=self.pid,
+                session_type="INDIVIDUAL",
+                therapist=therapist,
+                session_notes=THERAPY_TEXT,
+                extra={"therapy_episode": str(course.pk)},
+            )
+        response = self.client.get(reverse("care-client-therapy", args=[self.pid]), **self.auth)
+        self.assertEqual(response.status_code, 200, response.data)
+        [row] = response.data["results"][0]["sessions"]
+        self.assertTrue(row["withheld"])
+        self.assertNotIn(THERAPY_TEXT, str(response.data))
+
     def test_print_preview_renders(self):
         self.make_clinical()
         response = self.client.get(

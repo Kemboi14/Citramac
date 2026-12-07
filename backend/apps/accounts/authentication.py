@@ -80,6 +80,14 @@ class TenantAwareJWTAuthentication(JWTAuthentication):
                             code="subscription_expired",
                         )
 
+                from .tokens import issued_before_password_change
+
+                if issued_before_password_change(user, _token):
+                    raise AuthenticationFailed(
+                        "Your password was changed. Please sign in again.",
+                        code="password_changed",
+                    )
+
                 if user.primary_branch_id and not user.primary_branch.is_active:
                     raise AuthenticationFailed(
                         "Your branch is no longer active. Please contact your administrator.",

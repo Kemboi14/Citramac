@@ -429,6 +429,21 @@ class MedicationAdministrationSerializer(serializers.ModelSerializer):
         ]
         read_only_fields = ["status", "administered_by", "administered_at"]
 
+    def validate(self, attrs):
+        item = attrs.get("prescription_item")
+        admission = attrs.get("admission")
+        if item is not None and admission is not None:
+            from apps.care_pathway.interventions import admission_orders
+
+            if not admission_orders(admission).filter(pk=item.pk).exists():
+                raise serializers.ValidationError(
+                    {"prescription_item": "This order is not on this admission's MAR."}
+                )
+            # The order's flags decide the witness and PRN checks at recording.
+            attrs["is_prn"] = item.is_prn
+            attrs["controlled_drug"] = item.controlled_drug
+        return attrs
+
 
 class NursingNoteSerializer(serializers.ModelSerializer):
     author_name = serializers.SerializerMethodField()

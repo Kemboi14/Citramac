@@ -92,11 +92,41 @@ def enqueue(
     requeue = ("CACHED", "RETRY", "REJECTED") + (("FAILED",) if resend else ())
     if not created and entry.status in requeue:
         # A corrected resource replaces an unsent / rejected one under the same key.
+        # A row already queued keeps its time: one being delivered right now has
+        # it pushed ahead by its claim, and resetting it would let a second
+        # sender claim it too (audit 2026-12-07).
+        if entry.status in ("REJECTED", "FAILED"):
+            entry.next_attempt_at = timezone.now()
         entry.fhir_json = fhir_json
         entry.status = "CACHED"
-        entry.next_attempt_at = timezone.now()
         entry.save(update_fields=["fhir_json", "status", "next_attempt_at", "updated_at"])
     return entry
+
+
+def claim(entry):
+    """Claim one queued row for delivery, as drain_outbox does: locked with
+    skip_locked and its next attempt pushed ahead, so a double click, or a click
+    at the same moment as the drain, sends it once. Returns the row, or None
+    when it is not due or someone else holds it."""
+    from django.db import transaction
+
+    with transaction.atomic():
+        claimed = (
+            FhirResourceCache.objects.select_for_update(skip_locked=True)
+            .filter(
+                pk=entry.pk,
+                direction="OUTBOUND",
+                status__in=["CACHED", "RETRY"],
+                next_attempt_at__lte=timezone.now(),
+            )
+            .first()
+        )
+        if claimed is None:
+            return None
+        FhirResourceCache.objects.filter(pk=claimed.pk).update(
+            next_attempt_at=timezone.now() + timedelta(minutes=10)
+        )
+    return claimed
 
 
 def _consent_for(entry):

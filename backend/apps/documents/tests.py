@@ -823,3 +823,11 @@ class FacilityReleaseWordingTests(DocumentFixture):
         with platform_admin_context():
             record = ConsentRecord.objects.get(pk=response.data["id"])
         self.assertIn("SYNTHETIC FACILITY EMPLOYER WORDING", record.consent_text_snapshot)
+
+    def test_only_those_who_record_them_may_read_them(self):
+        """Audit 2026-12-07: GET had no role check, so a pharmacist could read them."""
+        with platform_admin_context():
+            pharmacist = self._user("pharmacist", "Pharmacist")
+        url = reverse("documents-authorizations") + f"?patient={self.patient.id}"
+        self.assertEqual(self.client.get(url, **self.auth(pharmacist)).status_code, 403)
+        self.assertEqual(self.client.get(url, **self.auth(self.psychiatrist)).status_code, 200)

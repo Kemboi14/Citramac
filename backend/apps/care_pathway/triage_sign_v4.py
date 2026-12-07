@@ -56,6 +56,10 @@ def sign_triage_v4(triage_encounter, user, payload, rules=v4):
     a v5 signature also writes the shared clinical finding store)."""
     from . import findings, services
 
+    # Lock first: an autosave or a second click waits, then sees it signed.
+    triage_encounter.refresh_from_db(
+        from_queryset=type(triage_encounter).objects.select_for_update()
+    )
     if triage_encounter.status not in (
         TriageEncounter.STATUS_AWAITING,
         TriageEncounter.STATUS_IN_TRIAGE,

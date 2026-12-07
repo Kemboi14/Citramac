@@ -308,6 +308,9 @@ class MedicationAdministration(TenantScopedModel):
     effect_recorded_at = models.DateTimeField(null=True, blank=True)
     # Why a PRN dose was given although the order's maximum per 24 h had been reached.
     prn_max_override_reason = models.CharField(max_length=400, blank=True)
+    # Why the dose was given although an allergy recorded after the order was
+    # placed matches it (care_pathway.interventions.require_allergy_reason).
+    allergy_override_reason = models.CharField(max_length=400, blank=True)
 
     def __str__(self):
         return f"MAR entry for {self.admission} @ {self.scheduled_time}"

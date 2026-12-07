@@ -4,12 +4,14 @@ import { Loader2 } from "lucide-react";
 import { useAuth } from "../../auth/useAuth";
 import { ApiError } from "../../lib/apiClient";
 import { getRegistration, type RegistrationRow } from "../../lib/carePathwayApi";
+import { getPatient, type PatientDetail } from "../../lib/clinicalApi";
 import { Breadcrumbs, useTrail } from "../care/shared/Breadcrumbs";
 import { clientReportPath } from "../care/shared/recordRoutes";
 import { BTN_GHOST } from "../care/shared/styles";
 import { ErrorNote, PageHeader } from "../care/shared/ui";
-import { CLIENT_CHANGED_EVENT } from "../care/shared/useClientBanner";
+import { CLIENT_CHANGED_EVENT, notifyClientChanged } from "../care/shared/useClientBanner";
 import { useValueSets } from "../care/shared/useValueSets";
+import { ClientRegistryLookup } from "./ClientRegistryLookup";
 
 /**
  * A client's details as registered, read-only, on a page of its own. Loaded
@@ -90,7 +92,8 @@ export function RegistrationDetailsPage() {
       ) : (
         <div className="flex flex-col gap-5">
           <p className="rounded-lg bg-surface-bg px-3 py-2 text-xs text-ink-500">
-            Read-only. This shows the record as currently saved.
+            Read-only, except the Client Registry lookup below. This shows the record as currently
+            saved.
           </p>
           <Section title="Identity">
             {row.is_temporary && (
@@ -192,9 +195,52 @@ export function RegistrationDetailsPage() {
               <Item label="Their phone" value={row.emergency_arrival.brought_by?.phone ?? ""} />
             </Section>
           )}
+          <RegistryLookup patientId={patientId} version={nudge} />
         </div>
       )}
     </div>
+  );
+}
+
+/** The national Client Registry lookup (guide.md 2026-10-23): the clerk
+ * searches by an identifier and confirms the match, which adds a verified
+ * Client Registry ID — the only change this page makes. */
+function RegistryLookup({ patientId, version }: { patientId: string; version: number }) {
+  const { accessToken } = useAuth();
+  const [patient, setPatient] = useState<PatientDetail | null>(null);
+
+  useEffect(() => {
+    if (!accessToken) return;
+    let cancelled = false;
+    getPatient(accessToken, patientId)
+      .then((p) => {
+        if (!cancelled) setPatient(p);
+      })
+      .catch(() => {
+        if (!cancelled) setPatient(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [accessToken, patientId, version]);
+
+  if (!patient || patient.id !== patientId) return null;
+  return (
+    <section>
+      <h3 className="mb-2 text-xs font-bold uppercase tracking-wide text-ink-500">
+        National Client Registry
+      </h3>
+      <div className="rounded-xl border border-surface-border bg-surface-card px-5 py-4">
+        <ClientRegistryLookup
+          key={patient.id}
+          patient={patient}
+          onConfirmed={(updated) => {
+            setPatient(updated);
+            notifyClientChanged(patientId);
+          }}
+        />
+      </div>
+    </section>
   );
 }
 

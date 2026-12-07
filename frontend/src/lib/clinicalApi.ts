@@ -212,54 +212,8 @@ export function createPatient(accessToken: string, payload: NewPatientPayload) {
   return apiRequest<PatientDetail>("/patients/", { method: "POST", body: payload, accessToken });
 }
 
-const PATIENT_PHOTO_MAX_SIZE_BYTES = 5 * 1024 * 1024;
-
-/** Separate multipart call — keeps `createPatient` plain-JSON. */
-export function uploadPatientPhoto(accessToken: string, patientId: string, photo: File) {
-  if (photo.size > PATIENT_PHOTO_MAX_SIZE_BYTES) {
-    throw new Error("Client photo must be 5MB or smaller.");
-  }
-  const body = new FormData();
-  body.set("photo", photo);
-  return apiRequest<PatientDetail>(`/patients/${patientId}/`, {
-    method: "PATCH",
-    body,
-    accessToken,
-  });
-}
-
 export function getPatient(accessToken: string, patientId: string) {
   return apiRequest<PatientDetail>(`/patients/${patientId}/`, { accessToken });
-}
-
-export function createEmergencyContact(
-  accessToken: string,
-  patientId: string,
-  payload: {
-    name: string;
-    relationship?: string;
-    phone?: string;
-    email?: string;
-    address?: string;
-  },
-) {
-  return apiRequest<EmergencyContact>(`/patients/${patientId}/emergency-contacts/`, {
-    method: "POST",
-    body: payload,
-    accessToken,
-  });
-}
-
-export function createAllergyRecord(
-  accessToken: string,
-  patientId: string,
-  payload: { substance: string; reaction?: string; severity?: string },
-) {
-  return apiRequest<AllergyRecord>(`/patients/${patientId}/allergy-records/`, {
-    method: "POST",
-    body: payload,
-    accessToken,
-  });
 }
 
 export function createEncounter(accessToken: string, patientId: string, encounterType: string) {
@@ -277,10 +231,6 @@ export interface EncounterRow {
   status: string;
   opened_at: string;
   closed_at: string | null;
-}
-
-export function listEncountersForPatient(accessToken: string, patientId: string) {
-  return apiRequest<Paginated<EncounterRow>>(`/encounters/?patient=${patientId}`, { accessToken });
 }
 
 /** A code from the WHO ICD-11 MMS release loaded on the server. */

@@ -117,6 +117,26 @@ def record_event(payload, path_entity):
         )
 
 
+# About two hours of 10-minute sweeps, then the notice is recorded as given up
+# (staff can still press Refresh on the claim).
+MAX_ATTEMPTS = 12
+
+
+class _Retry(Exception):
+    """The HIE re-read failed: leave the notice unprocessed for the next sweep."""
+
+
+def _failed_attempt(event, outcome):
+    event.attempts += 1
+    if event.attempts >= MAX_ATTEMPTS:
+        return _finish(
+            event, event.organization_id, f"{outcome} Gave up after {event.attempts} tries."
+        )
+    event.outcome = outcome[:2000]
+    event.save(update_fields=["attempts", "outcome"])
+    return event
+
+
 def _finish(event, organization_id, outcome):
     event.organization_id = organization_id
     event.processed_at = timezone.now()
@@ -192,6 +212,9 @@ def apply_event(event):
             outcome = _apply_preauth(event, pre_auth, visit)
         else:
             outcome = _apply_authorization(event, visit)
+    except _Retry as retry:
+        event.organization_id = org
+        return _failed_attempt(event, str(retry))
     finally:
         set_tenant_context(organization_id=None)
     return _finish(event, org, outcome)
@@ -226,7 +249,7 @@ def _apply_claim(event, claim):
     try:
         sha_claims.refresh_payer_status(claim)
     except ShaError as exc:
-        return f"Callback said {event.to_state}; re-read failed: {exc.message}"
+        raise _Retry(f"Callback said {event.to_state}; re-read failed: {exc.message}") from exc
     claim.refresh_from_db()
     return f"Claim {claim.claim_number}: callback said {event.to_state}; HIE now {claim.status}."
 
@@ -249,7 +272,7 @@ def _apply_preauth(event, pre_auth, visit):
     try:
         sha_claims.refresh_preauth(pre_auth, visit)
     except ShaError as exc:
-        return f"Callback said {event.to_state}; re-read failed: {exc.message}"
+        raise _Retry(f"Callback said {event.to_state}; re-read failed: {exc.message}") from exc
     pre_auth.refresh_from_db()
     return f"Pre-authorisation {pre_auth.id}: callback said {event.to_state}; HIE now {pre_auth.sha_state}."
 
@@ -265,7 +288,9 @@ def _apply_authorization(event, visit):
     try:
         sha_claims.refresh_biometric_consent(visit, visit.opened_by)
     except ShaError as exc:
-        return f"Authorisation {event.to_state}; re-reading it failed: {exc.message}"
+        raise _Retry(
+            f"Authorisation {event.to_state}; re-reading it failed: {exc.message}"
+        ) from exc
     return f"Authorisation {visit.authorization_guid}: callback said {event.to_state}; re-read."
 
 
@@ -277,8 +302,11 @@ def apply_pending(limit=200):
         try:
             apply_event(event)
             applied += 1
-        except Exception:  # noqa: BLE001 — one bad event must not stop the sweep
+        except Exception as exc:  # noqa: BLE001 — one bad event must not stop the sweep
             logger.exception("Applying SHA callback %s failed", event.id)
+            # Counted, so a notice that always fails is set aside instead of
+            # filling the sweep and starving newer ones.
+            _failed_attempt(event, f"Could not be applied: {type(exc).__name__}.")
     return applied
 
 
