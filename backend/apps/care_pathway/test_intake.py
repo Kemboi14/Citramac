@@ -535,6 +535,24 @@ class AdditionalSymptomNotesRetiredTests(IntakeTestCase):
         self.assertNotIn("hpi", sections["sx"])
 
 
+class SleepGroupTests(IntakeTestCase):
+    """Sleep is asked in one group, and hours of sleep must be 0–24 (2026-12-07)."""
+
+    def test_sleep_questions_are_one_group(self):
+        schema = self.client.get(reverse("care-intake-schema"), **self.auth).data
+        sx = next(s for s in schema["sections"] if s["key"] == "sx")
+        sleep = [f["key"] for f in sx["fields"] if f.get("group") == "Sleep"]
+        self.assertEqual(
+            sleep, ["sleep_hours", "sleep_quality", "sleep_problems", "sleep_problems_other"]
+        )
+
+    def test_hours_of_sleep_out_of_range_are_refused(self):
+        self.draft()
+        self.assertEqual(self.save(sections={"sx": {"sleep_hours": "-4"}}).status_code, 400)
+        self.assertEqual(self.save(sections={"sx": {"sleep_hours": "25"}}).status_code, 400)
+        self.assertEqual(self.save(sections={"sx": {"sleep_hours": "4"}}).status_code, 200)
+
+
 class WhyNowMergedTests(IntakeTestCase):
     """Section 1's "why now" is part of the client's own description (2026-12-07)."""
 

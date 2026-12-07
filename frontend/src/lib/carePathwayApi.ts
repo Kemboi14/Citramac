@@ -2230,6 +2230,8 @@ export interface IntakeField {
   placeholder?: string;
   valueset?: string;
   unit?: string;
+  min?: number;
+  max?: number;
   hint?: string;
   rows?: number;
   full?: boolean;

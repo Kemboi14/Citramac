@@ -145,6 +145,8 @@ export function FieldControl({
                     : "text"
               }
               className={INPUT}
+              min={field.min}
+              max={field.max}
               value={text(value)}
               required={field.required}
               onChange={(e) => onChange(e.target.value)}

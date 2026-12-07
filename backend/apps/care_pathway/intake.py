@@ -415,10 +415,37 @@ def _validate_payload(sections, section_state):
             raise ValidationError({"section_state": f"Unknown section “{key}”."})
         if value not in schema.SECTION_STATES:
             raise ValidationError({"section_state": f"Unknown state “{value}”."})
+    _validate_numbers(sections or {})
     if "mse" in (sections or {}):
         _validate_mse(sections["mse"])
     if "substances" in (sections or {}).get("subs", {}):
         _validate_substances(sections["subs"]["substances"])
+
+
+def _validate_numbers(sections):
+    """A number field with a served range is refused outside it (e.g. sleep 0–24 h)."""
+    for spec in schema.SECTIONS:
+        values = sections.get(spec["key"])
+        if not isinstance(values, dict):
+            continue
+        for field in spec["fields"]:
+            if field.get("type") != "number" or ("min" not in field and "max" not in field):
+                continue
+            raw = values.get(field["key"])
+            if raw in (None, ""):
+                continue
+            try:
+                number = float(raw)
+            except (TypeError, ValueError):
+                raise ValidationError({spec["key"]: f"{field['label']} must be a number."})
+            if number < field.get("min", number) or number > field.get("max", number):
+                raise ValidationError(
+                    {
+                        spec[
+                            "key"
+                        ]: f"{field['label']} must be between {field['min']} and {field['max']}."
+                    }
+                )
 
 
 def _validate_substances(cards):
