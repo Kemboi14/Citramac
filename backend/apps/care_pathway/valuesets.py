@@ -800,19 +800,6 @@ BILLING_SERVICE_NAMES = [
 ]
 
 
-def seed_valuesets(LocalValueSet, LocalConcept):
-    for valueset_id, (title, concepts) in VALUESETS.items():
-        valueset, _ = LocalValueSet.objects.update_or_create(
-            id=valueset_id, defaults={"title": title}
-        )
-        for order, (code, display) in enumerate(concepts):
-            LocalConcept.objects.update_or_create(
-                valueset=valueset,
-                code=code,
-                defaults={"display": display, "order": order, "active": True},
-            )
-
-
 def seed_billing_services(BillingService, organization_id):
     for name in BILLING_SERVICE_NAMES:
         BillingService.all_objects.get_or_create(organization_id=organization_id, name=name)

@@ -102,6 +102,9 @@ def for_admission(admission):
 def sign(user, admission, data):
     _require_clinical(user)
     require_current_licence(user)
+    # One handover per shift at a time: the supersede check below reads the
+    # admission's handovers, so concurrent signs are serialised here.
+    admission.refresh_from_db(from_queryset=type(admission).objects.select_for_update())
     if admission.status not in CURRENT:
         raise ValidationError({"admission": "Handovers are written for current inpatients."})
     shift = str(data.get("shift") or "")

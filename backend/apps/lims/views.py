@@ -158,8 +158,14 @@ class LabResultViewSet(AuditedReadMixin, NoHardDeleteMixin, viewsets.ModelViewSe
         result.lab_order.status = "RESULT_PENDING"
         result.lab_order.save(update_fields=["status"])
 
+    @transaction.atomic
     def perform_update(self, serializer):
         _require_lab_or_clinical(self.request.user)
+        # Locked and re-read: an edit racing a validation must not save the
+        # result back to unvalidated.
+        serializer.instance = (
+            type(serializer.instance).objects.select_for_update().get(pk=serializer.instance.pk)
+        )
         if serializer.instance.is_validated:
             raise ValidationError({"detail": "A validated result can no longer be changed."})
         order = serializer.validated_data.get("lab_order")
@@ -168,7 +174,9 @@ class LabResultViewSet(AuditedReadMixin, NoHardDeleteMixin, viewsets.ModelViewSe
         specimen = serializer.validated_data.get("specimen")
         if specimen is not None:
             workflow.require_open_for_result(serializer.instance.lab_order, specimen)
-        serializer.save()
+        # Whoever changes the result counts as its enterer, so they can't also
+        # validate it (four eyes).
+        serializer.save(recorded_by=self.request.user)
 
     @action(detail=True, methods=["post"])
     def validate(self, request, pk=None):

@@ -293,10 +293,6 @@ class ChargeOnHandoverTests(OrderPaymentFixture):
 
     def test_an_order_on_the_bill_is_not_charged_again_after_an_override(self):
         """Audit 2026-12-07: add to bill → emergency override → hand over → one charge."""
-        from types import SimpleNamespace
-
-        from apps.billing.order_payments import charge_dispense
-
         with platform_admin_context():
             Patient.objects.filter(pk=self.patient.pk).update(payer="SELF_PAY")
             type(self.glucose).objects.filter(pk=self.glucose.pk).update(lab_test=self.loinc)
@@ -313,6 +309,3 @@ class ChargeOnHandoverTests(OrderPaymentFixture):
         )
         self.assertEqual(self.collect(order_id).status_code, 201)
         self.assertEqual(len(self.charges()), 1)
-        # The medicine path makes the same check before it looks for a tariff line.
-        item = SimpleNamespace(charge_item=SimpleNamespace(voided_at=None))
-        self.assertEqual(charge_dispense(None, item, ["record"], {"basis": "EMERGENCY"}), [])

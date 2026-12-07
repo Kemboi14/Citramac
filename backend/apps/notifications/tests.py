@@ -3,6 +3,7 @@ from unittest.mock import patch
 from django.core import mail
 from django.template.loader import render_to_string
 from django.test import SimpleTestCase, TestCase
+from django.utils import timezone
 
 from apps.tenancy.context import clear_tenant_context, platform_admin_context
 from apps.tenancy.crypto import encrypt_value
@@ -468,7 +469,14 @@ class NotificationDeliveryTests(TestCase):
             email = NotificationDelivery.objects.get(channel="EMAIL")
             self.assertEqual(email.status, NotificationDelivery.STATUS_PENDING)
             self.assertIsNotNone(email.next_attempt_at)
+            # Not before its backoff: an early call (a duplicate queue) does nothing.
+            deliver_notification(str(email.id))
+            email.refresh_from_db()
+            self.assertEqual(email.attempts, 1)
             for _ in range(DELIVERY_MAX_ATTEMPTS - 1):
+                NotificationDelivery.objects.filter(pk=email.pk).update(
+                    next_attempt_at=timezone.now()
+                )
                 deliver_notification(str(email.id))
         email.refresh_from_db()
         self.assertEqual(email.status, NotificationDelivery.STATUS_FAILED)

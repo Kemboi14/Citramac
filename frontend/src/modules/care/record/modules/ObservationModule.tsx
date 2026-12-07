@@ -54,6 +54,7 @@ export function ObservationModule({ patientId }: { patientId: string }) {
   const [avpu, setAvpu] = useState("");
   const [o2, setO2] = useState(false);
   const [result, setResult] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
 
   const load = useCallback(async () => {
     if (!accessToken) return;
@@ -74,17 +75,22 @@ export function ObservationModule({ patientId }: { patientId: string }) {
   }, [load]);
 
   async function run(work: () => Promise<ObservationState>, done?: () => void) {
+    if (busy) return;
+    setBusy(true);
     setError(null);
     try {
       setState(await work());
       done?.();
     } catch (e) {
       setError(errorText(e, "Couldn't save."));
+    } finally {
+      setBusy(false);
     }
   }
 
   async function saveSet() {
-    if (!accessToken) return;
+    if (!accessToken || busy) return;
+    setBusy(true);
     setError(null);
     setResult(null);
     try {
@@ -104,6 +110,8 @@ export function ObservationModule({ patientId }: { patientId: string }) {
       setO2(false);
     } catch (e) {
       setError(errorText(e, "Couldn't record the observations."));
+    } finally {
+      setBusy(false);
     }
   }
 
@@ -174,7 +182,7 @@ export function ObservationModule({ patientId }: { patientId: string }) {
           <button
             type="button"
             className={`${BTN_GHOST} ${BTN_SM}`}
-            disabled={!level || !reason.trim()}
+            disabled={!level || !reason.trim() || busy}
             onClick={() =>
               accessToken &&
               void run(
@@ -223,7 +231,7 @@ export function ObservationModule({ patientId }: { patientId: string }) {
               <button
                 type="button"
                 className={`${BTN_GHOST} ${BTN_SM}`}
-                disabled={!observer.name.trim()}
+                disabled={!observer.name.trim() || busy}
                 onClick={() =>
                   accessToken &&
                   void run(
@@ -280,7 +288,9 @@ export function ObservationModule({ patientId }: { patientId: string }) {
               type="button"
               className={`${BTN} ${BTN_SM} mt-2`}
               disabled={
-                !entry.location || (!entry.note.trim() && !entry.engagement.startsWith("Asleep"))
+                busy ||
+                !entry.location ||
+                (!entry.note.trim() && !entry.engagement.startsWith("Asleep"))
               }
               onClick={() =>
                 accessToken &&
@@ -393,7 +403,7 @@ export function ObservationModule({ patientId }: { patientId: string }) {
         <button
           type="button"
           className={`${BTN} ${BTN_SM} mt-2`}
-          disabled={!Object.values(vit).some(Boolean) && !avpu}
+          disabled={busy || (!Object.values(vit).some(Boolean) && !avpu)}
           onClick={() => void saveSet()}
         >
           Record observations

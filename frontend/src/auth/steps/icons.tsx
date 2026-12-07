@@ -82,15 +82,6 @@ export function AlertTriangleIcon(props: SVGProps<SVGSVGElement>) {
   );
 }
 
-export function CheckCircleIcon(props: SVGProps<SVGSVGElement>) {
-  return (
-    <Svg {...props} strokeWidth={2}>
-      <circle cx="12" cy="12" r="9" />
-      <path d="m8 12 2.5 2.5L16 9" />
-    </Svg>
-  );
-}
-
 /** Generic fallback mark for a tenant with no logo_url configured yet. */
 export function BuildingIcon(props: SVGProps<SVGSVGElement>) {
   return (

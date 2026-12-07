@@ -843,17 +843,12 @@ def invoice_lines(invoice):
     return out
 
 
-def _outstanding(patient):
+def _outstanding(patient, key="unbilled_balance"):
+    """What is still owed: by the client (unbilled_balance) or by payers on
+    submitted claims (claimed_balance)."""
     from apps.care_pathway.services import billing_overview
 
-    overview = billing_overview(patient)
-    return sum(
-        (
-            Decimal(e["unbilled_balance"]) + Decimal(e["claimed_balance"])
-            for e in overview["events"]
-        ),
-        ZERO,
-    )
+    return sum((Decimal(e[key]) for e in billing_overview(patient)["events"]), ZERO)
 
 
 @transaction.atomic
@@ -882,11 +877,6 @@ def record_payment(user, patient, data):
     invoice = current_invoice(patient)
     if invoice is None:
         raise BillingError("Generate the invoice before recording a payment.", field="invoice")
-    outstanding = _outstanding(patient)
-    if amount > outstanding:
-        raise BillingError(
-            f"That is more than the outstanding balance ({_money(outstanding)}).", field="amount"
-        )
     claim = None
     if method == "INSURANCE":
         claim = (
@@ -900,6 +890,26 @@ def record_payment(user, patient, data):
             raise BillingError("Choose the submitted claim this remittance pays.", field="claim")
         if not reference:
             raise BillingError("Enter the payer's remittance reference.", field="reference")
+        # A remittance pays its own claim, never more than the claim still owes.
+        owed = (
+            claim.approved_amount
+            if claim.approved_amount is not None
+            else claim.total_claimed_amount
+        ) - sum((r.amount_paid for r in claim.remittances.all()), ZERO)
+        if amount > owed:
+            raise BillingError(
+                f"That is more than this claim still owes ({_money(max(owed, ZERO))}).",
+                field="amount",
+            )
+    else:
+        # The client pays their own share; what a submitted claim covers is the
+        # payer's to pay (audit 2026-12-07).
+        outstanding = _outstanding(patient)
+        if amount > outstanding:
+            raise BillingError(
+                f"That is more than the client's outstanding balance ({_money(outstanding)}).",
+                field="amount",
+            )
     if method == "MPESA" and not reference:
         raise BillingError("Enter the M-Pesa transaction code.", field="reference")
     payment = Payment.objects.create(
@@ -1060,7 +1070,7 @@ def workspace(user, patient):
         "totals": {
             "services": _money(total),
             "paid": _money(paid),
-            "outstanding": _money(_outstanding(patient)),
+            "outstanding": _money(_outstanding(patient) + _outstanding(patient, "claimed_balance")),
         },
         "unclaimed_charges": [str(c.id) for c in charges if c.id not in claimed_ids],
         "claims": [_claim_data(c) for c in claims],

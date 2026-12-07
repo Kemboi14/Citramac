@@ -437,10 +437,6 @@ def is_v4(answers):
     return isinstance(answers, dict) and answers.get("schema") == SCHEMA
 
 
-def is_v4_version(rules_version):
-    return str(rules_version or "").startswith("v4")
-
-
 # ── The declarative rule set ──
 # A rule: {"id", "scope": "any" | "present" | "remote", "phase": "main" | "post",
 #          "when": condition, "priority", "reason"}.

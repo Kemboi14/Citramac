@@ -30,6 +30,7 @@ import {
 import { StatCard } from "../../components/StatCard";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
 import DateInput from "../../components/DateInput";
+import { todayIso } from "../../lib/dates";
 
 const FIELD_CLASS =
   "rounded-sm border border-surface-border bg-surface-card px-3 py-2 text-sm text-ink-900 outline-none transition-colors duration-150 focus:border-brand-green";
@@ -49,12 +50,6 @@ const STATUS_FILTERS = [
 ] as const;
 
 /** Today as "YYYY-MM-DD" in local time — compared against a date field value. */
-function todayIso(): string {
-  const now = new Date();
-  const pad = (n: number) => String(n).padStart(2, "0");
-  return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
-}
-
 function isLapsed(sub: Subscription) {
   return sub.status === "PAST_DUE" || sub.status === "EXPIRED";
 }

@@ -136,7 +136,7 @@ def _read_refresh_cookie(request):
 
 
 def _count_failure(key, timeout):
-    """Add one failed attempt to a lockout counter, atomically.
+    """Add one failed attempt to a lockout counter, atomically; returns the count.
 
     A get-then-set loses increments when guesses arrive together, so parallel
     guessing got more tries than the lockout allows. `add` creates the counter
@@ -145,13 +145,14 @@ def _count_failure(key, timeout):
     from django.core.cache import cache
 
     if cache.add(key, 1, timeout=timeout):
-        return
+        return 1
     try:
-        cache.incr(key)
+        count = cache.incr(key)
     except ValueError:  # expired between add and incr
         cache.set(key, 1, timeout=timeout)
-        return
+        return 1
     cache.touch(key, timeout)
+    return count
 
 
 # A code allows 5 wrong tries, but a new code can be requested; this caps
@@ -420,6 +421,17 @@ class ResendOtpView(APIView):
                 )
             except OneTimePassword.DoesNotExist:
                 return _generic_error()
+            # Only a live challenge can be renewed: not a code already used (or
+            # already replaced by a resend), not an activation whose invite was
+            # used or withdrawn, not a sign-in or reset for a deactivated account
+            # (audit 2026-12-07: an old token reactivated a deactivated user).
+            invite = old_otp.activation_invite
+            if (
+                old_otp.is_used
+                or (invite is not None and not invite.is_valid())
+                or (invite is None and not old_otp.user.is_active)
+            ):
+                return _generic_error()
 
             try:
                 enforce_cooldown(f"otp-resend-cooldown:{old_otp.token}", cooldown_seconds=60)
@@ -569,9 +581,17 @@ class SetPasswordView(APIView):
                     " ".join(exc.messages),
                     fields={"password": exc.messages},
                 )
+            activating = setup_token.purpose == PasswordSetupToken.PURPOSE_ACTIVATION
+            # Only an open invite activates an account; a reset never does.
+            if activating and not any(
+                i.is_valid() for i in ActivationInvite.objects.filter(user=user)
+            ):
+                return _generic_error()
+            if not activating and not user.is_active:
+                return _generic_error()
             user.set_password(data["password"])
             user.password_changed_at = timezone.now()
-            if setup_token.purpose == PasswordSetupToken.PURPOSE_ACTIVATION:
+            if activating:
                 user.is_active = True
             user.save()
             PasswordHistory.record(user, SecurityPolicy.get_solo().password_history_count)
@@ -622,13 +642,16 @@ class LoginView(APIView):
                 fields={"retry_after_seconds": exc.retry_after_seconds},
             )
 
-        if cache.get(lockout_key, 0) >= max_attempts:
+        # Each attempt is counted before the password is checked (and the
+        # counters cleared on success), so guesses sent together can't all
+        # pass a read of the counter before any of them is recorded.
+        if _count_failure(lockout_key, lockout_seconds) > max_attempts:
             return _error(
                 "ACCOUNT_LOCKED",
                 "Too many failed attempts. Try again later or contact an admin.",
                 status.HTTP_423_LOCKED,
             )
-        if cache.get(ip_lockout_key, 0) >= ip_max_attempts:
+        if _count_failure(ip_lockout_key, lockout_seconds) > ip_max_attempts:
             return _error(
                 "RATE_LIMITED",
                 "Too many attempts. Try again later.",
@@ -668,8 +691,6 @@ class LoginView(APIView):
             password_ok = False
 
         if not password_ok:
-            _count_failure(lockout_key, lockout_seconds)
-            _count_failure(ip_lockout_key, lockout_seconds)
             _log_auth_event(user, AuditLogEntry.ACTION_LOGIN_FAILED, request, extra_object_id=email)
             return _error(
                 "INVALID_CREDENTIALS", "Incorrect email or password.", status.HTTP_401_UNAUTHORIZED
@@ -973,10 +994,16 @@ class RefreshView(APIView):
                 status.HTTP_401_UNAUTHORIZED,
             )
 
-        try:
-            refresh.blacklist()
-        except (TokenError, AttributeError):
-            pass
+        # Claim the old token: of two refreshes sent with it at once, only the
+        # one that blacklists it first gets a new token (no replay fork).
+        with platform_admin_context():
+            _, claimed = refresh.blacklist()
+        if not claimed:
+            return _error(
+                "INVALID_REFRESH_TOKEN",
+                "Refresh token is invalid or expired.",
+                status.HTTP_401_UNAUTHORIZED,
+            )
 
         refresh.set_jti()
         refresh.set_exp(lifetime=timedelta(minutes=policy.session_timeout_minutes))

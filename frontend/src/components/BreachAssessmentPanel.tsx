@@ -2,7 +2,6 @@ import { AutoResizeTextarea } from "../modules/care/shared/AutoResizeTextarea";
 import { useEffect, useId, useState, type ReactNode } from "react";
 import { FileText } from "lucide-react";
 import { useAuth } from "../auth/useAuth";
-import { ApiError } from "../lib/apiClient";
 import {
   addBreachEvent,
   getBreachOptions,
@@ -12,6 +11,7 @@ import {
   type BreachOptions,
 } from "../lib/complianceApi";
 import { DocumentActions } from "./DocumentActions";
+import { errorText } from "../modules/care/triage/helpers";
 
 const INPUT =
   "w-full rounded-sm border border-surface-border bg-surface-card px-3 py-2 text-sm text-ink-900 outline-none transition-colors duration-150 focus:border-brand-green";
@@ -48,10 +48,6 @@ function assessmentOf(incident: BreachIncident): BreachAssessment {
   return Object.fromEntries(
     ASSESSMENT_KEYS.map((k) => [k, incident[k]]),
   ) as unknown as BreachAssessment;
-}
-
-function errorText(err: unknown, fallback: string) {
-  return err instanceof ApiError ? err.message : fallback;
 }
 
 function TextArea({

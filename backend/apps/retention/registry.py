@@ -267,7 +267,3 @@ def patient_models():
     from django.apps import apps
 
     return [(apps.get_model(label), path) for label, path in PATIENT_PATHS.items()]
-
-
-def path_for(model):
-    return PATIENT_PATHS.get(model._meta.label)

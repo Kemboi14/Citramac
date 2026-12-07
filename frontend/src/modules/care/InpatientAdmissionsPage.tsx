@@ -35,6 +35,7 @@ import {
 } from "./shared/ui";
 import { useValueSets, type ValueSetsApi } from "./shared/useValueSets";
 import DateInput from "../../components/DateInput";
+import { todayIso } from "../../lib/dates";
 
 // Inpatient Admissions — docs/15-CLINICAL-WORKSPACE-V3.md §1.10, mockup `inpatient()`.
 // The admission is an Encounter (class IMP) inside the client's EpisodeOfCare;
@@ -47,12 +48,6 @@ import DateInput from "../../components/DateInput";
 // 3 bed & admit. This page is the only place an admission is started. The
 // admission is saved only once the legal status is Active and takes its type
 // from it; there is no free-text legal basis.
-
-const pad = (n: number) => String(n).padStart(2, "0");
-function todayIso() {
-  const d = new Date();
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
-}
 
 /** Today → now; any other date → midday of that date (local time). */
 function admittedAtFor(date: string) {

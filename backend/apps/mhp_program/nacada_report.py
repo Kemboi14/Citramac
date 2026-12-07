@@ -19,6 +19,7 @@ records carry no branch (patient-level, not yet branch-scoped — guide.md
 2026-10-26), so those two sections are organisation-wide and labelled as such.
 """
 
+import calendar
 from statistics import median
 
 from django.db.models import Min, Q, Sum
@@ -420,3 +421,15 @@ def render_text(summary):
         lines.append("")
     lines.extend(summary["notes"])
     return "\n".join(lines)
+
+
+def require_whole_months(start, end):
+    """Small-number withholding only holds when periods can't overlap: two
+    reports a day apart would give a withheld count by subtraction. A period
+    is therefore whole calendar months, first day to last day."""
+    from rest_framework.exceptions import ValidationError
+
+    if start.day != 1:
+        raise ValidationError({"period_start": "Start on the first day of a month."})
+    if end.day != calendar.monthrange(end.year, end.month)[1]:
+        raise ValidationError({"period_end": "End on the last day of a month."})

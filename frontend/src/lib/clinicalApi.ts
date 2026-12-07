@@ -183,35 +183,6 @@ export function listPatients(
   return apiRequest<Paginated<PatientListRow>>(`/patients/${query}`, { accessToken });
 }
 
-export interface NewPatientPayload {
-  first_name: string;
-  last_name: string;
-  middle_other_names?: string;
-  gender: string;
-  date_of_birth: string;
-  marital_status?: string;
-  nationality?: string;
-  occupation?: string;
-  employment_status?: string;
-  living_with_disability?: string;
-  uhid_number?: string;
-  contact_phone?: string;
-  contact_email?: string;
-  address?: string;
-  county?: string;
-  allergy_status?: string;
-  patient_category?: string;
-  referral_source?: string;
-  referral_mode?: string;
-  referral_date?: string;
-  insurer_details?: string;
-  doctor?: string;
-}
-
-export function createPatient(accessToken: string, payload: NewPatientPayload) {
-  return apiRequest<PatientDetail>("/patients/", { method: "POST", body: payload, accessToken });
-}
-
 export function getPatient(accessToken: string, patientId: string) {
   return apiRequest<PatientDetail>(`/patients/${patientId}/`, { accessToken });
 }

@@ -471,10 +471,6 @@ def live_activities(plan):
     return plan.activities.exclude(decision="DECLINED")
 
 
-def declined_activities(plan):
-    return plan.activities.filter(decision="DECLINED")
-
-
 def _validate_priority(value):
     if value not in RANK:
         raise ValidationError({"priority": "Use RED, ORANGE, YELLOW or GREEN."})
@@ -743,6 +739,8 @@ def confirm_plan(plan, user, bulk_reviewed=False):
     from . import care_plan_delivery
 
     require_current_licence(user)
+    # Two signers at once would each bump the version from the same number.
+    plan.refresh_from_db(from_queryset=type(plan).objects.select_for_update())
     items, found = outstanding(plan, signer=user)
     if items:
         raise ValidationError(

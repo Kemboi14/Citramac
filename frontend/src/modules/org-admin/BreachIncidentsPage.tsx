@@ -25,6 +25,7 @@ import { BTN, BTN_GHOST, BTN_SM, INPUT, TABLE, TD, TH } from "../care/shared/sty
 import { Callout, Card, ErrorNote, Field, PageHeader, Tag } from "../care/shared/ui";
 import { useRecordData } from "../care/record/useRecordData";
 import { Breadcrumbs } from "../care/shared/Breadcrumbs";
+import { toLocalInput } from "../../lib/dates";
 
 // Org Admin — personal-data breach incidents and their notification deadlines
 // (DPA 2019 s.43; Data Protection (General) Regulations 2021, regs 37–38;
@@ -55,13 +56,6 @@ function errorText(err: unknown, fallback: string) {
         .join("; ")
     : "";
   return fields && fields !== err.message ? `${err.message} — ${fields}` : err.message;
-}
-
-const pad = (n: number) => String(n).padStart(2, "0");
-
-/** A Date as the local `yyyy-mm-ddThh:mm` value of a datetime-local input. */
-function toLocalInput(d: Date) {
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
 
 function isoToLocalInput(iso: string | null) {

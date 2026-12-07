@@ -35,6 +35,7 @@ import { SignaturePad } from "../../shared/SignaturePad";
 import type { SignatureInput } from "../../../../lib/carePathwayApi";
 import { DocumentActions } from "../../../../components/DocumentActions";
 import DateInput from "../../../../components/DateInput";
+import { todayIso } from "../../../../lib/dates";
 
 const VOL = "DOC-LEG-STAT-VOL-KE";
 const INV = "DOC-LEG-STAT-INV-APP-KE";
@@ -1053,7 +1054,7 @@ function RecommendationForm({ doc, data, busy, run }: PanelProps & { doc: LegalD
     },
   );
   const draft = doc.status === "DRAFT";
-  const today = new Date().toISOString().slice(0, 10);
+  const today = todayIso();
   const d = exam ? new Date(`${exam}T00:00:00`) : null;
   const values = {
     clientName: data.client.full_name,

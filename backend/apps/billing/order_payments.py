@@ -316,17 +316,39 @@ def _create_charge(user, patient, service, quantity, **link):
 
 def charge_dispense(user, prescription_item, records, clearance):
     """Charge each dispense record of a cleared order at the linked tariff line.
-    An order already on the bill (paid upfront, or added by the cashier before
-    an override or an admission cleared it) is not charged again."""
-    if clearance["basis"] == "PAID":
-        return []
+    An order already on the bill (paid upfront, or added by the cashier) covers
+    the quantity billed; only units dispensed beyond it are charged, at the bill
+    line's own service (audit 2026-12-07: repeat dispenses went uncharged)."""
     on_bill = getattr(prescription_item, "charge_item", None)
+    patient = prescription_item.prescription.encounter.patient
     if on_bill is not None and on_bill.voided_at is None:
+        new_ids = [r.pk for r in records]
+        before = sum(
+            prescription_item.dispense_records.filter(reversed_at__isnull=True)
+            .exclude(pk__in=new_ids)
+            .values_list("quantity_dispensed", flat=True)
+        )
+        cover = max(0, on_bill.quantity - before)
+        charges = []
+        for record in records:
+            free = min(cover, record.quantity_dispensed)
+            cover -= free
+            if record.quantity_dispensed > free:
+                charges.append(
+                    _create_charge(
+                        user,
+                        patient,
+                        on_bill.service,
+                        record.quantity_dispensed - free,
+                        dispense_record=record,
+                    )
+                )
+        return charges
+    if clearance["basis"] == "PAID":
         return []
     service = tariff_line_for("medication", prescription_item)
     if service is None:
         return []
-    patient = prescription_item.prescription.encounter.patient
     return [
         _create_charge(user, patient, service, record.quantity_dispensed, dispense_record=record)
         for record in records

@@ -27,7 +27,6 @@ from .models import (
     EpisodeOfCare,
     IntakeAssessment,
     MedicationHistoryEntry,
-    OutcomeScore,
     TriageAssessment,
 )
 
@@ -887,14 +886,3 @@ def _review_carried_findings(draft, user):
             )
         else:
             findings.review(draft.patient, key, user, action="CONFIRMED", stage="INTAKE")
-
-
-def record_score(patient, user, instrument, score, intake=None):
-    return OutcomeScore.objects.create(
-        organization_id=patient.organization_id,
-        patient=patient,
-        instrument=instrument,
-        score=score,
-        source_intake=intake,
-        recorded_by=user,
-    )

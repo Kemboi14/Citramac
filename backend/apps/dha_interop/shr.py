@@ -129,20 +129,6 @@ def _requested_by(user):
 # ── Consent and the visit ──
 
 
-def open_visits(patient, branch):
-    cr_id = client_registry_id(patient)
-    if not cr_id:
-        raise ShrError("Look the client up in the Client Registry first.", field="cr_id")
-    body = _call(
-        "GET",
-        "/shr/open-visits",
-        branch=branch,
-        organization_id=patient.organization_id,
-        params={"patient_id": cr_id, "facility_id": branch.sha_fr_code},
-    )
-    return [v.get("visit_id") for v in (body or {}).get("visits") or [] if v.get("visit_id")]
-
-
 @transaction.atomic
 def request_consent(
     patient,

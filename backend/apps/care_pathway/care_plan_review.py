@@ -56,16 +56,6 @@ def outstanding(plan):
 # ── Progress ──────────────────────────────────────────────────────────────────
 
 
-def progress_row(entry):
-    return {
-        "id": str(entry.id),
-        "status": entry.status,
-        "note": entry.note,
-        "recorded_by": user_display(entry.recorded_by),
-        "recorded_at": entry.recorded_at,
-    }
-
-
 @transaction.atomic
 def record_progress(plan, user, goal_id, status, note, source_note_id=None):
     require_current_licence(user)

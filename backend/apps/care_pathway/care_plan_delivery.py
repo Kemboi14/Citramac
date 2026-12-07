@@ -821,6 +821,7 @@ def complete_action(plan, user, activity, summary, goal_outcomes=None):
     from .services import clinical_encounter_for
     from .triage_care_plan import work_recorded
 
+    activity.refresh_from_db(from_queryset=type(activity).objects.select_for_update())
     if not is_signed(activity):
         raise ValidationError({"action": "Sign the care plan before completing its actions."})
     if activity.status == "COMPLETED":

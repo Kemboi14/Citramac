@@ -33,25 +33,6 @@ def _resolve_connection(organization_id):
     return get_email_connection_and_sender(_load_organization(organization_id))
 
 
-def create_notification(recipient, category, title, body="", link="", organization_id=None):
-    """
-    Persists one in-app notification — the topbar bell
-    (frontend/src/shells/TopbarActions.tsx) reads these. Runs alongside,
-    never instead of, whatever outbound email/SMS a task already sends:
-    this is what the recipient sees once they're actually in the app.
-    """
-    from .models import Notification
-
-    Notification.objects.create(
-        recipient=recipient,
-        organization_id=organization_id,
-        category=category,
-        title=title,
-        body=body,
-        link=link,
-    )
-
-
 @shared_task
 def send_otp_sms(phone, code, purpose, organization_id=None):
     """
@@ -147,6 +128,13 @@ def _send_delivery_sms(delivery):
     ok, detail = _post_to_onfon(credentials, delivery.address, delivery.body_text)
     if ok:
         return NotificationDelivery.STATUS_SENT, ""
+    if detail.get("reason") == "outcome_unknown":
+        # Never resent: a repeat tells whoever reads the phone again that the
+        # person attends a mental-health service (audit 2026-12-07).
+        return (
+            NotificationDelivery.STATUS_FAILED,
+            "The SMS gateway did not answer in time; it may have been sent, so it is not retried.",
+        )
     raise RuntimeError(f"SMS gateway refused the message: {detail}")
 
 
@@ -163,6 +151,7 @@ def deliver_notification(delivery_id):
     from datetime import timedelta
 
     from django.db import transaction
+    from django.db.models import Q
     from django.utils import timezone
 
     from .models import NotificationDelivery
@@ -171,6 +160,8 @@ def deliver_notification(delivery_id):
         delivery = (
             NotificationDelivery.objects.select_for_update(skip_locked=True)
             .filter(pk=delivery_id, status=NotificationDelivery.STATUS_PENDING)
+            # Not before its backoff: the sweep may have queued it twice.
+            .filter(Q(next_attempt_at__isnull=True) | Q(next_attempt_at__lte=timezone.now()))
             .first()
         )
         if delivery is None:
@@ -220,5 +211,7 @@ def retry_pending_deliveries():
         Q(next_attempt_at__isnull=True) | Q(next_attempt_at__lte=timezone.now()),
         status=NotificationDelivery.STATUS_PENDING,
     ).values_list("id", flat=True)[:500]
+    # Queued, not sent here: one slow gateway must not hold this sweep (and its
+    # time limit) through 500 sends in a row (audit 2026-12-07).
     for delivery_id in due:
-        deliver_notification(str(delivery_id))
+        deliver_notification.apply_async((str(delivery_id),), ignore_result=True)

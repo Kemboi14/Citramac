@@ -32,8 +32,3 @@ export function errorText(
   }
   return parts.join(" ") || err.message;
 }
-
-/** True when the request never got an HTTP answer (offline, DNS, CORS…). */
-export function isNetworkFailure(err: unknown) {
-  return !(err instanceof ApiError);
-}

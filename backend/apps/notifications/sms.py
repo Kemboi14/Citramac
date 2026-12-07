@@ -127,6 +127,9 @@ def _post_to_onfon(credentials, phone, message):
         response = requests.post(
             ONFON_SEND_URL, json=payload, headers=headers, timeout=REQUEST_TIMEOUT_SECONDS
         )
+    except requests.ReadTimeout as exc:
+        # Sent, but no answer: the gateway may well have accepted it.
+        return False, {"reason": "outcome_unknown", "detail": str(exc)}
     except requests.RequestException as exc:
         return False, {"reason": "network_error", "detail": str(exc)}
 

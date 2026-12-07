@@ -1268,6 +1268,8 @@ def start_recommendation(application, user):
 @transaction.atomic
 def amend(doc, user, reason):
     """LGL-DOC-04: a signed version is never edited; a correction is a new version."""
+    # Two amendments at once would both pass the "already amended" check.
+    doc.refresh_from_db(from_queryset=LegalDocument.objects.select_for_update())
     if doc.status != "SIGNED":
         raise ValidationError(
             {"detail_message": "Only a signed form is amended; edit the draft instead."}

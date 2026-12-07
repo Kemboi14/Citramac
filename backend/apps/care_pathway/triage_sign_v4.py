@@ -25,7 +25,7 @@ from rest_framework.exceptions import ValidationError
 from apps.sysadmin_audit.audit import write_event
 from apps.sysadmin_audit.models import AuditLogEntry
 
-from . import episode_scope, plan_extras, triage_rules
+from . import episode_scope, facility_time, plan_extras, triage_rules
 from . import triage_v4 as v4
 from .models import (
     PRIORITY_ORDER,
@@ -347,7 +347,7 @@ def _plan(answers, labels, rules):
         add(
             "PEP_EC_DECISION",
             f"PEP & emergency-contraception decision — window closes "
-            f"{timezone.localtime(closes).strftime('%Y-%m-%d %H:%M') if closes else '—'}",
+            f"{facility_time.local_format(closes) if closes else '—'}",
             "Clinician on duty",
             closes,
             "asap",

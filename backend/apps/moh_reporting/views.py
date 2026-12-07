@@ -353,6 +353,8 @@ class SummaryViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, viewsets.
         branch = _branch(request.user, data.get("branch"))
         reason = (data.get("amendment_reason") or "").strip()
         with transaction.atomic():
+            # The first compile of a month has no row to lock; the branch is.
+            type(branch).objects.select_for_update().filter(pk=branch.pk).first()
             current = (
                 MohSummaryReport.objects.select_for_update(of=("self",))
                 .filter(

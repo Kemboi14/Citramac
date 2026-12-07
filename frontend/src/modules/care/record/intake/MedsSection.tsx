@@ -71,6 +71,7 @@ export function MedsSection({
   const [allergyError, setAllergyError] = useState<string | null>(null);
   const [draft, setDraft] = useState(BLANK);
   const [editingId, setEditingId] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
 
   useEffect(() => {
     if (!accessToken) return;
@@ -109,7 +110,8 @@ export function MedsSection({
   }
 
   async function saveMedication() {
-    if (!accessToken || !draft.name.trim()) return;
+    if (!accessToken || !draft.name.trim() || busy) return;
+    setBusy(true);
     setError(null);
     const payload = {
       ...draft,
@@ -133,6 +135,8 @@ export function MedsSection({
           editingId ? "Couldn't update the medication." : "Couldn't add the medication.",
         ),
       );
+    } finally {
+      setBusy(false);
     }
   }
 
@@ -286,7 +290,7 @@ export function MedsSection({
           <button
             type="button"
             className={BTN}
-            disabled={!draft.name.trim()}
+            disabled={!draft.name.trim() || busy}
             onClick={() => void saveMedication()}
           >
             {editingId ? "Save revised entry" : "Add to shared history"}

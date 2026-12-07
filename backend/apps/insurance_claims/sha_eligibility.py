@@ -17,7 +17,6 @@ from datetime import timedelta
 from django.conf import settings
 from django.utils import timezone
 
-from apps.client_registry.models import PatientIdentifier
 from apps.dha_interop import hie_api
 from apps.dha_interop.registries import CLIENT_REGISTRY_ID_TYPES, client_registry_id
 
@@ -255,22 +254,3 @@ def list_interventions(patient, branch, *, search="", code="", sub_benefit_code=
         "total_pages": body.get("totalPages", 1),
         "results": [intervention_data(i) for i in results],
     }
-
-
-def resolve_interventions(patient, branch, codes):
-    """{code: ShaIntervention} for each code, fetched live for this client so the
-    flags are the ones SHA applies to them now. Unknown codes are absent."""
-    found = {}
-    for code in {c for c in codes if c}:
-        listing = list_interventions(patient, branch, code=code)
-        for item in listing["results"]:
-            if item["code"] == code:
-                found[code] = ShaIntervention.objects.get(pk=code)
-    return found
-
-
-def identifier_kinds_searchable():
-    return [
-        {"kind": kind, "label": dict(PatientIdentifier.KIND_CHOICES)[kind], "type": id_type}
-        for kind, id_type in CLIENT_REGISTRY_ID_TYPES.items()
-    ]

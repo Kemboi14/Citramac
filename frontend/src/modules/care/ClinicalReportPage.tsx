@@ -12,7 +12,7 @@ import { CountSectionTable } from "../clinical/CountSectionTable";
 import { formatDateTime } from "./shared/format";
 import { BTN, FIELD_LABEL, INPUT } from "./shared/styles";
 import { Callout, Card, ErrorNote, PageHeader } from "./shared/ui";
-import DateInput from "../../components/DateInput";
+import { monthEnd, monthStart } from "../../lib/dates";
 
 /**
  * Clinical Report — what the service did for one branch over one period:
@@ -112,20 +112,22 @@ export function ClinicalReportPage() {
             </label>
           )}
           <label className="flex flex-col gap-1.5">
-            <span className={FIELD_LABEL}>From</span>
-            <DateInput
+            <span className={FIELD_LABEL}>From month</span>
+            <input
+              type="month"
               className={INPUT}
-              value={form.period_start ?? ""}
-              onChange={(e) => setForm((f) => ({ ...f, period_start: e.target.value }))}
+              value={(form.period_start ?? "").slice(0, 7)}
+              onChange={(e) => setForm((f) => ({ ...f, period_start: monthStart(e.target.value) }))}
               required
             />
           </label>
           <label className="flex flex-col gap-1.5">
-            <span className={FIELD_LABEL}>To</span>
-            <DateInput
+            <span className={FIELD_LABEL}>To month</span>
+            <input
+              type="month"
               className={INPUT}
-              value={form.period_end ?? ""}
-              onChange={(e) => setForm((f) => ({ ...f, period_end: e.target.value }))}
+              value={(form.period_end ?? "").slice(0, 7)}
+              onChange={(e) => setForm((f) => ({ ...f, period_end: monthEnd(e.target.value) }))}
               required
             />
           </label>

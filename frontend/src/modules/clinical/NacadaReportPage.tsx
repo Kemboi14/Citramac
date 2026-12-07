@@ -1,7 +1,6 @@
 import { useEffect, useState } from "react";
 import { ChevronDown, ChevronRight, Mail, RefreshCw, Send } from "lucide-react";
 import { useAuth } from "../../auth/useAuth";
-import { ApiError } from "../../lib/apiClient";
 import {
   compileNacadaReport,
   getNacadaSettings,
@@ -25,7 +24,8 @@ import {
   type StatusTone,
 } from "../care/shared/ui";
 import { BTN, BTN_GHOST, BTN_SM, FIELD_LABEL, INPUT } from "../care/shared/styles";
-import DateInput from "../../components/DateInput";
+import { monthEnd, monthStart } from "../../lib/dates";
+import { errorText } from "../care/triage/helpers";
 
 /**
  * NACADA National Drug Observatory (NDO) report — compiled per branch and
@@ -44,10 +44,6 @@ const DELIVERY: Record<Exclude<NacadaDeliveryStatus, null>, { label: string; ton
   FAILED: { label: "Failed", tone: "danger" },
   NOT_CONFIGURED: { label: "Email not set up", tone: "danger" },
 };
-
-function errorText(err: unknown, fallback: string) {
-  return err instanceof ApiError ? err.message : fallback;
-}
 
 function isoDate(d: Date) {
   const pad = (n: number) => String(n).padStart(2, "0");
@@ -442,20 +438,22 @@ export function NacadaReportPage() {
               </label>
             )}
             <label className="flex flex-col gap-1.5">
-              <span className={FIELD_LABEL}>Period start</span>
-              <DateInput
+              <span className={FIELD_LABEL}>From month</span>
+              <input
+                type="month"
                 className={INPUT}
-                value={periodStart}
-                onChange={(e) => setPeriodStart(e.target.value)}
+                value={periodStart.slice(0, 7)}
+                onChange={(e) => setPeriodStart(monthStart(e.target.value))}
                 required
               />
             </label>
             <label className="flex flex-col gap-1.5">
-              <span className={FIELD_LABEL}>Period end</span>
-              <DateInput
+              <span className={FIELD_LABEL}>To month</span>
+              <input
+                type="month"
                 className={INPUT}
-                value={periodEnd}
-                onChange={(e) => setPeriodEnd(e.target.value)}
+                value={periodEnd.slice(0, 7)}
+                onChange={(e) => setPeriodEnd(monthEnd(e.target.value))}
                 required
               />
             </label>

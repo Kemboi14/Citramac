@@ -700,6 +700,21 @@ class ErasureRequestViewSet(NoHardDeleteMixin, viewsets.ModelViewSet):
 
     serializer_class = ErasureRequestSerializer
 
+    def initial(self, request, *args, **kwargs):
+        super().initial(request, *args, **kwargs)
+        from apps.accounts.access import has_permission
+
+        user = request.user
+        if not (
+            _is_org_admin(user)
+            or _is_compliance_officer(user)
+            or has_permission(user, "records.registration")
+            or has_permission(user, "clinical.care.record")
+        ):
+            raise PermissionDenied(
+                "You don't have access to this part of the system. Ask your Org Admin."
+            )
+
     def get_queryset(self):
         return ErasureRequest.objects.select_related("patient").order_by("-created_at")
 

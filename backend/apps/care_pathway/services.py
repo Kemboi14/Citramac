@@ -1045,6 +1045,8 @@ def sign_recheck(triage_encounter, user, data):
     from apps.accounts.practitioner_profile import require_current_licence
 
     require_current_licence(user)
+    # A double click must record one re-check, not two.
+    triage_encounter.refresh_from_db(from_queryset=TriageEncounter.objects.select_for_update())
     if triage_encounter.effective_status != "RECHECK_DUE":
         raise ValidationError({"detail": "No re-check is due for this encounter."})
     if not data.get("change_since_last_check"):
@@ -1661,17 +1663,27 @@ def billing_overview(patient=None):
             continue
         by_patient.setdefault(charge.patient_id, []).append(charge)
 
+    # Read once for every client, not twice per client.
+    claims_of, payments_of = {}, {}
+    for c in (
+        InsuranceClaim.objects.filter(patient_id__in=by_patient)
+        .exclude(status__in=["DRAFT", "REJECTED"])
+        .prefetch_related("lines")
+    ):
+        claims_of.setdefault(c.patient_id, []).append(c)
+    for p in Payment.objects.filter(invoice__patient_id__in=by_patient).only(
+        "amount", "method", "invoice__patient_id"
+    ):
+        payments_of.setdefault(p.invoice.patient_id, []).append(p)
+
     events = []
     for patient_id, patient_charges in by_patient.items():
         client = patient_charges[0].patient
         # A submitted claim's lines claim their own charges; a rejected claim
         # claims nothing. Older claims without lines are allocated oldest-first.
-        claims = InsuranceClaim.objects.filter(patient_id=patient_id).exclude(
-            status__in=["DRAFT", "REJECTED"]
-        )
         line_claimed = {}
         claim_budget = Decimal("0")
-        for c in claims.prefetch_related("lines"):
+        for c in claims_of.get(patient_id, []):
             lines = list(c.lines.all())
             if not lines:
                 claim_budget += c.total_claimed_amount
@@ -1679,10 +1691,12 @@ def billing_overview(patient=None):
                 line_claimed[line.charge_item_id] = (
                     line_claimed.get(line.charge_item_id, Decimal("0")) + line.amount
                 )
-        payment_budget = sum(
-            (p.amount for p in Payment.objects.filter(invoice__patient_id=patient_id)),
-            Decimal("0"),
-        )
+        # An insurer's remittance pays the claimed share first, and the client's
+        # own payments the unbilled share first (audit 2026-12-07: one pool let
+        # cash settle what the insurer owes).
+        payments = payments_of.get(patient_id, [])
+        insurer_budget = sum((p.amount for p in payments if p.method == "INSURANCE"), Decimal("0"))
+        client_budget = sum((p.amount for p in payments if p.method != "INSURANCE"), Decimal("0"))
         rows = []
         for charge in patient_charges:
             amount = charge.unit_price * charge.quantity
@@ -1701,13 +1715,20 @@ def billing_overview(patient=None):
                 }
             )
         for row in rows:
-            if row["claimed"] > 0:
-                row["paid_claimed"] = min(row["claimed"], payment_budget)
-                payment_budget -= row["paid_claimed"]
+            row["paid_claimed"] = min(row["claimed"], insurer_budget)
+            insurer_budget -= row["paid_claimed"]
         for row in rows:
-            if row["unbilled"] > 0:
-                row["paid_unbilled"] = min(row["unbilled"], payment_budget)
-                payment_budget -= row["paid_unbilled"]
+            row["paid_unbilled"] = min(row["unbilled"], client_budget)
+            client_budget -= row["paid_unbilled"]
+        # Whatever is left over pays the other share.
+        for row in rows:
+            extra = min(row["unbilled"] - row["paid_unbilled"], insurer_budget)
+            row["paid_unbilled"] += extra
+            insurer_budget -= extra
+        for row in rows:
+            extra = min(row["claimed"] - row["paid_claimed"], client_budget)
+            row["paid_claimed"] += extra
+            client_budget -= extra
         for row in rows:
             paid = row["paid_claimed"] + row["paid_unbilled"]
             if row["amount"] - paid <= 0:

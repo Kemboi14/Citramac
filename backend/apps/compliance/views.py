@@ -61,6 +61,18 @@ def _is_org_admin(user):
     return is_org_admin(user)
 
 
+def _require_records_role(user):
+    """Logging or reading a client's data requests: registration or clinical
+    staff, the Auditor, or the Org Admin, never any signed-in account."""
+    from apps.accounts.access import has_permission, is_org_auditor
+
+    if user.is_superuser or _is_org_admin(user) or is_org_auditor(user):
+        return
+    if has_permission(user, "records.registration") or has_permission(user, "clinical.care.record"):
+        return
+    raise PermissionDenied("You don't have access to this part of the system. Ask your Org Admin.")
+
+
 def _require_org_admin(user):
     if user.is_superuser or not _is_org_admin(user):
         raise PermissionDenied("Only the facility's Org Admin can do this.")
@@ -530,6 +542,7 @@ def _request_payload(dsr):
 
 class SubjectRequestsView(APIView):
     def get(self, request):
+        _require_records_role(request.user)
         requests_ = DataSubjectRequest.objects.select_related(
             "patient", "logged_by", "decided_by", "fulfilled_by"
         )
@@ -541,6 +554,7 @@ class SubjectRequestsView(APIView):
         return Response({"results": [_request_payload(r) for r in requests_]})
 
     def post(self, request):
+        _require_records_role(request.user)
         data = request.data
         patient = get_object_or_404(Patient, pk=data.get("patient"))
         request_type = data.get("request_type")

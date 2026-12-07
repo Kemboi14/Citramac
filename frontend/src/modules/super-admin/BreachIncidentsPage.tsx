@@ -22,6 +22,7 @@ import {
   type BreachRisk,
   type BreachStatus,
 } from "../../lib/complianceApi";
+import { toLocalInput } from "../../lib/dates";
 
 const FIELD_CLASS =
   "rounded-sm border border-surface-border bg-surface-card px-3 py-2 text-sm text-ink-900 outline-none transition-colors duration-150 focus:border-brand-green";
@@ -67,13 +68,6 @@ function formatDuration(ms: number) {
 }
 
 /** Value for a `datetime-local` input, in the browser's local time. */
-function toLocalInput(date: Date) {
-  const pad = (n: number) => String(n).padStart(2, "0");
-  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(
-    date.getHours(),
-  )}:${pad(date.getMinutes())}`;
-}
-
 function errorMessage(err: unknown, fallback: string) {
   return err instanceof ApiError ? err.message : fallback;
 }

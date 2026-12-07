@@ -33,7 +33,6 @@ import json
 from django.db import transaction
 from django.utils import timezone
 
-from apps.client_registry.models import PatientIdentifier
 from apps.dha_interop import hie_api
 from apps.dha_interop.registries import claim_practitioner_fields, client_registry_id
 
@@ -1182,12 +1181,3 @@ def visit_data(visit):
 
 def patient_visits(patient):
     return ShaVisit.objects.filter(patient=patient).select_related("branch").order_by("-created_at")
-
-
-def identifiers_for_display(patient):
-    return list(
-        patient.identifiers.filter(
-            kind__in=[PatientIdentifier.KIND_CLIENT_REGISTRY, PatientIdentifier.KIND_SHA],
-            superseded_at__isnull=True,
-        ).values("kind", "value", "verified_at", "verified_by_source")
-    )

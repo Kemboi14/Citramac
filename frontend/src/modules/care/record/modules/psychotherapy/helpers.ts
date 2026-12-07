@@ -185,30 +185,3 @@ export async function copyText(text: string) {
     return false;
   }
 }
-
-/** Save a text file the clinician asked for (user-initiated export, not storage). */
-export function downloadText(filename: string, text: string) {
-  const url = URL.createObjectURL(new Blob([text], { type: "text/plain;charset=utf-8" }));
-  const a = document.createElement("a");
-  a.href = url;
-  a.download = filename;
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
-  URL.revokeObjectURL(url);
-}
-
-export function transcriptText(note: PsyNote) {
-  return note.transcript
-    .map((t, i) => {
-      const lines = [
-        `Q${i + 1}. ${t.title}`,
-        `${modeLabel(t.mode)}${t.answered_at ? ` · ${hhmm(t.answered_at)}` : ""} · ${t.language}`,
-        t.text || "(not answered)",
-      ];
-      if (t.translation?.status === "done")
-        lines.push(`English translation (${t.translation.model}): ${t.translation.text}`);
-      return lines.join("\n");
-    })
-    .join("\n\n");
-}

@@ -30,15 +30,17 @@ export function NursingCarePlan({ patientId, ws }: { patientId: string; ws: Plan
   const [draft, setDraft] = useState(BLANK);
   const [evaluating, setEvaluating] = useState<{ id: string; text: string } | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
   const live = ws.actions.filter((a) => a.decision && a.decision !== "DECLINED");
   const rows: NursingProblem[] = data?.results ?? [];
 
   async function add() {
-    if (!accessToken) return;
+    if (!accessToken || busy) return;
     if (!draft.problem.trim() || !draft.goal.trim()) {
       setError("Problem and goal are required.");
       return;
     }
+    setBusy(true);
     setError(null);
     try {
       await addNursingProblem(accessToken, patientId, draft);
@@ -46,6 +48,8 @@ export function NursingCarePlan({ patientId, ws }: { patientId: string; ws: Plan
       setVersion((v) => v + 1);
     } catch (e) {
       setError(errorText(e, "Couldn't save the nursing problem."));
+    } finally {
+      setBusy(false);
     }
   }
 
@@ -204,7 +208,12 @@ export function NursingCarePlan({ patientId, ws }: { patientId: string; ws: Plan
             </select>
           </label>
         </div>
-        <button type="button" className={`${BTN} ${BTN_SM} mt-3`} onClick={() => void add()}>
+        <button
+          type="button"
+          className={`${BTN} ${BTN_SM} mt-3`}
+          disabled={busy}
+          onClick={() => void add()}
+        >
           Save nursing problem
         </button>
       </details>

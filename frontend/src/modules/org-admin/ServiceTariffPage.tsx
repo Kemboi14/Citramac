@@ -15,6 +15,7 @@ import {
   type Insurer,
   type TariffCatalogueEntry,
 } from "../../lib/carePathwayApi";
+import { errorText } from "../care/triage/helpers";
 
 const CARD_CLASS = "rounded-lg border border-surface-border bg-surface-card shadow-sm";
 const TH =
@@ -60,10 +61,6 @@ function draftFrom(service: BillingService): Draft {
     active: service.active,
     payer_rates: service.payer_rates ?? [],
   };
-}
-
-function errorText(err: unknown, fallback: string) {
-  return err instanceof ApiError ? err.message : fallback;
 }
 
 function payerRateValue(rates: BillingServicePayerRate[], insurerId: string) {

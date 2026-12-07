@@ -448,6 +448,24 @@ class BreachAssessmentTests(ComplianceTestCase):
 
 
 class SubjectRequestTests(ComplianceTestCase):
+    def setUp(self):
+        super().setUp()
+        from apps.accounts.models import Permission
+
+        with platform_admin_context():
+            role = Role.objects.create(organization=self.org, name="Care only")
+            role.permissions.add(Permission.objects.get(codename="clinical.care.record"))
+            self.clinician.roles.add(role)
+
+    def test_an_account_with_no_records_role_cannot_log_or_list_requests(self):
+        with platform_admin_context():
+            nobody = self._user("nobody", self.org)
+        url = reverse("subject-requests")
+        self.assertEqual(self.client.get(url, **self.auth(nobody)).status_code, 403)
+        body = {"patient": str(self.patient.id), "request_type": "ACCESS"}
+        refused = self.client.post(url, body, format="json", **self.auth(nobody))
+        self.assertEqual(refused.status_code, 403)
+
     def _log(self, request_type="ACCESS"):
         return self.client.post(
             reverse("subject-requests"),
