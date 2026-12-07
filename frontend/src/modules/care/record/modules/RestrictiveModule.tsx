@@ -47,6 +47,7 @@ export function RestrictiveModule({ patientId }: { patientId: string }) {
   const [form, setForm] = useState(blank);
   const [ends, setEnds] = useState<Record<string, string>>({});
   const [tried, setTried] = useState<string[]>([]);
+  const [busy, setBusy] = useState(false);
 
   const load = useCallback(async () => {
     if (!accessToken) return;
@@ -76,7 +77,8 @@ export function RestrictiveModule({ patientId }: { patientId: string }) {
   }
 
   async function record() {
-    if (!accessToken) return;
+    if (!accessToken || busy) return;
+    setBusy(true);
     setError(null);
     try {
       const created = await recordRestrictive(accessToken, patientId, {
@@ -89,6 +91,8 @@ export function RestrictiveModule({ patientId }: { patientId: string }) {
       setForm(blank);
     } catch (e) {
       setError(errorText(e, "Couldn't record the episode."));
+    } finally {
+      setBusy(false);
     }
   }
 
@@ -207,6 +211,7 @@ export function RestrictiveModule({ patientId }: { patientId: string }) {
           type="button"
           className={BTN}
           disabled={
+            busy ||
             !tried.length ||
             !form.kind ||
             !form.authorised_by ||

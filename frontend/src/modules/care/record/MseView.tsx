@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
 import { useAuth } from "../../../auth/useAuth";
-import { ApiError } from "../../../lib/apiClient";
 import {
   getIntakeSchema,
   openIntakeDraft,
@@ -15,10 +14,7 @@ import { useValueSets } from "../shared/useValueSets";
 import { sectionValues, type SectionValues } from "./intake/fields";
 import { MseSection } from "./intake/MseSection";
 import type { RecordViewProps } from "./types";
-
-function errorText(error: unknown, fallback: string) {
-  return error instanceof ApiError ? error.message : fallback;
-}
+import { errorText } from "../triage/helpers";
 
 /** MSE — the one Mental Status Exam, on its own tab (shared with Intake). */
 export function MseView({ patientId, onRecordChanged }: RecordViewProps) {

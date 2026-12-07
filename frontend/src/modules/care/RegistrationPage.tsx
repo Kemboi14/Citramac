@@ -61,6 +61,7 @@ import DateInput from "../../components/DateInput";
 import PhoneInput, { phoneProblem } from "../../components/PhoneInput";
 import { Tooltip } from "../../components/Tooltip";
 import { capitalizeName } from "./shared/names";
+import { todayIso } from "../../lib/dates";
 
 // docs/15-CLINICAL-WORKSPACE-V3.md §1.4 — mockup frontdesk(), filterClients,
 // selectExistingClientForRegistration, updateIdentityFields, registerTier1Client
@@ -291,13 +292,6 @@ const EMPTY_FORM: RegForm = {
 /** Payers that involve a private insurer (Patient.PAYERS_WITH_PRIVATE_INSURER). */
 function hasPrivateInsurer(payer: string) {
   return payer === "PRIVATE" || payer === "SHA_PRIVATE";
-}
-
-const pad = (n: number) => String(n).padStart(2, "0");
-
-function todayIso() {
-  const d = new Date();
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 }
 
 /** Whole years from a yyyy-mm-dd date of birth, or "" if it isn't one. */

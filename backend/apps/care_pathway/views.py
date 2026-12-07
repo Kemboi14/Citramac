@@ -2488,7 +2488,7 @@ class ClientCarePlanView(APIView):
     @clinical_only()
     def put(self, request, patient_id):
         patient = _patient(patient_id)
-        plan = services.get_or_create_care_plan(patient, request.user)
+        plan = services.writable_care_plan(patient, request.user)
         serializer = CarePlanSerializer(plan, data=request.data, partial=True)
         serializer.is_valid(raise_exception=True)
         serializer.save(updated_by=request.user)
@@ -2509,7 +2509,7 @@ class ClientCarePlanActivitiesView(APIView):
     def post(self, request, patient_id):
         _refuse_activity_status(request.data)
         patient = _patient(patient_id)
-        plan = services.get_or_create_care_plan(patient, request.user)
+        plan = services.writable_care_plan(patient, request.user)
         serializer = CarePlanActivitySerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         serializer.save(
@@ -2523,6 +2523,18 @@ class CarePlanActivityView(APIView):
     def patch(self, request, pk):
         _refuse_activity_status(request.data)
         activity = get_object_or_404(CarePlanActivity, pk=pk)
+        from . import care_plan_delivery
+
+        if activity.care_plan.episode.status not in EpisodeOfCare.OPEN_STATUSES:
+            raise services.StateConflict(
+                "This care plan's episode has ended, so the plan can no longer be changed."
+            )
+        if care_plan_delivery.is_signed(activity):
+            raise ValidationError(
+                {
+                    "detail": "This action is in a signed plan. Change it through the plan's next version."
+                }
+            )
         serializer = CarePlanActivitySerializer(activity, data=request.data, partial=True)
         serializer.is_valid(raise_exception=True)
         serializer.save()

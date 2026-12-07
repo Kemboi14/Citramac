@@ -189,17 +189,6 @@ class RoleSerializer(serializers.ModelSerializer):
         return value
 
 
-class RoleMemberSerializer(serializers.Serializer):
-    """Who holds a role, and where."""
-
-    id = serializers.CharField()
-    first_name = serializers.CharField()
-    last_name = serializers.CharField()
-    email = serializers.EmailField()
-    is_active = serializers.BooleanField()
-    branches = serializers.ListField(child=serializers.CharField())
-
-
 class RoleAssignmentSerializer(serializers.Serializer):
     """One (role, branch) pair; branch null = every branch of the organization."""
 

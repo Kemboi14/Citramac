@@ -137,11 +137,11 @@ def active_roles(user):
         return user.roles.all()
     if not RoleAssignment.all_objects.filter(user=user).exists():
         return user.roles.all()
+    # With no working branch chosen, a role held at one branch must not open
+    # another branch's records: only organisation-wide roles count.
     at_branch = Q(assignments__branch__isnull=True)
     if working is not None:
         at_branch |= Q(assignments__branch_id=working)
-    else:
-        at_branch |= Q(assignments__branch_id__in=list(get_branch_scope()))
     return Role.objects.filter(Q(assignments__user=user) & at_branch).distinct()
 
 

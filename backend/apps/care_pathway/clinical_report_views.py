@@ -18,6 +18,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from apps.accounts.access import branches_for, has_permission, is_org_admin
+from apps.mhp_program.nacada_report import require_whole_months
 from apps.sysadmin_audit.audit import write_event
 from apps.sysadmin_audit.models import AuditLogEntry
 from apps.tenancy.context import get_active_branch_id
@@ -57,6 +58,7 @@ def _compile(request, output):
     end = params.validated_data.get("period_end") or default_end
     if start > end:
         raise ValidationError({"period_end": "The period must end on or after its start."})
+    require_whole_months(start, end)
     if end > today:
         raise ValidationError({"period_end": "The period can't end in the future."})
     if (end - start).days > 366:

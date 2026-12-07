@@ -313,16 +313,6 @@ class InterventionRecordSerializer(serializers.ModelSerializer):
         return user_display(obj.provider)
 
 
-class BillingServicePayerRateSerializer(serializers.Serializer):
-    payer = serializers.CharField()
-    payer_code = serializers.CharField(required=False, allow_blank=True, default="")
-    rate = serializers.DecimalField(
-        max_digits=12, decimal_places=2, min_value=0, allow_null=True, required=False
-    )
-    requires_preauth = serializers.BooleanField(required=False, default=False)
-    active = serializers.BooleanField(required=False, default=True)
-
-
 class BillingServiceSerializer(serializers.ModelSerializer):
     rate = serializers.DecimalField(
         max_digits=12, decimal_places=2, min_value=0, allow_null=True, required=False

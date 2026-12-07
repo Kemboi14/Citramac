@@ -39,7 +39,7 @@ from datetime import timedelta
 
 from django.utils import timezone
 
-from . import ews, triage_rules
+from . import ews, facility_time, triage_rules
 from . import triage_v4 as v4
 from .triage_v4 import (  # noqa: F401 — shared with v4, re-exported for callers
     ACVPU_SCORED,
@@ -1269,7 +1269,7 @@ def _findings(a, labels, score):
     vitals = vitals_text(a, labels, score)
     measured = parse_local_datetime(_text(a, "v_measured_at"))
     if measured:
-        vitals += f" · measured {timezone.localtime(measured).strftime('%Y-%m-%d %H:%M')}"
+        vitals += f" · measured {facility_time.local_format(measured)}"
     vitals_source = _text(a, "v_source")
     add(
         "Vital signs",

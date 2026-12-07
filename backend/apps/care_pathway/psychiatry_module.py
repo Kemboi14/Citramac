@@ -27,7 +27,7 @@ from django.utils import timezone
 from django.utils.dateparse import parse_date
 from rest_framework.exceptions import PermissionDenied, ValidationError
 
-from apps.client_registry.models import Appointment
+from apps.client_registry.models import Appointment, Patient
 from apps.clinical_encounter.models import Encounter
 from apps.sysadmin_audit.audit import log_view
 from apps.triage.models import MentalStatusExam
@@ -887,6 +887,16 @@ def _open_withdrawal_review(patient):
 
 @transaction.atomic
 def sign_workspace(patient, user, data):
+    # One signer at a time per client; a second click on a draft already
+    # signed is refused rather than signing a fresh empty note.
+    Patient.objects.select_for_update().filter(pk=patient.pk).first()
+    draft_id = data.get("draft_id")
+    if draft_id:
+        draft = ProgressNote.objects.filter(
+            pk=draft_id, patient=patient, note_type=NOTE_TYPE
+        ).first()
+        if draft is None or draft.status != "DRAFT":
+            raise ValidationError({"detail": "This assessment has already been signed."})
     # An open withdrawal review is answered by this assessment: its coded
     # outcome is chosen on signing, and both are saved together or not at all.
     withdrawal = _open_withdrawal_review(patient)
@@ -965,7 +975,11 @@ def _record_delivery(patient, note, user, charge=True):
     from . import intervention_catalogue
 
     activity = (
-        CarePlanActivity.objects.filter(care_plan__patient=patient, action_key="psych_review")
+        CarePlanActivity.objects.filter(
+            care_plan__patient=patient,
+            care_plan__episode__status__in=EpisodeOfCare.OPEN_STATUSES,
+            action_key="psych_review",
+        )
         .exclude(status="COMPLETED")
         .exclude(decision="DECLINED")
         .order_by("-created_at")

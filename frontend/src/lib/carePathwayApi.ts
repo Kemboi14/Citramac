@@ -968,6 +968,8 @@ export interface PsychiatrySaveBody {
   /** Signing only: the open withdrawal review's coded outcome. */
   review_outcome?: string;
   review_outcome_note?: string;
+  /** Signing only: the draft being signed, so a second click is refused. */
+  draft_id?: string;
 }
 
 /** Opens or resumes the psychiatric assessment (idempotent). */
@@ -3581,16 +3583,6 @@ export interface LabsState {
   /** Abnormal-result acknowledgement is for prescribers only. */
   can_acknowledge: boolean;
 }
-export interface LegalFormsState {
-  catalogue: { key: string; title: string }[];
-  results: {
-    id: string;
-    form_key: string;
-    status: string;
-    signed_at: string | null;
-    signed_by: string;
-  }[];
-}
 const post = (t: string, path: string, body: unknown = {}) =>
   apiRequest<Record<string, unknown>>(path, { method: "POST", body, accessToken: t });
 export const getTherapy = (t: string, id: string) =>
@@ -3651,12 +3643,6 @@ export const enterLabResult = (
     body,
     accessToken: t,
   });
-export const getLegalForms = (t: string, id: string) =>
-  apiRequest<LegalFormsState>(`/care/clients/${id}/legal-forms/`, { accessToken: t });
-export const prepareLegalForm = (t: string, id: string, formKey: string) =>
-  post(t, `/care/clients/${id}/legal-forms/`, { form_key: formKey });
-export const signLegalForm = (t: string, formId: string) =>
-  post(t, `/care/legal-forms/${formId}/sign/`);
 export const markAppointmentMissed = (t: string, apptId: string, reason: string) =>
   post(t, `/care/appointments/${apptId}/missed/`, { reason });
 export const markRecontacted = (t: string, apptId: string) =>
