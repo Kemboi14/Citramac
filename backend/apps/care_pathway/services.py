@@ -1287,19 +1287,20 @@ def setting_for(patient, admission=None, triage_encounter=None):
 def allergy_banner(patient):
     if patient.allergy_status == "NONE":
         return {"state": "none", "items": []}
-    if patient.allergy_status == "ACTIVE_ALLERGIES":
+    if patient.allergy_status in ("ACTIVE_ALLERGIES", "SUSPECTED"):
         records = (
             AllergyRecord.objects.filter(patient=patient)
             .exclude(verification_status="REFUTED")
             .exclude(clinical_status="RESOLVED")
         )
         return {
-            "state": "known",
+            "state": "known" if patient.allergy_status == "ACTIVE_ALLERGIES" else "suspected",
             "items": [
                 {
                     "substance": r.substance,
                     "reaction": r.reaction,
                     "verification_status": r.verification_status,
+                    "suspected": r.suspected and r.verification_status == "UNCONFIRMED",
                     "allergy_type": r.allergy_type,
                 }
                 for r in records

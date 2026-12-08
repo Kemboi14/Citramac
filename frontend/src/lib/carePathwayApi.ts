@@ -1069,8 +1069,13 @@ export interface ClientBanner {
   next_of_kin: string;
   referral_source: string;
   allergy: {
-    state: "known" | "none" | "unknown";
-    items: { substance: string; reaction: string; verification_status: string }[];
+    state: "known" | "suspected" | "none" | "unknown";
+    items: {
+      substance: string;
+      reaction: string;
+      verification_status: string;
+      suspected?: boolean;
+    }[];
   };
   setting: {
     type: "INPATIENT" | "OUTPATIENT";
@@ -2466,12 +2471,16 @@ export interface IntakeAllergyRecord {
   clinical_status: "ACTIVE" | "RESOLVED";
   verification_status: "UNCONFIRMED" | "CONFIRMED" | "REFUTED";
   source: string;
+  /** Entered by a clinician as unconfirmed: under review, warns at prescribing. */
+  suspected: boolean;
+  /** A suspected allergy's open review; `can_review` is true only for its assignee. */
+  review: { reviewer: string; referred: boolean; referral: string; can_review: boolean } | null;
   noted_at: string;
   recorded_by: string;
 }
 
 export interface IntakeAllergy {
-  status: "NONE" | "ACTIVE_ALLERGIES" | "UNKNOWN";
+  status: "NONE" | "ACTIVE_ALLERGIES" | "SUSPECTED" | "UNKNOWN";
   /** `allergy-info-source` code for the record as a whole. */
   info_source: string;
   confirmed_at: string | null;
@@ -2507,6 +2516,10 @@ export function addIntakeAllergy(
     severity?: string;
     /** Required: the clinician's judgement of the risk of a future serious reaction. */
     criticality: string;
+    /** A suspected allergy: recorded unconfirmed and its review assigned to `reviewer`. */
+    suspected?: boolean;
+    reviewer?: string;
+    review_note?: string;
   },
 ) {
   return apiRequest<IntakeAllergy>(`/care/clients/${patientId}/allergy/`, {
@@ -2531,6 +2544,27 @@ export function updateAllergyRecord(
 ) {
   return apiRequest<IntakeAllergy>(`/care/allergies/${recordId}/verify/`, {
     method: "PATCH",
+    body,
+    accessToken,
+  });
+}
+
+/** Clinicians at the client's branch who can be given a suspected-allergy review. */
+export function getAllergyReviewers(accessToken: string, patientId: string) {
+  return apiRequest<{ people: { id: string; name: string }[] }>(
+    `/care/clients/${patientId}/allergy/reviewers/`,
+    { accessToken },
+  );
+}
+
+/** The reviewer isn't sure and refers the client on; the allergy stays suspected. */
+export function referAllergy(
+  accessToken: string,
+  recordId: string,
+  body: { referred_to?: string; reason?: string },
+) {
+  return apiRequest<IntakeAllergy>(`/care/allergies/${recordId}/refer/`, {
+    method: "POST",
     body,
     accessToken,
   });

@@ -15,6 +15,7 @@ from rest_framework.exceptions import ValidationError
 from apps.client_registry.models import AllergyRecord, Patient
 from apps.dha_interop.models import NationalDrugIndex
 
+from . import allergy_review
 from .models import LocalConcept
 
 EDITABLE = ("substance", "reaction", "allergy_type", "severity", "criticality")
@@ -25,7 +26,7 @@ def _name(user):
     return (user.get_full_name() or user.get_username()) if user else ""
 
 
-def payload(patient):
+def payload(patient, user=None):
     """The allergy record as the intake section shows it. Refuted rows are kept in the
     store but not listed; resolved rows are listed so a clinician can see the history."""
     return {
@@ -50,6 +51,8 @@ def payload(patient):
                 "clinical_status": a.clinical_status,
                 "verification_status": a.verification_status,
                 "source": a.source,
+                "suspected": allergy_review.is_suspected(a),
+                "review": allergy_review.review_info(a, user),
                 "noted_at": a.noted_at,
                 "recorded_by": _name(a.recorded_by) if a.recorded_by_id else "",
             }
@@ -115,8 +118,12 @@ def _clean(data, partial):
 
 @transaction.atomic
 def add_record(patient, user, data):
-    """A clinician records a reaction: it is confirmed by being clinician-entered."""
+    """A clinician records a reaction: it is confirmed by being clinician-entered,
+    unless they record it as suspected, which assigns its review (allergy_review)."""
     cleaned = _clean(data, partial=False)
+    if data.get("suspected"):
+        allergy_review.add_suspected(patient, user, cleaned, data)
+        return payload(patient, user)
     AllergyRecord.objects.create(
         organization_id=patient.organization_id,
         patient=patient,
@@ -128,13 +135,14 @@ def add_record(patient, user, data):
     if patient.allergy_status != "ACTIVE_ALLERGIES":
         patient.allergy_status = "ACTIVE_ALLERGIES"
         patient.save(update_fields=["allergy_status", "updated_at"])
-    return payload(patient)
+    return payload(patient, user)
 
 
 @transaction.atomic
 def update_record(record, user, data):
     """Edit type / severity / reaction, or change status: ACTIVE, RESOLVED (no longer
     applies) or REFUTED (was never this reaction). Removing is one of the last two."""
+    allergy_review.require_reviewer(record, user)
     cleaned = _clean(data, partial=True)
     status = data.get("status")
     if status is not None:
@@ -153,16 +161,10 @@ def update_record(record, user, data):
     record.recorded_by = user
     record.save()
     patient = record.patient
+    allergy_review.close_reviews(record, user)
     # Nothing active left: the status is asked again rather than assumed (mockup).
-    if (
-        not patient.allergy_records.exclude(verification_status="REFUTED")
-        .exclude(clinical_status="RESOLVED")
-        .exists()
-        and patient.allergy_status == "ACTIVE_ALLERGIES"
-    ):
-        patient.allergy_status = "UNKNOWN"
-        patient.save(update_fields=["allergy_status", "updated_at"])
-    return payload(patient)
+    allergy_review.refresh_status(patient)
+    return payload(patient, user)
 
 
 @transaction.atomic
@@ -172,6 +174,10 @@ def update_status(patient, user, data):
     if "status" in data:
         if data["status"] not in dict(Patient.ALLERGY_STATUS_CHOICES):
             raise ValidationError({"status": "Unknown allergy status."})
+        if data["status"] == "SUSPECTED":
+            raise ValidationError(
+                {"status": "Record the suspected allergy and who will review it."}
+            )
         patient.allergy_status = data["status"]
         fields.append("allergy_status")
     if "info_source" in data:
@@ -185,13 +191,14 @@ def update_status(patient, user, data):
     if data.get("confirm"):
         if patient.allergy_status == "UNKNOWN":
             raise ValidationError({"confirm": "Record the allergy status before confirming it."})
-        # The clinician confirms the record as it stands — client-reported rows included.
-        patient.allergy_records.filter(verification_status="UNCONFIRMED").update(
-            verification_status="CONFIRMED", recorded_by=user, updated_at=timezone.now()
-        )
+        # The clinician confirms the record as it stands — client-reported rows
+        # included. A suspected allergy is confirmed only by its own review.
+        patient.allergy_records.filter(verification_status="UNCONFIRMED").exclude(
+            suspected=True
+        ).update(verification_status="CONFIRMED", recorded_by=user, updated_at=timezone.now())
         patient.allergy_confirmed_at = timezone.now()
         patient.allergy_confirmed_by = user
         fields += ["allergy_confirmed_at", "allergy_confirmed_by"]
     if fields:
         patient.save(update_fields=[*fields, "updated_at"])
-    return payload(patient)
+    return payload(patient, user)
