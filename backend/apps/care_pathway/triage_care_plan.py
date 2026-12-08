@@ -3,7 +3,7 @@ Section N → care plan → Interventions, as one piece of work (guide.md 2026-1
 
 A ticked Section N action, once registered as a named person's task, is added
 to the episode's care plan as an accepted action ("Started at triage by …"),
-which is what opens its Interventions module. The triage task *is* that
+which is what opens its Interventions module. The task *is* that
 action's task: the care plan and Interventions show it, its checklist steps go
 to the same person (care_plan.sync_tasks), opening it goes to the work, and the
 work itself completes it.
@@ -63,19 +63,19 @@ PLAN_MODULE = {
     "safeguarding": "psychosocial_support",
 }
 
-STARTED_AT_TRIAGE = "Started at triage by {name}"
-
 
 def _triage_priority(te):
     from .care_plan import RANK
 
+    if te is None:
+        return ""
     assessment = te.assessments.order_by("-version").first()
     priority = assessment.final_priority if assessment else ""
     return priority if priority in RANK else ""
 
 
-def _accept(plan, te, key, user):
-    """The care-plan action for `key`, accepted (or added) by the triaging clinician."""
+def _accept(plan, te, key, user, source="triage"):
+    """The care-plan action for `key`, accepted (or added) by this workflow's clinician."""
     from . import care_plan
     from .services import user_display
 
@@ -87,7 +87,7 @@ def _accept(plan, te, key, user):
     activity = care_plan.decide_action(
         plan, user, key, "ACCEPTED" if rec else "ADDED", priority=priority
     )
-    note = STARTED_AT_TRIAGE.format(name=user_display(user))
+    note = f"Started at {source} by {user_display(user)}"
     activity.why = [*(activity.why or []), note]
     activity.save(update_fields=["why", "updated_at"])
     return activity
@@ -133,6 +133,21 @@ def link_registered_tasks(te, groups, user):
     part (CarePlan.activity.detail.performer). Returns the activities."""
     if not te.episode_id:
         return []
+    return link_tasks_to_episode(
+        te.episode,
+        te.patient,
+        groups,
+        user,
+        source="triage",
+        triage_context=te,
+    )
+
+
+@transaction.atomic
+def link_tasks_to_episode(episode, patient, groups, user, *, source, triage_context=None):
+    """Link assigned tasks from a signed workflow to the episode's shared plan."""
+    if episode is None:
+        return []
     by_key = {}
     for lead, others in groups:
         key = TRIAGE_TO_PLAN.get(lead.action_code)
@@ -144,12 +159,12 @@ def link_registered_tasks(te, groups, user):
     if not by_key:
         return []
     plan, _ = CarePlan.objects.get_or_create(
-        episode=te.episode,
-        defaults={"organization_id": te.organization_id, "patient": te.patient},
+        episode=episode,
+        defaults={"organization_id": episode.organization_id, "patient": patient},
     )
     activities = []
     for key, entry in by_key.items():
-        activity = _accept(plan, te, key, user)
+        activity = _accept(plan, triage_context, key, user, source=source)
         tasks = entry["tasks"]
         CareTask.objects.filter(pk__in=[t.pk for t in tasks]).update(care_plan_activity=activity)
         changes = {}
@@ -174,7 +189,7 @@ def link_registered_tasks(te, groups, user):
                     "event": "CARE_PLAN_ACTION_ASSIGNED",
                     "activity": str(activity.pk),
                     "action": key,
-                    "source": "triage",
+                    "source": source,
                     **changes,
                 },
             )

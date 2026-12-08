@@ -161,7 +161,9 @@ export function ToolsSection({
                 <span className="text-[12px] text-ink-500">
                   {tool.key === "SAFETY"
                     ? "Completed in the Care Plan."
-                    : "Completed in Section 3 (risk)."}
+                    : tool.key === "SAFEGUARD"
+                      ? "Assigned safeguarding work is tracked in My Tasks."
+                      : "Completed in Section 3 (risk)."}
                 </span>
               )}
             </div>

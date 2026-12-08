@@ -769,12 +769,12 @@ SECTIONS = [
     {
         "key": "risk",
         "n": "3",
-        "title": "Immediate & clinical risk",
+        "title": "Immediate & clinical risk assessment",
         "core": True,
         "required": True,
         "kind": "risk",
         "fields": [
-            F("other", "Other acute risk", full=True),
+            F("other", "Other acute risk", "textarea", rows=2, full=True),
             F("details", "Immediate actions already taken", "textarea", rows=2, full=True),
             multi("actions", "Actions", "intake-risk-actions"),
             F("static", "Static factors (history — do not change)", "textarea"),

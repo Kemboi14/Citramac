@@ -251,10 +251,19 @@ def status_of(patient, key, why, sections, decision=_UNREAD, scored=None):
         return "Declined"
     if key == "SRA" and sections.get("risk", {}).get("formulation_signed_at"):
         return "Completed"
-    if key == "SAFEGUARD" and _code("Safeguarding pathway") in set(
-        sections.get("risk", {}).get("actions", []) or []
-    ):
-        return "Completed"
+    if key == "SAFEGUARD":
+        from .models import CareTask
+
+        episode = episode_scope.current_episode(patient)
+        tasks = CareTask.objects.filter(
+            patient=patient,
+            action_code="safeguarding_intervention",
+            episode=episode,
+        )
+        if tasks.filter(status__in=CareTask.OPEN_STATUSES).exists():
+            return "In progress"
+        if tasks.exists() and not tasks.exclude(status="COMPLETED").exists():
+            return "Completed"
     if scored is None:
         scored = (
             key in instruments.INSTRUMENTS

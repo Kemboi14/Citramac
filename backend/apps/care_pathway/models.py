@@ -509,6 +509,13 @@ class CareTask(TenantScopedModel):
         blank=True,
         related_name="triage_tasks",
     )
+    intake_assessment = models.ForeignKey(
+        "IntakeAssessment",
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="risk_action_tasks",
+    )
     completed_at = models.DateTimeField(null=True, blank=True)
     completed_by = models.ForeignKey(
         "accounts.User", on_delete=models.SET_NULL, null=True, blank=True, related_name="+"
@@ -527,6 +534,13 @@ class CareTask(TenantScopedModel):
 
     class Meta(TenantScopedModel.Meta):
         ordering = ["created_at"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["intake_assessment", "action_code"],
+                condition=models.Q(intake_assessment__isnull=False),
+                name="unique_intake_risk_task_action",
+            )
+        ]
 
 
 class ApprovedAssessment(TenantScopedModel):
