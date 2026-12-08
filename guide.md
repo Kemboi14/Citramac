@@ -2745,3 +2745,41 @@ not sent to the SHR.
 Reversibility: additive, with a uniqueness guard per signed intake and action. Signed intakes are
 never changed; tasks retain their lifecycle and link to the shared plan. Emergency escalation is
 not deferred by this workflow.
+
+### 2026-12-08 — suspected allergy, reviewed by a named clinician
+
+On the owner's decisions of 2026-12-08 (mapping stated before building, §7; "warn only"): the allergy
+record (intake Section 5, and a new Allergies page) has a fourth status, **Suspected allergy**, for a
+reaction the client can't confirm (e.g. "a rash after an injection last year").
+
+1. **Recording it** opens a short form: substance, reaction if known, criticality, the clinician who
+   will review it (clinical staff at the client's branch) and an optional note. It is stored as an
+   `AllergyRecord` with `verification_status` UNCONFIRMED and its own flag `suspected`, which is what tells
+   it apart from a client-reported allergy. The client's status is `SUSPECTED` while only suspected
+   allergies are live (`client_registry 0034`). The status can't be set to Suspected without a record.
+2. **The review** is a `CareTask` (action `allergy_review`, served in `triage-action`, migration
+   `care_pathway 0083`), focused on the record, assigned to the named clinician and notified in-app
+   with the client and module only. It opens the client's Allergies page
+   (`/clinical/clients/<id>/allergies`). It is completed by confirming, refuting or resolving the
+   allergy there, never by a bare status change. Where the review leads (a specialist referral, say)
+   goes through the existing referral paths. "Confirm — unchanged" no longer confirms a suspected
+   allergy, and an open suspected allergy does not hold up signing the intake.
+3. **Prescribing** a medicine that matches a suspected allergy warns ("Suspected allergy to …, not
+   confirmed, review pending"); it never blocks. Once confirmed, it blocks like any allergy.
+   **Unchanged:** a client-reported allergy of type "allergy" still blocks a matching medicine, as it
+   did before. Changing that is a separate decision.
+4. **Banner:** "Allergy suspected" in orange, each item marked "(suspected)".
+5. **Only the assigned clinician acts on it**, on the Allergies page: **Confirm** (it becomes a known
+   allergy and blocks), **Rule out** (refuted; the status is asked again if nothing else is live) or
+   **Refer** when they aren't sure. Anyone else, and the intake itself, sees "Under review · <name>"
+   with the row read-only; the server refuses their confirm, rule-out, edit or refer (403).
+   **Refer** marks the review in progress with outcome `referred` (the allergy stays suspected and
+   keeps warning) and opens the catalogue's Clinical / specialist referral letter (`DOC-REF-01`)
+   for the client, where the destination and reason are written. When the result is back, the same
+   clinician confirms or rules it out, which completes the review.
+
+FHIR R4: `AllergyIntolerance.verificationStatus` `unconfirmed` (HL7 allergyintolerance-verification,
+read from hl7.fhir.r4.core 4.0.1, already mapped in the record copy), clinicalStatus `active`, on the
+Patient. The review is a `Task` (code: the local `triage-action` `allergy_review`), focus the
+AllergyIntolerance, not emitted yet. Never sent to the SHR (2026-10-23). Reversibility: cheap.
+Additive; no signed record changes.

@@ -208,6 +208,8 @@ def task_link(task):
     module = PLAN_MODULE.get(key)
     if module:
         return f"/clinical/clients/{patient}/interventions?module={module}"
+    if task.action_code == "allergy_review":
+        return f"/clinical/clients/{patient}/allergies"
     if task.action_code == "comprehensive_intake":
         return f"/clinical/clients/{patient}/intake"
     if task.triage_encounter_id:

@@ -60,6 +60,7 @@ const PsychiatryAssessmentsPage = lazyNamed(
   () => import("./modules/care/PsychiatryAssessmentsPage"),
   "PsychiatryAssessmentsPage",
 );
+const AllergiesPage = lazyNamed(() => import("./modules/care/AllergiesPage"), "AllergiesPage");
 const WithdrawalPage = lazyNamed(() => import("./modules/care/WithdrawalPage"), "WithdrawalPage");
 const InterventionPage = lazyNamed(
   () => import("./modules/care/InterventionPage"),
@@ -424,6 +425,7 @@ function App() {
             <Route path="clients/:patientId" element={<Navigate to="triage" replace />} />
             <Route path="clients/:patientId/actions/:actionKey" element={<InterventionPage />} />
             <Route path="clients/:patientId/report" element={<ClientReportPage />} />
+            <Route path="clients/:patientId/allergies" element={<AllergiesPage />} />
             <Route path="clients/:patientId/registration" element={<RegistrationDetailsPage />} />
             <Route path="clients/:patientId/:view" element={<ClientRecordPage />} />
             <Route path="inpatient" element={<InpatientAdmissionsPage />} />

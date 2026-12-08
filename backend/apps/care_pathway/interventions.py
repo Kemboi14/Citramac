@@ -20,7 +20,7 @@ from rest_framework.exceptions import PermissionDenied, ValidationError
 
 from apps.accounts.access import has_permission, users_with_permission
 
-from . import episode_scope
+from . import allergy_review, episode_scope
 from . import ews as ews_module
 from . import facility_time, mental_state
 from .models import (
@@ -285,7 +285,12 @@ def allergy_matches(patient, drug_name, drug=None, allergies=None):
                 else "confirmed"
             )
             how = "by ingredient code" if by_code else "by name"
-            if allergy.allergy_type == "ALLERGY":
+            if allergy_review.is_suspected(allergy):
+                # Suspected, not confirmed: warn, never block (owner, 2026-12-08).
+                warn.append(
+                    f"Suspected allergy to {allergy.substance} (not confirmed, review pending) matches {drug_name} ({how})."
+                )
+            elif allergy.allergy_type == "ALLERGY":
                 hard.append(
                     f"Recorded allergy to {allergy.substance} ({tag}) matches {drug_name} ({how})."
                 )
@@ -309,7 +314,11 @@ def prescribing_checks(patient, drug_name, drug=None):
     hard, warn, ingredients = allergy_matches(patient, drug_name, drug)
     if patient.allergy_status == "UNKNOWN":
         warn.append("Allergy status is unknown — assess before prescribing.")
-    elif patient.allergy_records.filter(verification_status="UNCONFIRMED").exists():
+    elif (
+        patient.allergy_records.filter(verification_status="UNCONFIRMED")
+        .exclude(suspected=True)
+        .exists()
+    ):
         warn.append("The allergy record is client-reported and not yet clinically confirmed.")
     for med in MedicationHistoryEntry.objects.filter(
         patient=patient, superseded_at__isnull=True, status="TAKING"
