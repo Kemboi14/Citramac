@@ -2718,3 +2718,30 @@ From the same audit report. Each item is a fix of existing behaviour. No migrati
     notifications, and unused frontend API wrappers. `react-router-dom` is a runtime dependency.
 
 FHIR: unchanged. Reversibility: cheap. No record changes. Signed records and issued charges are untouched.
+
+### 2026-12-07 — intake risk follow-ups become assigned Tasks
+
+On the owner's approved follow-up mapping and named-assignee rule: the four non-emergency
+follow-ups selected in a signed intake become shared `CareTask` records, each assigned to one
+eligible clinician at the episode's branch. Safety plan maps to `safety_plan`; enhanced
+observation maps to a review task only and does not place an observation order; urgent psychiatric
+review maps to `urgent_psychiatric_review`; safeguarding maps to `safeguarding_intervention`.
+Every task links to the episode's existing CarePlan action where one exists and notifies its named
+assignee in-app without exposing the action in the preview.
+
+Emergency / medical escalation remains immediate: the clinician acts and records what was done in
+"Immediate actions already taken"; selecting it does not queue delayed work. "Structured risk
+formulation completed" is not a follow-up action; the existing signature field records it. When a
+signed intake is amended, prior task selections remain on the signed version and are cleared from
+the new draft so signing it cannot raise duplicate work.
+
+FHIR R4: each task is a `Task` under the published Kenya Core 1.0.0 `kenya-core-task` profile,
+using the existing HL7 `task-code` `fulfill` and the existing local `triage-action` coding. The Task
+references the intake's Encounter, which hangs off its EpisodeOfCare; its `Provenance` is returned
+with it in a read-time collection Bundle. The read is audited. Three Task examples and base R4 /
+Kenya Core profile conformance tests are in the CI FHIR gate. These tasks are facility-internal,
+not sent to the SHR.
+
+Reversibility: additive, with a uniqueness guard per signed intake and action. Signed intakes are
+never changed; tasks retain their lifecycle and link to the shared plan. Emergency escalation is
+not deferred by this workflow.

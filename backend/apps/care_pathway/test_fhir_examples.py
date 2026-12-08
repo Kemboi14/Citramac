@@ -10,6 +10,7 @@ from pathlib import Path
 
 from django.test import SimpleTestCase
 
+from apps.dha_interop.fhir_validation import kenya_core
 from apps.dha_interop.fhir_validation.validator import validate_bundle, validate_resource
 
 EXAMPLES = Path(__file__).parent / "fhir_examples"
@@ -255,3 +256,31 @@ class FhirR4ConformanceNursingPsychiatricReviewTaskExamplesTests(SimpleTestCase)
         self.assertEqual(
             task["output"][0]["valueCodeableConcept"]["coding"][0]["code"], "not_reviewed"
         )
+
+
+class FhirR4ConformanceIntakeRiskTaskExamplesTests(SimpleTestCase):
+    """Signed intake follow-ups are Kenya Core Tasks on the intake encounter."""
+
+    def test_examples_are_r4_tasks_conformant_to_the_kenya_core_profile(self):
+        paths = sorted(EXAMPLES.glob("intake-risk-task-*.json"))
+        self.assertGreaterEqual(len(paths), 3)
+        profile = kenya_core.profile_url("kenya-core-task")
+        for path in paths:
+            with self.subTest(example=path.name):
+                task = json.loads(path.read_text())
+                self.assertEqual(validate_resource(task), [])
+                self.assertEqual(task["resourceType"], "Task")
+                self.assertEqual(task["meta"]["profile"], [profile])
+                self.assertTrue(task["for"] and task["encounter"] and task["requester"])
+                self.assertTrue(task["owner"] and task["authoredOn"])
+                self.assertEqual(task["code"]["coding"][0]["code"], "fulfill")
+                self.assertEqual(kenya_core.check(task, profile), [])
+
+    def test_examples_cover_requested_urgent_and_completed_work(self):
+        statuses = {
+            json.loads(path.read_text())["status"]
+            for path in EXAMPLES.glob("intake-risk-task-*.json")
+        }
+        self.assertEqual(statuses, {"requested", "completed"})
+        urgent = json.loads((EXAMPLES / "intake-risk-task-edge-urgent-review.json").read_text())
+        self.assertEqual(urgent["priority"], "urgent")

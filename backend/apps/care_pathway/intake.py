@@ -314,7 +314,7 @@ def _fresh_sections(patient, episode=None):
 def open_draft(patient, user):
     """The editable version. Existing draft wins; else clone the latest signed
     one as version+1 (nothing is re-asked); else start fresh from triage."""
-    from . import services
+    from . import intake_risk_tasks, services
 
     episode = services.get_or_open_episode(patient, user)
     draft = current_draft(patient, episode)
@@ -325,6 +325,13 @@ def open_draft(patient, user):
             | mark_referral_concern(draft.sections)
         ):
             draft.save(update_fields=["sections", "updated_at"])
+        risk = draft.sections.get("risk") or {}
+        actions = risk.get("actions") or []
+        current_actions = [code for code in actions if code != intake_risk_tasks.FORMULATION_ACTION]
+        if current_actions != actions:
+            risk["actions"] = current_actions
+            draft.sections["risk"] = risk
+            draft.save(update_fields=["sections", "updated_at"])
         return draft
     previous = latest_signed(patient, episode)
     if previous:
@@ -332,6 +339,11 @@ def open_draft(patient, user):
         fold_why_now(sections)
         fold_hpi(sections)
         mark_referral_concern(sections)
+        risk = sections.get("risk") or {}
+        # A new signed version makes new decisions; old task selections remain
+        # on the immutable signed version and must not raise duplicate Tasks.
+        risk["actions"] = []
+        sections["risk"] = risk
         state = copy.deepcopy(previous.section_state)
         version = previous.version + 1
     else:
@@ -773,6 +785,9 @@ def set_edit_reason(patient, reason):
 def sign_intake(draft, user, completeness, data=None):
     from apps.accounts.practitioner_profile import require_current_licence
 
+    from . import intake_risk_tasks
+
+    draft = IntakeAssessment.objects.select_for_update().get(pk=draft.pk)
     require_current_licence(user)
     draft.refresh_from_db(from_queryset=type(draft).objects.select_for_update())
     if draft.status != IntakeAssessment.STATUS_DRAFT:
@@ -802,7 +817,13 @@ def sign_intake(draft, user, completeness, data=None):
             raise ValidationError(
                 {"message": "Write a handover message so the next clinician can continue."}
             )
+    followups = intake_risk_tasks.validate_assignments(draft, data)
     _review_carried_findings(draft, user)
+    risk = draft.sections.get("risk") or {}
+    risk["actions"] = [
+        code for code in (risk.get("actions") or []) if code != intake_risk_tasks.FORMULATION_ACTION
+    ]
+    draft.sections["risk"] = risk
     draft.status = IntakeAssessment.STATUS_SIGNED
     draft.completeness = completeness
     draft.outstanding = outstanding
@@ -810,6 +831,7 @@ def sign_intake(draft, user, completeness, data=None):
     draft.signed_by = user
     _mirror_legacy_columns(draft)
     draft.save()
+    intake_risk_tasks.register_signed_intake_tasks(draft, user, followups)
     _request_withdrawal_review(draft, user)
     return draft
 

@@ -43,10 +43,13 @@ class IntakeTestCase(CarePathwayApiTestCase):
             **self.auth,
         )
 
-    def sign_intake(self, completeness="COMPLETE"):
+    def sign_intake(self, completeness="COMPLETE", task_assignees=None):
+        payload = {"completeness": completeness}
+        if task_assignees is not None:
+            payload["task_assignees"] = task_assignees
         return self.client.post(
             reverse("care-client-intake-sign", args=[self.pid]),
-            {"completeness": completeness},
+            payload,
             format="json",
             **self.auth,
         )
@@ -120,6 +123,10 @@ class IntakeSchemaTests(IntakeTestCase):
             set(response.data["required"]), {"pres", "risk", "meds", "allergy", "mse", "form"}
         )
         self.assertEqual(len(response.data["riskRows"]), 6)
+        risk = next(s for s in response.data["sections"] if s["key"] == "risk")
+        self.assertEqual(risk["title"], "Immediate & clinical risk assessment")
+        other_risk = next(field for field in risk["fields"] if field["key"] == "other")
+        self.assertEqual(other_risk["type"], "textarea")
         labels = {row["key"]: row["label"] for row in response.data["riskRows"]}
         self.assertEqual(labels["absconding"], "Absconding/Leave care risk")
         self.assertEqual(labels["neglect"], "Self-neglect/vulnerability")
@@ -281,6 +288,161 @@ class IntakeLifecycleTests(IntakeTestCase):
             draft.refresh_from_db()
             self.assertEqual(draft.mse_id, first_mse)  # edited in place while draft
             self.assertEqual(draft.mse.mood, "Brighter")
+
+
+class IntakeRiskTaskTests(IntakeTestCase):
+    def prepare_complete_intake(self):
+        self.draft()
+        self.complete_required()
+
+    def save_risk_actions(self, *displays):
+        self.save(
+            sections={"risk": {"actions": [intake_schema._code(display) for display in displays]}}
+        )
+
+    def test_selected_follow_up_requires_a_named_assignee_before_signing(self):
+        from .models import CareTask
+
+        self.prepare_complete_intake()
+        self.save_risk_actions("Safety plan triggered")
+        response = self.sign_intake()
+        self.assertEqual(response.status_code, 400, response.data)
+        self.assertIn("task_assignees", response.data)
+        with platform_admin_context():
+            draft = IntakeAssessment.objects.get(patient_id=self.pid, status="DRAFT")
+            self.assertEqual(draft.risk_action_tasks.count(), 0)
+            self.assertEqual(CareTask.objects.filter(intake_assessment=draft).count(), 0)
+
+    def test_emergency_escalation_is_not_queued_as_a_delayed_task(self):
+        from .models import CareTask
+
+        self.prepare_complete_intake()
+        self.save_risk_actions("Emergency/medical escalation")
+        response = self.sign_intake(task_assignees={})
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertEqual(response.data["risk_action_tasks"], [])
+        with platform_admin_context():
+            self.assertFalse(
+                CareTask.objects.filter(intake_assessment_id=response.data["id"]).exists()
+            )
+
+    def test_formulation_signature_is_not_a_follow_up_task(self):
+        self.prepare_complete_intake()
+        self.save_risk_actions("Structured risk formulation completed")
+        response = self.sign_intake(task_assignees={})
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertEqual(response.data["sections"]["risk"]["actions"], [])
+        self.assertEqual(response.data["risk_action_tasks"], [])
+
+    def test_follow_up_is_not_copied_into_the_next_signed_version(self):
+        self.prepare_complete_intake()
+        self.save_risk_actions("Safety plan triggered")
+        action_code = intake_schema._code("Safety plan triggered")
+        signed = self.sign_intake(task_assignees={action_code: str(self.nurse.pk)})
+        self.assertEqual(signed.status_code, 200, signed.data)
+
+        next_draft = self.draft().data
+        self.assertEqual(next_draft["version"], 2)
+        self.assertEqual(next_draft["sections"]["risk"]["actions"], [])
+        with platform_admin_context():
+            earlier = IntakeAssessment.objects.get(pk=signed.data["id"])
+            self.assertEqual(earlier.sections["risk"]["actions"], [action_code])
+            self.assertEqual(earlier.risk_action_tasks.count(), 1)
+
+    def test_follow_up_is_assigned_notified_linked_and_emitted_as_r4_task(self):
+        import uuid
+
+        from apps.dha_interop.fhir_validation import kenya_core
+        from apps.dha_interop.fhir_validation.validator import validate_bundle, validate_resource
+        from apps.notifications.models import Notification
+
+        from . import intake_risk_tasks
+        from .models import CarePlan, CareTask
+
+        with platform_admin_context():
+            assignee = User.objects.create_user(
+                email=f"assignee-{uuid.uuid4().hex[:6]}@org.test",
+                password="Password123!",
+                organization=self.org,
+                is_active=True,
+                first_name="Peter",
+                last_name="Otieno",
+            )
+        self.make_clinical(assignee)
+        self.prepare_complete_intake()
+        self.save_risk_actions("Safety plan triggered")
+        action_code = intake_schema._code("Safety plan triggered")
+        options = self.client.get(
+            reverse("care-intake-task-assignees", args=[self.pid]) + f"?actions={action_code}",
+            **self.auth,
+        )
+        self.assertEqual(options.status_code, 200, options.data)
+        action = options.data["actions"][0]
+        self.assertIn(str(assignee.pk), {person["id"] for person in action["people"]})
+
+        signed = self.sign_intake(task_assignees={action_code: str(assignee.pk)})
+        self.assertEqual(signed.status_code, 200, signed.data)
+        self.assertEqual(len(signed.data["risk_action_tasks"]), 1)
+        task_id = signed.data["risk_action_tasks"][0]["id"]
+        with platform_admin_context():
+            task = CareTask.objects.select_related("care_plan_activity", "created_by").get(
+                pk=task_id
+            )
+            self.assertEqual(task.assignee_id, assignee.pk)
+            self.assertEqual(task.status, "INITIATED")
+            self.assertEqual(str(task.intake_assessment_id), signed.data["id"])
+            self.assertEqual(task.care_plan_activity.action_key, "safety")
+            self.assertEqual(
+                CarePlan.objects.get(episode=task.episode)
+                .activities.get(action_key="safety")
+                .responsible_id,
+                assignee.pk,
+            )
+            self.assertTrue(
+                Notification.objects.filter(
+                    recipient=assignee, title="Intake task assigned"
+                ).exists()
+            )
+            from .attention import my_tasks
+
+            self.assertTrue(
+                any(item["key"] == f"caretask:{task.pk}" for item in my_tasks(assignee))
+            )
+            resource = intake_risk_tasks.fhir_task_resource(task).model_dump(
+                mode="json", exclude_none=True, by_alias=True
+            )
+
+        self.assertEqual(validate_resource(resource), [])
+        profile = kenya_core.profile_url("kenya-core-task")
+        self.assertEqual(kenya_core.check(resource, profile), [])
+        fhir = self.client.get(reverse("care-intake-risk-task-fhir", args=[task_id]), **self.auth)
+        self.assertEqual(fhir.status_code, 200, fhir.data)
+        self.assertEqual(validate_bundle(fhir.data), {})
+        [task_entry, provenance_entry] = fhir.data["entry"]
+        self.assertEqual(task_entry["resource"]["resourceType"], "Task")
+        self.assertEqual(task_entry["resource"]["status"], "requested")
+        self.assertEqual(provenance_entry["resource"]["resourceType"], "Provenance")
+        self.assertEqual(
+            provenance_entry["resource"]["target"][0]["reference"], task_entry["fullUrl"]
+        )
+        # The action is what the Task is (Task.code), never repurposed as its reason.
+        self.assertNotIn("reasonCode", task_entry["resource"])
+        self.assertIn(
+            {
+                "system": "urn:citramac:codesystem:triage-action",
+                "code": "safety_plan",
+                "display": task_entry["resource"]["code"]["text"],
+            },
+            task_entry["resource"]["code"]["coding"],
+        )
+        # Only the Task claims the Kenya Core Task profile.
+        self.assertEqual(task_entry["resource"]["meta"]["profile"], [profile])
+        self.assertNotIn("profile", provenance_entry["resource"]["meta"])
+        self.assertNotIn("profile", fhir.data["meta"])
+        self.assertEqual(
+            provenance_entry["resource"]["meta"]["security"],
+            task_entry["resource"]["meta"]["security"],
+        )
 
 
 class RestrictedContentTests(IntakeTestCase):

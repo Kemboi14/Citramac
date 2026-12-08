@@ -57,3 +57,23 @@ def tasks_assigned(te, tasks, by, *, assignee_id=None, team=""):
         organization_id=te.organization_id,
         link=task_link(tasks[0]),
     )
+
+
+def intake_task_assigned(task, by):
+    """Tell the named owner of an intake follow-up without exposing its detail."""
+    people = [user for user in recipients(task, assignee_id=task.assignee_id) if user.pk != by.pk]
+    if not people:
+        return 0
+    from .services import user_display
+
+    return notify(
+        people,
+        category=Notification.CATEGORY_CARE_TASK,
+        title="Intake task assigned",
+        body=f"Assigned to you by {user_display(by)}.",
+        subject_label=task.patient.get_full_name(),
+        module="Intake",
+        dedupe_key=f"care-task:{task.pk}",
+        organization_id=task.organization_id,
+        link=task_link(task),
+    )
