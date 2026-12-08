@@ -19,7 +19,9 @@ from django.db import transaction
 from django.utils import timezone
 from rest_framework.exceptions import PermissionDenied, ValidationError
 
-from apps.client_registry.models import AllergyRecord
+from apps.client_registry.models import AllergyRecord, Patient
+from apps.sysadmin_audit.audit import write_event
+from apps.sysadmin_audit.models import AuditLogEntry
 
 from . import episode_scope, task_assignees
 from .models import CareTask, LocalConcept
@@ -71,6 +73,7 @@ def add_suspected(patient, user, cleaned, data):
     """Record the suspected allergy and its review task, assigned to a named clinician."""
     from . import task_notify
 
+    patient = Patient.objects.select_for_update().get(pk=patient.pk)
     person_id = str(data.get("reviewer") or "").strip()
     person = next((p for p in reviewers(patient) if p["id"] == person_id), None)
     if person is None:
@@ -87,6 +90,21 @@ def add_suspected(patient, user, cleaned, data):
         raise ValidationError(
             {"reviewer": "Allergy review isn't set up on this system yet. Ask your administrator."}
         )
+
+    existing = (
+        AllergyRecord.objects.select_for_update()
+        .filter(
+            patient=patient,
+            suspected=True,
+            verification_status="UNCONFIRMED",
+            clinical_status="ACTIVE",
+            substance__iexact=cleaned["substance"],
+        )
+        .order_by("-noted_at", "-pk")
+        .first()
+    )
+    if existing is not None:
+        return existing
 
     record = AllergyRecord.objects.create(
         organization_id=patient.organization_id,
@@ -158,7 +176,27 @@ def require_reviewer(record, user):
         return
     task = open_review(record)
     if task is not None and task.assignee_id != user.pk:
+        write_event(
+            record.organization_id,
+            AuditLogEntry.ACTION_DISCOVERY_FAILED,
+            "care_pathway.allergy_review",
+            str(record.pk),
+            {"reason": "not_assigned_reviewer"},
+        )
         raise PermissionDenied(f"This suspected allergy is being reviewed by {task.owner}.")
+
+
+@transaction.atomic
+def verify(record, user, verdict):
+    """Confirm or refute a suspected record while locking it and its task."""
+    record = AllergyRecord.objects.select_for_update().get(pk=record.pk)
+    require_reviewer(record, user)
+    record.verification_status = verdict
+    record.recorded_by = user
+    record.save(update_fields=["verification_status", "recorded_by", "updated_at"])
+    close_reviews(record, user)
+    refresh_status(record.patient)
+    return record
 
 
 @transaction.atomic
@@ -166,6 +204,7 @@ def refer(record, user, data):
     """Not sure: the reviewer refers the client on. The allergy stays suspected (it
     still warns) and the review stays open, in progress, until the result lets them
     confirm or rule it out."""
+    record = AllergyRecord.objects.select_for_update().get(pk=record.pk)
     if not is_suspected(record):
         raise ValidationError({"detail": "Only a suspected allergy is referred."})
     require_reviewer(record, user)
@@ -191,14 +230,15 @@ def close_reviews(record, user):
         return 0
     now = timezone.now()
     outcome = "confirmed" if record.verification_status == "CONFIRMED" else "ruled_out"
-    tasks = CareTask.objects.filter(
-        focus_type=FOCUS, focus_id=str(record.pk), status__in=CareTask.OPEN_STATUSES
+    tasks = (
+        CareTask.objects.select_for_update()
+        .filter(focus_type=FOCUS, focus_id=str(record.pk), status__in=CareTask.OPEN_STATUSES)
+        .order_by("pk")
     )
     for task in tasks:
         task.status = "COMPLETED"
         task.completed_at = now
         task.completed_by = user
-        if task.outcome != REFERRED:
-            task.outcome = outcome
+        task.outcome = outcome
         task.save(update_fields=["status", "completed_at", "completed_by", "outcome", "updated_at"])
     return len(tasks)

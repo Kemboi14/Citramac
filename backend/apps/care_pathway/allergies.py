@@ -75,6 +75,8 @@ def _clean(data, partial):
             continue
         value = str(data.get(field) or "").strip()
         cleaned[field] = value
+        if field in ("substance", "reaction") and len(value) > 255:
+            raise ValidationError({field: "Keep this under 255 characters."})
     if "substance_code" in data:
         code = str(data.get("substance_code") or "").strip()
         if code:
@@ -123,6 +125,7 @@ def add_record(patient, user, data):
     cleaned = _clean(data, partial=False)
     if data.get("suspected"):
         allergy_review.add_suspected(patient, user, cleaned, data)
+        patient.refresh_from_db()
         return payload(patient, user)
     AllergyRecord.objects.create(
         organization_id=patient.organization_id,
@@ -142,6 +145,7 @@ def add_record(patient, user, data):
 def update_record(record, user, data):
     """Edit type / severity / reaction, or change status: ACTIVE, RESOLVED (no longer
     applies) or REFUTED (was never this reaction). Removing is one of the last two."""
+    record = AllergyRecord.objects.select_for_update().get(pk=record.pk)
     allergy_review.require_reviewer(record, user)
     cleaned = _clean(data, partial=True)
     status = data.get("status")
