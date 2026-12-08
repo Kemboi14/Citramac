@@ -554,6 +554,15 @@ class AllergyRecord(TenantScopedModel):
     ]
 
     patient = models.ForeignKey(Patient, on_delete=models.PROTECT, related_name="allergy_records")
+    # The branch the record was written at (apps.tenancy.branch_scope): stamped
+    # with the working branch on create, never edited.
+    branch = models.ForeignKey(
+        "tenancy.Branch",
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="+",
+    )
     substance = models.CharField(max_length=255)
     # The substance as a Kenya Core ingredient (`active-components-cs`), which is what
     # Kenya Core AllergyIntolerance.code is bound to. Blank: recorded as text only and
@@ -588,6 +597,19 @@ class AllergyRecord(TenantScopedModel):
 
     def __str__(self):
         return self.substance
+
+    class Meta(TenantScopedModel.Meta):
+        constraints = [
+            models.UniqueConstraint(
+                fields=["patient", "substance"],
+                condition=models.Q(
+                    suspected=True,
+                    verification_status="UNCONFIRMED",
+                    clinical_status="ACTIVE",
+                ),
+                name="uniq_active_suspected_allergy",
+            )
+        ]
 
 
 class InsuranceCoverage(TenantScopedModel):

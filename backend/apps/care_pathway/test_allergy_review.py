@@ -10,6 +10,7 @@ from apps.accounts.tokens import issue_tokens
 from apps.client_registry.models import AllergyRecord, Patient
 from apps.notifications.models import Notification
 from apps.tenancy.context import platform_admin_context
+from apps.tenancy.models import Organization
 
 from . import allergy_review
 from .interventions import allergy_matches
@@ -225,3 +226,44 @@ class SuspectedAllergyTests(IntakeTestCase):
             **self.auth,
         )
         self.assertEqual(self.task().status, "COMPLETED")
+        self.assertEqual(self.task().outcome, "confirmed")
+
+    def test_repeated_submission_is_deduplicated(self):
+        first = self.suspect()
+        second = self.suspect()
+        self.assertEqual(first.status_code, 201)
+        self.assertEqual(second.status_code, 201)
+        with platform_admin_context():
+            self.assertEqual(
+                AllergyRecord.objects.filter(patient_id=self.pid, suspected=True).count(),
+                1,
+            )
+            self.assertEqual(
+                CareTask.objects.filter(
+                    patient_id=self.pid, action_code=allergy_review.ACTION
+                ).count(),
+                1,
+            )
+
+    def test_cross_tenant_allergy_record_is_not_exposed(self):
+        record_id = self.suspect().data["records"][0]["id"]
+        with platform_admin_context():
+            other_org = Organization.objects.create(
+                name=f"Other {uuid.uuid4().hex}",
+                slug=f"other-{uuid.uuid4().hex[:8]}",
+            )
+            other = User.objects.create_user(
+                email=f"cross-{uuid.uuid4().hex[:6]}@org.test",
+                password="Password123!",
+                organization=other_org,
+                is_active=True,
+                first_name="Cross",
+                last_name="Tenant",
+            )
+        response = self.client.post(
+            reverse("care-allergy-verify", args=[record_id]),
+            {"verification_status": "CONFIRMED"},
+            format="json",
+            HTTP_AUTHORIZATION=f"Bearer {issue_tokens(other)[0]}",
+        )
+        self.assertIn(response.status_code, (403, 404))

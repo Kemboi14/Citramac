@@ -204,6 +204,7 @@ BRANCH_SCOPED = {
         "admission__episode__branch",
         "admission__encounter__branch",
     ),
+    "client_registry.AllergyRecord": ("branch",),
     "documents.DisclosureRecord": ("document__episode__branch",),
     "documents.DocumentEvent": ("document__episode__branch",),
     "documents.PartySignature": (
@@ -227,6 +228,7 @@ BRANCH_SCOPED = {
 STAMPED = {
     "care_pathway.EpisodeOfCare",
     "client_registry.Appointment",
+    "client_registry.AllergyRecord",
     "clinical_encounter.Encounter",
     # Not branch-scoped (it follows the client), but the branch is kept so
     # another branch isn't told who raised it (care_pathway.views._alert_row).
