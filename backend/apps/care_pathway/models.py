@@ -539,7 +539,15 @@ class CareTask(TenantScopedModel):
                 fields=["intake_assessment", "action_code"],
                 condition=models.Q(intake_assessment__isnull=False),
                 name="unique_intake_risk_task_action",
-            )
+            ),
+            models.UniqueConstraint(
+                fields=["organization", "focus_type", "focus_id"],
+                condition=models.Q(
+                    action_code="allergy_review",
+                    status__in=["INITIATED", "PENDING"],
+                ),
+                name="uniq_open_allergy_review_task",
+            ),
         ]
 
 

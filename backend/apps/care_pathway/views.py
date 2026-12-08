@@ -2330,23 +2330,26 @@ class AllergyVerifyView(APIView):
     def patch(self, request, pk):
         from . import allergies
 
-        record = get_object_or_404(AllergyRecord, pk=pk)
+        record = get_object_or_404(
+            AllergyRecord,
+            pk=pk,
+            organization_id=request.user.organization_id,
+        )
         return Response(allergies.update_record(record, request.user, request.data))
 
     @clinical_only()
     def post(self, request, pk):
-        record = get_object_or_404(AllergyRecord, pk=pk)
+        record = get_object_or_404(
+            AllergyRecord,
+            pk=pk,
+            organization_id=request.user.organization_id,
+        )
         verdict = request.data.get("verification_status")
         if verdict not in ("CONFIRMED", "REFUTED"):
             raise ValidationError({"verification_status": "Use CONFIRMED or REFUTED."})
         from . import allergy_review
 
-        allergy_review.require_reviewer(record, request.user)
-        record.verification_status = verdict
-        record.recorded_by = request.user
-        record.save(update_fields=["verification_status", "recorded_by", "updated_at"])
-        allergy_review.close_reviews(record, request.user)
-        allergy_review.refresh_status(record.patient)
+        allergy_review.verify(record, request.user, verdict)
         return Response(_allergy_payload(record.patient, request.user))
 
 
@@ -2357,7 +2360,11 @@ class AllergyReferView(APIView):
     def post(self, request, pk):
         from . import allergy_review
 
-        record = get_object_or_404(AllergyRecord, pk=pk)
+        record = get_object_or_404(
+            AllergyRecord,
+            pk=pk,
+            organization_id=request.user.organization_id,
+        )
         allergy_review.refer(record, request.user, request.data)
         return Response(_allergy_payload(record.patient, request.user))
 
