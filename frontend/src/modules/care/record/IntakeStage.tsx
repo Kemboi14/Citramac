@@ -31,6 +31,7 @@ import { useValueSets } from "../shared/useValueSets";
 import { errorText } from "../triage/helpers";
 import { InformationTrail } from "./InformationTrail";
 import { IntakeDiagnosisTab } from "./IntakeDiagnosisTab";
+import { IntakeRiskTaskAssignments } from "./intake/IntakeRiskTaskAssignments";
 import { AllergySection } from "./intake/AllergySection";
 import { sectionValues } from "./intake/fields";
 import { MedsSection } from "./intake/MedsSection";
@@ -308,6 +309,12 @@ function IntakeWorkspace({
   // form keeps the full width by default.
   const [showTrail, setShowTrail] = useState(false);
   const [showSectionNav, setShowSectionNav] = useState(false);
+  const [taskAssignments, setTaskAssignments] = useState<Record<string, string>>({});
+  const riskActions = Array.isArray(sections.risk?.actions)
+    ? (sections.risk.actions as unknown[]).filter(
+        (code): code is string => typeof code === "string",
+      )
+    : [];
   const trailId = useId();
   const topRef = useRef<HTMLDivElement>(null);
 
@@ -456,7 +463,10 @@ function IntakeWorkspace({
           ? `Draft saved ${autosave.savedAt.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`
           : "Draft not yet saved";
 
-  async function sign(completeness: "COMPLETE" | "PARTIAL" | "UNABLE") {
+  async function sign(
+    completeness: "COMPLETE" | "PARTIAL" | "UNABLE",
+    assignees: Record<string, string>,
+  ) {
     if (!accessToken) return;
     setSigning(true);
     setError(null);
@@ -467,7 +477,11 @@ function IntakeWorkspace({
         overview: savedDraft.section_overview,
       });
       autosave.markSaved(payload);
-      const result = await signIntake(accessToken, patientId, completeness);
+      const selected = new Set(riskActions);
+      const activeAssignees = Object.fromEntries(
+        Object.entries(assignees).filter(([code]) => selected.has(code)),
+      );
+      const result = await signIntake(accessToken, patientId, completeness, activeAssignees);
       setSigned(result);
       // Signed: the tab shows the summary of what was signed.
       onNewVersion();
@@ -727,6 +741,9 @@ function IntakeWorkspace({
                   patientId={patientId}
                   encounterId={banner.psychiatry_encounter_id}
                   values={values}
+                  riskActions={riskActions}
+                  taskAssignments={taskAssignments}
+                  onTaskAssignmentsChange={setTaskAssignments}
                   vs={vs}
                   onChange={onChange}
                   onPatch={(changes) => patch(spec.key, changes)}
@@ -967,6 +984,9 @@ function SectionBody({
   patientId,
   encounterId,
   values,
+  riskActions,
+  taskAssignments,
+  onTaskAssignmentsChange,
   vs,
   onChange,
   onPatch,
@@ -984,12 +1004,18 @@ function SectionBody({
   patientId: string;
   encounterId: string | null;
   values: Record<string, unknown>;
+  riskActions: string[];
+  taskAssignments: Record<string, string>;
+  onTaskAssignmentsChange: (value: Record<string, string>) => void;
   vs: ReturnType<typeof useValueSets>;
   onChange: (key: string, value: unknown) => void;
   onPatch: (changes: Record<string, unknown>) => void;
   draft: IntakeDraft;
   meta: { outstanding: string[] };
-  onSign: (completeness: "COMPLETE" | "PARTIAL" | "UNABLE") => void;
+  onSign: (
+    completeness: "COMPLETE" | "PARTIAL" | "UNABLE",
+    assignees: Record<string, string>,
+  ) => void;
   signing: boolean;
   onGoToTarget: (key: string, targetId: string) => void;
   onRecordChanged: () => void;
@@ -1009,6 +1035,7 @@ function SectionBody({
           vs={vs}
           onChange={onChange}
           onPatch={onPatch}
+          intakeMode
           triggers={hint(["SRA", "SAFETY", "SAFEGUARD"])}
         />
       );
@@ -1074,6 +1101,10 @@ function SectionBody({
           onSign={onSign}
           signing={signing}
           draft={draft}
+          patientId={patientId}
+          riskActions={riskActions}
+          taskAssignments={taskAssignments}
+          onTaskAssignmentsChange={onTaskAssignmentsChange}
         />
       );
     default:
@@ -1137,6 +1168,10 @@ function CloseSection({
   onGoToTarget,
   onSign,
   signing,
+  patientId,
+  riskActions,
+  taskAssignments,
+  onTaskAssignmentsChange,
 }: {
   spec: IntakeSectionSpec;
   values: Record<string, unknown>;
@@ -1145,9 +1180,13 @@ function CloseSection({
   outstanding: string[];
   schema: IntakeSchema;
   onGoToTarget: (key: string, targetId: string) => void;
-  onSign: (c: "COMPLETE" | "PARTIAL" | "UNABLE") => void;
+  onSign: (c: "COMPLETE" | "PARTIAL" | "UNABLE", assignees: Record<string, string>) => void;
   signing: boolean;
   draft: IntakeDraft;
+  patientId: string;
+  riskActions: string[];
+  taskAssignments: Record<string, string>;
+  onTaskAssignmentsChange: (value: Record<string, string>) => void;
 }) {
   const status = typeof values.status === "string" ? values.status : "";
   const completeness = status.startsWith("COMPLETE")
@@ -1188,6 +1227,12 @@ function CloseSection({
         vs={vs}
         onChange={onChange}
       />
+      <IntakeRiskTaskAssignments
+        patientId={patientId}
+        selectedActionCodes={riskActions}
+        value={taskAssignments}
+        onChange={onTaskAssignmentsChange}
+      />
       <div>
         <span className={INTAKE_LABEL}>Clinician signing</span>
         <p className="text-[13px] text-ink-900">
@@ -1201,7 +1246,7 @@ function CloseSection({
           disabled={
             !completeness || signing || (completeness === "COMPLETE" && outstanding.length > 0)
           }
-          onClick={() => completeness && onSign(completeness)}
+          onClick={() => completeness && onSign(completeness, taskAssignments)}
         >
           {signing ? "Signing…" : "Sign intake"}
         </button>

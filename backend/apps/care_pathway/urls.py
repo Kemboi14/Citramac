@@ -110,6 +110,11 @@ urlpatterns = [
     ),
     path("care/tasks/<uuid:pk>/", views.CareTaskView.as_view(), name="care-task"),
     path(
+        "care/tasks/<uuid:pk>/fhir/",
+        views.IntakeRiskTaskFhirView.as_view(),
+        name="care-intake-risk-task-fhir",
+    ),
+    path(
         "care/psychiatric-review-requests/<uuid:pk>/start/",
         views.PsychiatricReviewRequestStartView.as_view(),
         name="care-psychiatric-review-request-start",
@@ -764,6 +769,11 @@ urlpatterns = [
         "care/clients/<uuid:patient_id>/intake/sign/",
         views.ClientIntakeSignView.as_view(),
         name="care-client-intake-sign",
+    ),
+    path(
+        "care/clients/<uuid:patient_id>/intake/task-assignees/",
+        views.IntakeTaskAssigneesView.as_view(),
+        name="care-intake-task-assignees",
     ),
     path(
         "care/clients/<uuid:patient_id>/medication-history/",

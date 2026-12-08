@@ -588,6 +588,25 @@ export interface TaskPerson {
   name: string;
 }
 
+export interface IntakeRiskTaskAction {
+  code: string;
+  label: string;
+  people: TaskPerson[];
+}
+
+/** Eligible, branch-scoped clinicians for the selected intake follow-up actions. */
+export function getIntakeTaskAssignees(
+  accessToken: string,
+  patientId: string,
+  actionCodes: string[],
+) {
+  const actions = encodeURIComponent([...new Set(actionCodes)].join(","));
+  return apiRequest<{ actions: IntakeRiskTaskAction[] }>(
+    `/care/clients/${patientId}/intake/task-assignees/?actions=${actions}`,
+    { accessToken },
+  );
+}
+
 /** Who a triage task can be assigned to: named clinical staff. With a triage
  * id, only staff who can open that triage's branch. */
 export function getTaskOwners(accessToken: string, triageId?: string) {
@@ -2289,6 +2308,15 @@ export interface IntakeDraft {
   current_section: string;
   outstanding_now: string[];
   outstanding: string[];
+  risk_action_tasks: {
+    id: string;
+    action_code: string;
+    action_label: string;
+    action_detail: string;
+    owner: string;
+    status: CareTask["status"];
+    assignee: string | null;
+  }[];
   signed_at: string | null;
   created_at: string;
   author_name: string;
@@ -2359,10 +2387,11 @@ export function signIntake(
   accessToken: string,
   patientId: string,
   completeness: "COMPLETE" | "PARTIAL" | "UNABLE",
+  taskAssignees: Record<string, string> = {},
 ) {
   return apiRequest<IntakeDraft>(`/care/clients/${patientId}/intake/sign/`, {
     method: "POST",
-    body: { completeness },
+    body: { completeness, task_assignees: taskAssignees },
     accessToken,
   });
 }

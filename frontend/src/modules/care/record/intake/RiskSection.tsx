@@ -34,6 +34,7 @@ export function RiskSection({
   onPatch,
   triggers,
   showFormulation = true,
+  intakeMode = false,
 }: {
   spec: IntakeSectionSpec;
   riskRows: IntakeRiskRow[];
@@ -44,6 +45,7 @@ export function RiskSection({
   /** "Triggered:" tool chips (mockup `triggerHint`), shown after the actions. */
   triggers?: ReactNode;
   showFormulation?: boolean;
+  intakeMode?: boolean;
 }) {
   const rows = asRows(values.rows);
   const carried = asCarried(values.carried);
@@ -98,6 +100,19 @@ export function RiskSection({
     (k) => typeof values[k] === "string" && (values[k] as string).trim() !== "",
   );
   const anyActive = riskRows.some((r) => (rows[r.key] ?? []).some((o) => r.active.includes(o)));
+  const riskValueSets = intakeMode
+    ? {
+        ...vs,
+        options: (id: string) =>
+          vs
+            .options(id)
+            .filter(
+              (option) =>
+                id !== "intake-risk-actions" ||
+                option.display !== "Structured risk formulation completed",
+            ),
+      }
+    : vs;
 
   return (
     <div className="flex flex-col gap-3">
@@ -171,42 +186,52 @@ export function RiskSection({
       )}
 
       <div>
-        <div className={GROUP_LABEL}>Active risk record — tick what applies now</div>
-        <div className="flex flex-col gap-2">
-          {riskRows.map((row) => (
-            <div
-              key={row.key}
-              className="grid grid-cols-1 gap-1.5 rounded-lg border border-surface-border p-2.5 sm:grid-cols-[220px_1fr]"
-            >
-              <div className="text-[12.5px] font-semibold text-ink-900">{row.label}</div>
-              <div role="group" aria-label={row.label} className="flex flex-wrap gap-x-4 gap-y-1">
-                {row.options.map((option) => (
-                  <label
-                    key={option}
-                    className={`flex items-center gap-1.5 text-[12.5px] ${
-                      row.active.includes(option)
-                        ? "font-semibold text-priority-red"
-                        : "text-ink-900"
-                    }`}
-                  >
-                    <input
-                      type="checkbox"
-                      checked={(rows[row.key] ?? []).includes(option)}
-                      onChange={(e) => setRow(row, option, e.target.checked)}
-                    />
-                    {option}
-                  </label>
-                ))}
-              </div>
-            </div>
-          ))}
+        <div className="grid grid-cols-1 gap-x-8 gap-y-4 md:grid-cols-2">
+          {riskRows.map((row) => {
+            return (
+              <section
+                key={row.key}
+                className="min-w-0 border border-surface-border bg-surface-card"
+              >
+                <header className="flex items-center justify-between gap-3 border-b border-surface-border bg-surface-bg px-3 py-2">
+                  <h4 className="text-[13px] font-semibold text-ink-900">{row.label}</h4>
+                </header>
+                <div
+                  role="group"
+                  aria-label={row.label}
+                  className="flex flex-wrap gap-x-5 gap-y-0.5 px-3 py-2"
+                >
+                  {row.options.map((option) => {
+                    const checked = (rows[row.key] ?? []).includes(option);
+                    const active = row.active.includes(option);
+                    return (
+                      <label
+                        key={option}
+                        className={`inline-flex min-h-8 cursor-pointer items-start gap-2 py-1 text-[13px] leading-5 ${
+                          active ? "font-semibold text-priority-red" : "text-ink-900"
+                        }`}
+                      >
+                        <input
+                          type="checkbox"
+                          className="mt-0.5 h-4 w-4 shrink-0 accent-ink-700"
+                          checked={checked}
+                          onChange={(e) => setRow(row, option, e.target.checked)}
+                        />
+                        <span className="min-w-0">{option}</span>
+                      </label>
+                    );
+                  })}
+                </div>
+              </section>
+            );
+          })}
         </div>
       </div>
 
       <SchemaSection
         spec={spec}
         values={values}
-        vs={vs}
+        vs={riskValueSets}
         onChange={onChange}
         skip={[
           "static",

@@ -1,0 +1,61 @@
+{
+  "resourceType": "Task",
+  "id": "633dc82d-74d6-4fc7-8cb7-aad0a44c6cc5",
+  "meta": {
+    "profile": [
+      "https://fhir.dha.go.ke/core/StructureDefinition/kenya-core-task"
+    ],
+    "security": [
+      {
+        "system": "http://terminology.hl7.org/CodeSystem/v3-Confidentiality",
+        "code": "R"
+      }
+    ]
+  },
+  "identifier": [
+    {
+      "type": {
+        "text": "Task identifier"
+      },
+      "system": "urn:ietf:rfc:3986",
+      "value": "urn:uuid:633dc82d-74d6-4fc7-8cb7-aad0a44c6cc5"
+    }
+  ],
+  "status": "requested",
+  "intent": "order",
+  "code": {
+    "coding": [
+      {
+        "system": "http://hl7.org/fhir/CodeSystem/task-code",
+        "code": "fulfill",
+        "display": "Fulfill the focal request"
+      },
+      {
+        "system": "urn:citramac:codesystem:triage-action",
+        "code": "safety_plan",
+        "display": "Safety plan"
+      }
+    ],
+    "text": "Safety plan"
+  },
+  "description": "Follow up on the safety plan identified in the intake.",
+  "for": {
+    "reference": "Patient/44ac78d3-884b-4dd1-b029-8e17a33a4b83"
+  },
+  "encounter": {
+    "reference": "Encounter/4c472bc1-24c8-4437-90e7-b9c49a0e8683"
+  },
+  "requester": {
+    "display": "Jane Njoroge"
+  },
+  "owner": {
+    "display": "Peter Otieno"
+  },
+  "authoredOn": "2026-11-18T09:30:00+03:00",
+  "lastModified": "2026-11-18T09:30:00+03:00",
+  "basedOn": [
+    {
+      "display": "Safety plan"
+    }
+  ]
+}

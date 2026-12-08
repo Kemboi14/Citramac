@@ -934,6 +934,30 @@ class CareTaskView(APIView):
         return Response(serializer.data)
 
 
+class IntakeRiskTaskFhirView(APIView):
+    """Read-time FHIR R4 representation of a signed intake follow-up Task."""
+
+    @clinical_only()
+    def get(self, request, pk):
+        from . import intake_risk_tasks
+
+        task = get_object_or_404(
+            CareTask.objects.select_related(
+                "patient",
+                "episode",
+                "encounter",
+                "triage_encounter",
+                "created_by",
+                "care_plan_activity",
+                "intake_assessment",
+            ),
+            pk=pk,
+            intake_assessment__status=IntakeAssessment.STATUS_SIGNED,
+        )
+        log_view(task)
+        return Response(intake_risk_tasks.fhir_task_bundle(task))
+
+
 class PsychiatricReviewRequestStartView(APIView):
     def post(self, request, pk):
         from . import psychiatric_review_request
@@ -2161,10 +2185,13 @@ class IntakeSchemaView(APIView):
 
 
 def _draft_payload(draft, request):
+    from . import intake_risk_tasks
+
     data = IntakeAssessmentSerializer(draft, context={"request": request}).data
     data["section_overview"] = intake_service.section_overview(draft)
     data["outstanding_now"] = intake_service.outstanding_items(draft)
     data["edit_reason"] = draft.edit_reason
+    data["risk_action_tasks"] = intake_risk_tasks.task_rows(draft)
     # A draft cloned from the signed version on opening (autosave may touch it)
     # counts as edited only once its content differs from what was signed; until
     # then the screen shows the signed summary.
@@ -2197,6 +2224,24 @@ class ClientIntakeDraftView(APIView):
         return Response(_draft_payload(draft, request))
 
 
+class IntakeTaskAssigneesView(APIView):
+    """Named, branch-eligible assignees for follow-ups selected in an intake."""
+
+    @clinical_only()
+    def get(self, request, patient_id):
+        from . import intake_risk_tasks
+
+        patient = _patient(patient_id)
+        draft = intake_service.current_draft(patient)
+        if draft is None:
+            raise ValidationError({"detail": "Open the intake before assigning follow-up tasks."})
+        raw_actions = request.query_params.get("actions")
+        action_codes = raw_actions.split(",") if raw_actions is not None else None
+        return Response(
+            {"actions": intake_risk_tasks.assignment_options(draft, action_codes=action_codes)}
+        )
+
+
 class ClientIntakeSignView(APIView):
     @clinical_only()
     def post(self, request, patient_id):
@@ -2204,7 +2249,9 @@ class ClientIntakeSignView(APIView):
         draft = intake_service.current_draft(patient)
         if draft is None:
             raise ValidationError({"detail": "There is no draft to sign."})
-        draft = intake_service.sign_intake(draft, request.user, request.data.get("completeness"))
+        draft = intake_service.sign_intake(
+            draft, request.user, request.data.get("completeness"), request.data
+        )
         return Response(_draft_payload(draft, request))
 
 
