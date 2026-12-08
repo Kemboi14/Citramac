@@ -737,7 +737,12 @@ def outstanding_items(draft):
         missing.append("Section 5 Medication list — or tick ‘no current medication’")
     if patient.allergy_status == "UNKNOWN":
         missing.append("Section 6 Allergy status (or ‘no known allergies’)")
-    elif patient.allergy_records.filter(verification_status="UNCONFIRMED").exists():
+    elif (
+        patient.allergy_records.filter(verification_status="UNCONFIRMED")
+        .exclude(suspected=True)
+        .exists()
+    ):
+        # A suspected allergy is awaiting its own review task.
         missing.append("Section 6 Confirm the client-reported allergy record")
     mse = s.get("mse", {})
     if not (mental_state.recorded(mse, "mood") and mental_state.recorded(mse, "thought_content")):

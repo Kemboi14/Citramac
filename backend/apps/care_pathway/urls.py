@@ -791,6 +791,16 @@ urlpatterns = [
         name="care-allergy-verify",
     ),
     path(
+        "care/allergies/<uuid:pk>/refer/",
+        views.AllergyReferView.as_view(),
+        name="care-allergy-refer",
+    ),
+    path(
+        "care/clients/<uuid:patient_id>/allergy/reviewers/",
+        views.AllergyReviewersView.as_view(),
+        name="care-client-allergy-reviewers",
+    ),
+    path(
         "care/medication-history/<uuid:pk>/",
         views.MedicationHistoryEntryView.as_view(),
         name="care-medication-history-entry",

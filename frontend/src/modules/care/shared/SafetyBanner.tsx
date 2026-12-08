@@ -85,17 +85,20 @@ export function SafetyBanner({
 
   const allergyBox = {
     known: "border-[#e5372b] bg-priority-red-tint",
+    suspected: "border-priority-orange bg-priority-orange-tint",
     none: "border-priority-green bg-priority-green-tint",
     unknown:
       "border-priority-orange bg-[repeating-linear-gradient(135deg,var(--pri-orange-tint)_0_10px,var(--card)_10px_20px)]",
   }[allergy.state];
   const allergyTitle = {
     known: "Known allergies",
+    suspected: "Allergy suspected",
     none: "No known allergies",
     unknown: "Allergies unknown",
   }[allergy.state];
   const allergyTone = {
     known: "text-priority-red",
+    suspected: "text-priority-orange",
     none: "text-priority-green",
     unknown: "text-priority-orange",
   }[allergy.state];
@@ -135,9 +138,11 @@ export function SafetyBanner({
             ) : (
               <AlertTriangle className="h-3.5 w-3.5" />
             )}
-            {allergy.state === "known" && allergy.items.length > 0
-              ? `Allergies: ${allergy.items.map((item) => item.substance).join(", ")}`
-              : allergyTitle}
+            {allergy.state === "suspected" && allergy.items.length > 0
+              ? `Suspected: ${allergy.items.map((item) => item.substance).join(", ")}`
+              : allergy.state === "known" && allergy.items.length > 0
+                ? `Allergies: ${allergy.items.map((item) => item.substance).join(", ")}`
+                : allergyTitle}
           </span>
           {priority ? (
             <span
@@ -240,16 +245,18 @@ export function SafetyBanner({
                     chip: (
                       <span
                         title={
-                          item.verification_status === "UNCONFIRMED"
-                            ? `${item.substance} — client-reported, not yet confirmed by a clinician`
-                            : item.substance
+                          item.suspected
+                            ? `${item.substance} — suspected, awaiting a clinician's review`
+                            : item.verification_status === "UNCONFIRMED"
+                              ? `${item.substance} — client-reported, not yet confirmed by a clinician`
+                              : item.substance
                         }
                         className="inline-flex min-w-0 max-w-full items-center gap-1 rounded-lg border border-priority-red/40 bg-surface-card px-[9px] py-[3px] text-xs font-bold text-ink-900"
                       >
                         <span className="truncate">{item.substance}</span>
                         {item.verification_status === "UNCONFIRMED" && (
                           <span className="flex-none text-[10px] font-semibold text-ink-500">
-                            (reported)
+                            {item.suspected ? "(suspected)" : "(reported)"}
                           </span>
                         )}
                       </span>

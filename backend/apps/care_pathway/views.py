@@ -914,8 +914,14 @@ class CareTaskView(APIView):
             raise ValidationError(
                 {"status": "Use the psychiatric review inbox to start or complete this task."}
             )
-        from . import legal_status
+        from . import allergy_review, legal_status
 
+        if task.focus_type == allergy_review.FOCUS:
+            # Done by confirming, refuting or resolving the allergy, so the record
+            # and the review never disagree.
+            raise ValidationError(
+                {"status": "Confirm or refute the suspected allergy on the Allergies page."}
+            )
         if task.focus_type == legal_status.TASK_FOCUS:
             # Legal-status tasks are completed through Legal & consent, which
             # writes the LegalStatus event; a bare status change would skip it.
@@ -2285,10 +2291,10 @@ class ClientMedicationHistoryView(APIView):
         return Response(serializer.data, status=status.HTTP_201_CREATED)
 
 
-def _allergy_payload(patient):
+def _allergy_payload(patient, user=None):
     from . import allergies
 
-    return allergies.payload(patient)
+    return allergies.payload(patient, user)
 
 
 class ClientAllergyView(APIView):
@@ -2298,7 +2304,7 @@ class ClientAllergyView(APIView):
 
     @clinical_only()
     def get(self, request, patient_id):
-        return Response(_allergy_payload(_patient(patient_id)))
+        return Response(_allergy_payload(_patient(patient_id), request.user))
 
     @clinical_only()
     def post(self, request, patient_id):
@@ -2333,10 +2339,37 @@ class AllergyVerifyView(APIView):
         verdict = request.data.get("verification_status")
         if verdict not in ("CONFIRMED", "REFUTED"):
             raise ValidationError({"verification_status": "Use CONFIRMED or REFUTED."})
+        from . import allergy_review
+
+        allergy_review.require_reviewer(record, request.user)
         record.verification_status = verdict
         record.recorded_by = request.user
         record.save(update_fields=["verification_status", "recorded_by", "updated_at"])
-        return Response(_allergy_payload(record.patient))
+        allergy_review.close_reviews(record, request.user)
+        allergy_review.refresh_status(record.patient)
+        return Response(_allergy_payload(record.patient, request.user))
+
+
+class AllergyReferView(APIView):
+    """The reviewer of a suspected allergy isn't sure and refers the client on."""
+
+    @clinical_only()
+    def post(self, request, pk):
+        from . import allergy_review
+
+        record = get_object_or_404(AllergyRecord, pk=pk)
+        allergy_review.refer(record, request.user, request.data)
+        return Response(_allergy_payload(record.patient, request.user))
+
+
+class AllergyReviewersView(APIView):
+    """Named clinicians at the client's branch who can be given a suspected-allergy review."""
+
+    @clinical_only()
+    def get(self, request, patient_id):
+        from . import allergy_review
+
+        return Response({"people": allergy_review.reviewers(_patient(patient_id))})
 
 
 class MedicationHistoryEntryView(APIView):

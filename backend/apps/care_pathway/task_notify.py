@@ -61,6 +61,12 @@ def tasks_assigned(te, tasks, by, *, assignee_id=None, team=""):
 
 def intake_task_assigned(task, by):
     """Tell the named owner of an intake follow-up without exposing its detail."""
+    return quiet_task_assigned(task, by, title="Intake task assigned", module="Intake")
+
+
+def quiet_task_assigned(task, by, *, title, module):
+    """Tell a task's named owner it is theirs: the client and module, never the
+    action or any clinical detail (guide.md 2026-12-01)."""
     people = [user for user in recipients(task, assignee_id=task.assignee_id) if user.pk != by.pk]
     if not people:
         return 0
@@ -69,10 +75,10 @@ def intake_task_assigned(task, by):
     return notify(
         people,
         category=Notification.CATEGORY_CARE_TASK,
-        title="Intake task assigned",
+        title=title,
         body=f"Assigned to you by {user_display(by)}.",
         subject_label=task.patient.get_full_name(),
-        module="Intake",
+        module=module,
         dedupe_key=f"care-task:{task.pk}",
         organization_id=task.organization_id,
         link=task_link(task),

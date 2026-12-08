@@ -87,6 +87,8 @@ class Patient(TenantScopedModel):
     ALLERGY_STATUS_CHOICES = [
         ("NONE", "None"),
         ("ACTIVE_ALLERGIES", "Active Allergies"),
+        # Only clinician-suspected (unconfirmed) allergies are live (guide.md 2026-12-08).
+        ("SUSPECTED", "Suspected allergy"),
         ("UNKNOWN", "Unknown"),
     ]
     CARE_TYPE_CHOICES = [
@@ -572,6 +574,9 @@ class AllergyRecord(TenantScopedModel):
         max_length=12, choices=VERIFICATION_CHOICES, default="CONFIRMED"
     )
     source = models.CharField(max_length=12, choices=SOURCE_CHOICES, default="CLINICIAN")
+    # A clinician suspects it but nobody can confirm it (guide.md 2026-12-08): stays
+    # UNCONFIRMED, its review is a CareTask, and prescribing a match only warns.
+    suspected = models.BooleanField(default=False)
     # Existing records default to ALLERGY: they were all treated as hard stops before.
     allergy_type = models.CharField(max_length=12, choices=TYPE_CHOICES, default="ALLERGY")
     clinical_status = models.CharField(
