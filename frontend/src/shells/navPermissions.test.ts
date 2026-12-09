@@ -33,6 +33,7 @@ describe("clinical nav by permission", () => {
       "Pharmacy & medication",
       "Medication orders & review",
       "Stock & receiving",
+      "Controlled medicines",
       "Medicine ingredients",
     ]);
     expect(firstAllowedPath(navForPermissions(CLINICAL_NAV, held))).toBe("/clinical/pharmacy");
