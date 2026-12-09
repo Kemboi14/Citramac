@@ -753,6 +753,7 @@ def _grant_payload(grant):
         "reason": grant.reason,
         "reference": grant.reference,
         "duration_hours": grant.duration_hours,
+        "allow_changes": grant.allow_changes,
         "status": grant.display_status,
         "decided_by": _name(grant.decided_by),
         "decided_at": _iso(grant.decided_at),
@@ -807,13 +808,19 @@ class SupportGrantsView(APIView):
                 reason=reason,
                 reference=(data.get("reference") or "").strip(),
                 duration_hours=hours,
+                allow_changes=data.get("allow_changes") is True,
             )
             notify(
                 org_admins(organization.id),
                 category=Notification.CATEGORY_SYSTEM,
                 severity=Notification.SEVERITY_WARNING,
                 title="Platform support is requesting access to your clinical records",
-                body="Review the request and approve or decline it.",
+                body=(
+                    "Review the request and approve or decline it. It asks to make changes, "
+                    "not only to read."
+                    if grant.allow_changes
+                    else "Review the request and approve or decline it. It is read-only."
+                ),
                 dedupe_key=f"support-grant:{grant.id}:requested",
                 organization_id=organization.id,
                 link="/org-admin/support-access",
@@ -856,7 +863,34 @@ class SupportGrantDecisionView(APIView):
             raise ValidationError({"decision": "Choose APPROVE, DECLINE or REVOKE."})
         with platform_admin_context():
             grant.save()
+            _tell_requester(grant)
             return Response(_grant_payload(grant))
+
+
+_DECISION_TITLES = {
+    SupportAccessGrant.STATUS_APPROVED: "Your support access request was approved",
+    SupportAccessGrant.STATUS_DECLINED: "Your support access request was declined",
+    SupportAccessGrant.STATUS_REVOKED: "Your support access was revoked",
+}
+
+
+def _tell_requester(grant):
+    """In-app only: the facility's decision on the requester's own grant."""
+    body = f"{grant.organization.name}."
+    if grant.status == SupportAccessGrant.STATUS_APPROVED:
+        until = timezone.localtime(grant.expires_at)
+        body = f"{grant.organization.name}, until {until:%d %b %Y %H:%M}."
+    if grant.decision_note:
+        body += f" Note: {grant.decision_note}"
+    notify(
+        [grant.requested_by],
+        category=Notification.CATEGORY_SYSTEM,
+        severity=Notification.SEVERITY_INFO,
+        title=_DECISION_TITLES[grant.status],
+        body=body,
+        dedupe_key=f"support-grant:{grant.id}:{grant.status.lower()}",
+        link="/super-admin/support-access",
+    )
 
 
 # ── Tenant compliance profile & platform settings (legal opinion §4.3, §5, §6) ──

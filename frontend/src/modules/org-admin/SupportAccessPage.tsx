@@ -56,7 +56,7 @@ function PendingRequest({ grant, onDecided }: { grant: SupportGrant; onDecided: 
     if (!accessToken) return;
     const question =
       decision === "APPROVE"
-        ? `Approve ${grant.requested_by || grant.requested_by_email}'s access to your facility's clinical records for ${hours(grant.duration_hours)}? Access ends automatically when the time runs out, and you can revoke it sooner.`
+        ? `Approve ${grant.requested_by || grant.requested_by_email}'s ${grant.allow_changes ? "access to read and change" : "read-only access to"} your facility's clinical records for ${hours(grant.duration_hours)}? Access ends automatically when the time runs out, and you can revoke it sooner.`
         : `Decline this request from ${grant.requested_by || grant.requested_by_email}?`;
     if (!window.confirm(question)) return;
     setBusy(true);
@@ -102,6 +102,12 @@ function PendingRequest({ grant, onDecided }: { grant: SupportGrant; onDecided: 
             Duration requested
           </dt>
           <dd className="text-ink-900">{hours(grant.duration_hours)}</dd>
+        </div>
+        <div>
+          <dt className="text-[11px] font-semibold uppercase tracking-wide text-ink-500">Access</dt>
+          <dd className={grant.allow_changes ? "font-semibold text-status-amber" : "text-ink-900"}>
+            {grant.allow_changes ? "Read and make changes" : "Read-only"}
+          </dd>
         </div>
         <div>
           <dt className="text-[11px] font-semibold uppercase tracking-wide text-ink-500">
@@ -286,7 +292,12 @@ export function SupportAccessPage() {
                       )}
                     </td>
                     <td className={TD}>{grant.reference || "—"}</td>
-                    <td className={`${TD} whitespace-nowrap`}>{hours(grant.duration_hours)}</td>
+                    <td className={`${TD} whitespace-nowrap`}>
+                      {hours(grant.duration_hours)}
+                      <div className="text-xs text-ink-500">
+                        {grant.allow_changes ? "Can make changes" : "Read-only"}
+                      </div>
+                    </td>
                     <td className={`${TD} whitespace-nowrap font-mono text-xs`}>
                       {formatDateTime(grant.requested_at)}
                     </td>

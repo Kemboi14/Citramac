@@ -75,13 +75,14 @@ class ComplianceTestCase(APITestCase):
 
 
 class SupportAccessTests(ComplianceTestCase):
-    def _approved_grant(self):
+    def _approved_grant(self, allow_changes=False):
         response = self.client.post(
             reverse("support-grants"),
             {
                 "organization": str(self.org.id),
                 "reason": "Ticket 42: sync fault",
                 "duration_hours": 2,
+                "allow_changes": allow_changes,
             },
             format="json",
             **self.auth(self.platform),
@@ -151,6 +152,46 @@ class SupportAccessTests(ComplianceTestCase):
             reverse("patient-list"), **self.auth(self.platform, HTTP_X_SUPPORT_GRANT=grant_id)
         )
         self.assertEqual(response.status_code, 403)
+
+    def test_a_grant_is_read_only_unless_approved_for_changes(self):
+        read_only = self._approved_grant()
+        refused = self.client.post(
+            reverse("patient-list"),
+            {},
+            format="json",
+            **self.auth(self.platform, HTTP_X_SUPPORT_GRANT=read_only),
+        )
+        self.assertEqual(refused.status_code, 403)
+        self.assertIn("read-only", refused.data["error"]["message"])
+
+        changes = self._approved_grant(allow_changes=True)
+        allowed = self.client.post(
+            reverse("patient-list"),
+            {},
+            format="json",
+            **self.auth(self.platform, HTTP_X_SUPPORT_GRANT=changes),
+        )
+        self.assertNotEqual(allowed.status_code, 403, allowed.data)
+
+    def test_the_requester_is_told_the_decision(self):
+        from apps.notifications.models import Notification
+
+        self._approved_grant()
+        with platform_admin_context():
+            notice = Notification.objects.get(recipient=self.platform)
+        self.assertEqual(notice.title, "Your support access request was approved")
+        self.assertIn(self.org.name, notice.body)
+
+    def test_the_audit_row_names_the_access_level(self):
+        grant_id = self._approved_grant()
+        self.client.get(
+            reverse("patient-list"), **self.auth(self.platform, HTTP_X_SUPPORT_GRANT=grant_id)
+        )
+        with platform_admin_context():
+            entry = AuditLogEntry.objects.get(action=AuditLogEntry.ACTION_SUPPORT_ACCESS)
+        self.assertEqual(entry.field_diff["grant_access"]["new"], "read-only")
+        self.assertEqual(entry.service, "api")
+        self.assertTrue(entry.request_id)
 
     def test_another_staff_members_grant_cannot_be_borrowed(self):
         grant_id = self._approved_grant()
