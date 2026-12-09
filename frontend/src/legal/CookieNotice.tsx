@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Link, useLocation } from "react-router-dom";
-import { Cookie, X } from "lucide-react";
+import { ShieldCheck } from "lucide-react";
+import { BTN } from "../modules/care/shared/styles";
 
 export const COOKIE_NOTICE_KEY = "citramac.cookie-notice.dismissed";
 
@@ -35,27 +36,30 @@ export function CookieNotice() {
   return (
     <section
       role="region"
-      aria-label="Cookie notice"
-      className="fixed inset-x-0 bottom-0 z-50 flex justify-center px-4 pb-4"
+      aria-labelledby="cookie-notice-title"
+      className="fixed inset-x-3 bottom-3 z-50 sm:inset-x-auto sm:left-5 sm:bottom-5 sm:w-[22rem]"
     >
-      <div className="flex w-full max-w-2xl items-start gap-3 rounded-lg border border-surface-border bg-surface-card p-4 shadow-lg">
-        <Cookie className="mt-0.5 h-5 w-5 shrink-0 text-brand-green-dark" aria-hidden="true" />
-        <p className="flex-1 text-sm text-ink-700">
-          CITRAMAC uses only essential cookies and browser storage: to keep you signed in and to
-          remember interface choices such as dark mode. No tracking, analytics or advertising, and
-          nothing is shared with other sites.{" "}
-          <Link to="/cookies" className="font-medium text-brand-green-dark underline">
-            What we store
-          </Link>
+      <div className="rounded-xl border border-surface-border bg-surface-card p-4 shadow-xl">
+        <div className="flex items-center gap-2">
+          <ShieldCheck className="h-4 w-4 text-brand-green-dark" aria-hidden="true" />
+          <h2 id="cookie-notice-title" className="text-sm font-semibold text-ink-900">
+            Essential cookies only
+          </h2>
+        </div>
+        <p className="mt-1.5 text-[13px] leading-relaxed text-ink-700">
+          We use them to keep you signed in and remember your settings. No tracking or advertising.
         </p>
-        <button
-          type="button"
-          onClick={dismiss}
-          className="flex shrink-0 items-center gap-1 rounded-md bg-brand-green-dark px-3 py-1.5 text-sm font-semibold text-on-primary hover:bg-brand-green"
-        >
-          <X className="h-4 w-4" aria-hidden="true" />
-          OK
-        </button>
+        <div className="mt-3 flex items-center justify-between gap-3">
+          <Link
+            to="/cookies"
+            className="text-[13px] font-medium text-brand-green-dark underline-offset-2 hover:underline"
+          >
+            Cookie policy
+          </Link>
+          <button type="button" onClick={dismiss} className={BTN}>
+            Got it
+          </button>
+        </div>
       </div>
     </section>
   );

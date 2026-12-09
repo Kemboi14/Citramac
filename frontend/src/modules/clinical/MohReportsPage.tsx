@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { Link, useLocation } from "react-router-dom";
 import { useAuth } from "../../auth/useAuth";
 import { DocumentActions } from "../../components/DocumentActions";
 import { ApiError } from "../../lib/apiClient";
@@ -36,11 +37,22 @@ function lastMonth() {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
 }
 
+function monthLabel(month: string) {
+  const [year, m] = month.split("-").map(Number);
+  if (!year || !m) return month;
+  return new Date(year, m - 1, 1).toLocaleDateString("en-GB", { month: "long", year: "numeric" });
+}
+
 function message(err: unknown, fallback: string) {
   return err instanceof ApiError ? err.message : fallback;
 }
 
 const STATUS_TONE = { DRAFT: "neutral", VALIDATED: "info", SUBMITTED: "success" } as const;
+const NEXT_STEP = {
+  DRAFT: "Draft · validate next",
+  VALIDATED: "Validated · enter into KHIS",
+  SUBMITTED: "Submitted to KHIS",
+} as const;
 const GROUP_TABS: { key: MohGroup; label: string }[] = [
   { key: "B", label: "204B — 5 years and over" },
   { key: "A", label: "204A — under 5" },
@@ -73,6 +85,7 @@ export function MohReportsPage() {
   }, [accessToken]);
 
   const facility = settings?.branches.find((b) => b.branch_id === branch);
+  const inOrgAdmin = useLocation().pathname.startsWith("/org-admin");
 
   return (
     <div className="flex flex-col gap-5">
@@ -117,8 +130,15 @@ export function MohReportsPage() {
         )}
         {facility && facility.missing.length > 0 && (
           <Callout tone="warning" label="Facility details" className="mt-3">
-            Not yet entered for this branch: {facility.missing.join(", ")}. An Org Admin adds them
-            in Branches &amp; Departments. They print on every MOH form.
+            Not yet entered for this branch: {facility.missing.join(", ")}. They print on every MOH
+            form.{" "}
+            {inOrgAdmin ? (
+              <Link to="/org-admin/branches" className="font-medium underline">
+                Add them in Branches &amp; Departments
+              </Link>
+            ) : (
+              "An Org Admin adds them in Branches & Departments."
+            )}
           </Callout>
         )}
       </Card>
@@ -200,6 +220,7 @@ function Register204({ branch, month }: { branch: string; month: string }) {
     }
   };
 
+  const total = register?.rows.length ?? 0;
   const unmarked = register?.rows.filter((r) => !r.attendance).length ?? 0;
 
   return (
@@ -226,7 +247,13 @@ function Register204({ branch, month }: { branch: string; month: string }) {
         <ErrorNote>{error}</ErrorNote>
         {register && unmarked > 0 && (
           <Callout tone="warning" label="Not marked">
-            {unmarked} visit{unmarked === 1 ? "" : "s"} not yet marked New or Revisit.
+            {total - unmarked} of {total} visits marked. {unmarked} still need New or Revisit before
+            the MOH 705 is compiled.
+          </Callout>
+        )}
+        {register && total > 0 && unmarked === 0 && (
+          <Callout tone="success" label="Ready">
+            All {total} visits marked New or Revisit.
           </Callout>
         )}
         {register && (
@@ -426,6 +453,11 @@ function Summaries({ branch, month }: { branch: string; month: string }) {
   const [reason, setReason] = useState("");
   const [submittedOn, setSubmittedOn] = useState("");
   const [note, setNote] = useState("");
+  const openRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (open) openRef.current?.scrollIntoView?.({ behavior: "smooth", block: "start" });
+  }, [open?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const refresh = useCallback(
     () =>
@@ -484,18 +516,83 @@ function Summaries({ branch, month }: { branch: string; month: string }) {
 
   return (
     <div className="flex flex-col gap-5">
-      <Card title={`Compile for ${month}`}>
-        <div className="flex flex-col gap-3">
-          <Callout tone="info" label="Rows">
-            MOH&rsquo;s 705 tally lines have not been supplied, so diagnoses are listed by WHO
-            ICD-11 code. Counts are exact. Check them with the county health records officer before
-            entering them into KHIS. Compiling never changes a clinical record. Records corrected
-            later show here as &ldquo;differs from the records&rdquo;.
-          </Callout>
+      <Card title={`MOH 705 · ${monthLabel(month)}`}>
+        <div className="flex flex-col gap-4">
+          <ol className="grid gap-2 text-xs text-ink-600 sm:grid-cols-4">
+            {[
+              "Mark each visit New or Revisit in MOH 204",
+              "Compile the summary",
+              "Validate the figures",
+              "Enter into KHIS, then mark submitted",
+            ].map((step, index) => (
+              <li
+                key={step}
+                className="flex items-start gap-2 rounded-md border border-surface-border px-3 py-2"
+              >
+                <span className="font-semibold text-ink-900">{index + 1}</span>
+                {step}
+              </li>
+            ))}
+          </ol>
+
+          <div className="divide-y divide-surface-border rounded-lg border border-surface-border">
+            {(["MOH705B", "MOH705A"] as const).map((code) => {
+              const report = current(code);
+              return (
+                <div key={code} className="flex flex-wrap items-center gap-3 px-4 py-3">
+                  <div className="min-w-48 flex-1">
+                    <div className="text-sm font-semibold text-ink-900">
+                      {code.replace("MOH", "MOH ")}
+                    </div>
+                    <div className="text-xs text-ink-500">
+                      {code === "MOH705B" ? "5 years and over" : "Under 5"}
+                    </div>
+                  </div>
+                  {report ? (
+                    <StatusPill tone={STATUS_TONE[report.status]}>
+                      {NEXT_STEP[report.status]}
+                    </StatusPill>
+                  ) : (
+                    <StatusPill>Not compiled</StatusPill>
+                  )}
+                  <div className="flex gap-2">
+                    {report && (
+                      <button
+                        type="button"
+                        className={`${report.status === "SUBMITTED" ? BTN_GHOST : BTN} ${BTN_SM}`}
+                        onClick={() => void view(report.id)}
+                      >
+                        Open
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      className={`${report ? BTN_GHOST : BTN} ${BTN_SM}`}
+                      disabled={busy || (report?.status === "SUBMITTED" && !reason.trim())}
+                      onClick={() =>
+                        accessToken &&
+                        void act(() =>
+                          compileMohSummary(accessToken, {
+                            report_code: code,
+                            month,
+                            branch,
+                            amendment_reason: reason || undefined,
+                          }),
+                        )
+                      }
+                    >
+                      {report ? "Compile again" : "Compile"}
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+
           {needsReason && (
             <label className="flex flex-col gap-1.5">
               <span className={FIELD_LABEL}>
-                Reason for compiling again (a submitted report will be replaced)
+                Reason for compiling again (replaces a submitted report as an amendment)
               </span>
               <input
                 className={INPUT}
@@ -505,34 +602,16 @@ function Summaries({ branch, month }: { branch: string; month: string }) {
               />
             </label>
           )}
-          <div className="flex flex-wrap gap-2">
-            {(["MOH705B", "MOH705A"] as const).map((code) => (
-              <button
-                key={code}
-                type="button"
-                className={BTN}
-                disabled={busy}
-                onClick={() =>
-                  accessToken &&
-                  void act(() =>
-                    compileMohSummary(accessToken, {
-                      report_code: code,
-                      month,
-                      branch,
-                      amendment_reason: reason || undefined,
-                    }),
-                  )
-                }
-              >
-                {current(code) ? "Compile again" : "Compile"} {code.replace("MOH", "MOH ")}
-              </button>
-            ))}
-          </div>
+          <p className="text-xs text-ink-500">
+            MOH&rsquo;s 705 tally lines have not been supplied, so diagnoses are listed by WHO
+            ICD-11 code. Counts are exact; check them with the county health records officer before
+            entering them into KHIS. Compiling never changes a clinical record.
+          </p>
           <ErrorNote>{error}</ErrorNote>
         </div>
       </Card>
 
-      <Card title="Summaries" bodyClassName="p-0">
+      <Card title="All summaries for this branch" bodyClassName="p-0">
         <div className="overflow-x-auto">
           <table className={TABLE}>
             <thead>
@@ -586,103 +665,105 @@ function Summaries({ branch, month }: { branch: string; month: string }) {
       </Card>
 
       {open && (
-        <Card
-          title={`${open.report_title} · ${open.period_start.slice(0, 7)}`}
-          aside={
-            <DocumentActions
-              path={mohSummaryPrintPath(open.id)}
-              filename={`${open.report_code.toLowerCase()}-${open.period_start.slice(0, 7)}`}
-              label={open.report_title}
-              formats={["pdf", "xlsx", "csv"]}
-            />
-          }
-        >
-          <div className="flex flex-col gap-4">
-            <p className="text-xs text-ink-500">
-              Compiled {formatDateTime(open.compiled_at)} by {open.compiled_by_name}
-              {open.validated_at &&
-                ` · validated ${formatDateTime(open.validated_at)} by ${open.validated_by_name}`}
-              {open.submitted_on &&
-                ` · entered into KHIS ${formatDate(open.submitted_on)} (recorded by ${open.submitted_by_name})`}
-              {open.submission_note && ` · ${open.submission_note}`}
-            </p>
-            {open.amendment_reason && (
-              <Callout tone="info" label="Amendment">
-                {open.amendment_reason}
-              </Callout>
-            )}
-            {open.superseded_by_id && (
-              <Callout tone="warning" label="Replaced">
-                A newer summary for this month replaced this one.
-              </Callout>
-            )}
-            {open.differs_from_records && !open.superseded_by_id && (
-              <Callout tone="warning" label="Differs from the records">
-                Records for this month have changed since this summary was compiled. Compile it
-                again{open.status === "SUBMITTED" ? " as an amendment, with a reason," : ""} so the
-                figures match.
-              </Callout>
-            )}
-            {!open.superseded_by_id && open.status === "DRAFT" && (
-              <div>
-                <button
-                  type="button"
-                  className={BTN}
-                  disabled={busy}
-                  onClick={() =>
-                    accessToken && void act(() => validateMohSummary(accessToken, open.id))
-                  }
+        <div ref={openRef} className="scroll-mt-4">
+          <Card
+            title={`${open.report_title} · ${open.period_start.slice(0, 7)}`}
+            aside={
+              <DocumentActions
+                path={mohSummaryPrintPath(open.id)}
+                filename={`${open.report_code.toLowerCase()}-${open.period_start.slice(0, 7)}`}
+                label={open.report_title}
+                formats={["pdf", "xlsx", "csv"]}
+              />
+            }
+          >
+            <div className="flex flex-col gap-4">
+              <p className="text-xs text-ink-500">
+                Compiled {formatDateTime(open.compiled_at)} by {open.compiled_by_name}
+                {open.validated_at &&
+                  ` · validated ${formatDateTime(open.validated_at)} by ${open.validated_by_name}`}
+                {open.submitted_on &&
+                  ` · entered into KHIS ${formatDate(open.submitted_on)} (recorded by ${open.submitted_by_name})`}
+                {open.submission_note && ` · ${open.submission_note}`}
+              </p>
+              {open.amendment_reason && (
+                <Callout tone="info" label="Amendment">
+                  {open.amendment_reason}
+                </Callout>
+              )}
+              {open.superseded_by_id && (
+                <Callout tone="warning" label="Replaced">
+                  A newer summary for this month replaced this one.
+                </Callout>
+              )}
+              {open.differs_from_records && !open.superseded_by_id && (
+                <Callout tone="warning" label="Differs from the records">
+                  Records for this month have changed since this summary was compiled. Compile it
+                  again{open.status === "SUBMITTED" ? " as an amendment, with a reason," : ""} so
+                  the figures match.
+                </Callout>
+              )}
+              {!open.superseded_by_id && open.status === "DRAFT" && (
+                <div>
+                  <button
+                    type="button"
+                    className={BTN}
+                    disabled={busy}
+                    onClick={() =>
+                      accessToken && void act(() => validateMohSummary(accessToken, open.id))
+                    }
+                  >
+                    Validate — figures checked
+                  </button>
+                </div>
+              )}
+              {!open.superseded_by_id && open.status === "VALIDATED" && (
+                <form
+                  className="flex flex-wrap items-end gap-3"
+                  onSubmit={(event) => {
+                    event.preventDefault();
+                    if (accessToken)
+                      void act(() =>
+                        submitMohSummary(accessToken, open.id, {
+                          submitted_on: submittedOn,
+                          submission_note: note,
+                        }),
+                      );
+                  }}
                 >
-                  Validate — figures checked
-                </button>
+                  <label className="flex flex-col gap-1.5">
+                    <span className={FIELD_LABEL}>Entered into KHIS on</span>
+                    <input
+                      type="date"
+                      className={INPUT}
+                      value={submittedOn}
+                      onChange={(e) => setSubmittedOn(e.target.value)}
+                      required
+                    />
+                  </label>
+                  <label className="flex flex-col gap-1.5">
+                    <span className={FIELD_LABEL}>Note (optional)</span>
+                    <input
+                      className={INPUT}
+                      value={note}
+                      maxLength={255}
+                      onChange={(e) => setNote(e.target.value)}
+                    />
+                  </label>
+                  <button type="submit" className={BTN} disabled={busy}>
+                    Mark submitted
+                  </button>
+                </form>
+              )}
+              <p className="text-xs text-ink-500">{open.summary_data.definition_label}</p>
+              <div className="grid gap-5 lg:grid-cols-2">
+                {open.summary_data.sections.map((section) => (
+                  <CountSectionTable key={section.code} section={section} />
+                ))}
               </div>
-            )}
-            {!open.superseded_by_id && open.status === "VALIDATED" && (
-              <form
-                className="flex flex-wrap items-end gap-3"
-                onSubmit={(event) => {
-                  event.preventDefault();
-                  if (accessToken)
-                    void act(() =>
-                      submitMohSummary(accessToken, open.id, {
-                        submitted_on: submittedOn,
-                        submission_note: note,
-                      }),
-                    );
-                }}
-              >
-                <label className="flex flex-col gap-1.5">
-                  <span className={FIELD_LABEL}>Entered into KHIS on</span>
-                  <input
-                    type="date"
-                    className={INPUT}
-                    value={submittedOn}
-                    onChange={(e) => setSubmittedOn(e.target.value)}
-                    required
-                  />
-                </label>
-                <label className="flex flex-col gap-1.5">
-                  <span className={FIELD_LABEL}>Note (optional)</span>
-                  <input
-                    className={INPUT}
-                    value={note}
-                    maxLength={255}
-                    onChange={(e) => setNote(e.target.value)}
-                  />
-                </label>
-                <button type="submit" className={BTN} disabled={busy}>
-                  Mark submitted
-                </button>
-              </form>
-            )}
-            <p className="text-xs text-ink-500">{open.summary_data.definition_label}</p>
-            <div className="grid gap-5 lg:grid-cols-2">
-              {open.summary_data.sections.map((section) => (
-                <CountSectionTable key={section.code} section={section} />
-              ))}
             </div>
-          </div>
-        </Card>
+          </Card>
+        </div>
       )}
     </div>
   );

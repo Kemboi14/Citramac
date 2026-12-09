@@ -137,6 +137,10 @@ export const ORG_ADMIN_NAV: NavGroup[] = [
     ],
   },
   {
+    label: "Reports",
+    items: [{ label: "MOH Reports", to: "/org-admin/reports/moh", icon: FileBarChart }],
+  },
+  {
     label: "Governance",
     items: [
       { label: "Audit Log", to: "/org-admin/audit-log", icon: ClipboardList },

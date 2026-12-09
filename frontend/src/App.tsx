@@ -398,6 +398,7 @@ function App() {
               <Route path="clinical-assessments" element={<ClinicalAssessmentsPage />} />
               <Route path="pharmacy/stock" element={<PharmacyStockPage />} />
               <Route path="pharmacy/ingredients" element={<MedicineIngredientsPage />} />
+              <Route path="reports/moh" element={<MohReportsPage />} />
               <Route path="breach-incidents" element={<BreachIncidentsPage />} />
               <Route path="support-access" element={<SupportAccessPage />} />
               <Route path="data-protection" element={<DataProtectionPage />} />
