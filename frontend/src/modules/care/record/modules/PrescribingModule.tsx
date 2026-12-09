@@ -177,6 +177,8 @@ export function PrescribingModule({
     }
   }
 
+  const markedControlled = !!drug && !!state?.controlled_drugs?.includes(drug.code);
+
   async function place() {
     if (!accessToken || !drug || placing) return;
     setError(null);
@@ -506,10 +508,12 @@ export function PrescribingModule({
             <label className="flex items-center gap-2 text-[13px]">
               <input
                 type="checkbox"
-                checked={form.controlled}
+                checked={form.controlled || markedControlled}
+                disabled={markedControlled}
                 onChange={(e) => edit({ controlled: e.target.checked })}
               />{" "}
               Controlled drug (MAR asks for a witness)
+              {markedControlled && " — marked controlled by the pharmacy"}
             </label>
           </div>
           {missing.length > 0 && (

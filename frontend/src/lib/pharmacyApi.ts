@@ -170,7 +170,11 @@ export function receiveStock(
     lines: ReceiptLineInput[];
   },
 ) {
-  return apiRequest<StockReceipt>("/pharmacy/receipts/", { method: "POST", body, accessToken });
+  return apiRequest<StockReceipt | Held>("/pharmacy/receipts/", {
+    method: "POST",
+    body,
+    accessToken,
+  });
 }
 
 /** Reasons for an adjustment (apps/pharmacy StockAdjustment.REASON_CHOICES). */
@@ -218,7 +222,7 @@ export function adjustStock(
     client_request_id: string;
   },
 ) {
-  return apiRequest<StockAdjustment>("/pharmacy/adjustments/", {
+  return apiRequest<StockAdjustment | Held>("/pharmacy/adjustments/", {
     method: "POST",
     body,
     accessToken,
@@ -280,7 +284,11 @@ export function returnToSupplier(
     lines: { stock_item: string; quantity: number }[];
   },
 ) {
-  return apiRequest<SupplierReturn>("/pharmacy/returns/", { method: "POST", body, accessToken });
+  return apiRequest<SupplierReturn | Held>("/pharmacy/returns/", {
+    method: "POST",
+    body,
+    accessToken,
+  });
 }
 
 export interface StockTransfer {
@@ -322,7 +330,11 @@ export function transferStock(
     lines: { stock_item: string; quantity: number }[];
   },
 ) {
-  return apiRequest<StockTransfer>("/pharmacy/transfers/", { method: "POST", body, accessToken });
+  return apiRequest<StockTransfer | Held>("/pharmacy/transfers/", {
+    method: "POST",
+    body,
+    accessToken,
+  });
 }
 
 export interface StockTakeLine {
@@ -393,7 +405,7 @@ export function countStockTakeBatch(
 }
 
 export function finaliseStockTake(accessToken: string, id: string) {
-  return apiRequest<StockTake>(`/pharmacy/stock-takes/${id}/finalise/`, {
+  return apiRequest<StockTake | Held>(`/pharmacy/stock-takes/${id}/finalise/`, {
     method: "POST",
     body: {},
     accessToken,
@@ -503,4 +515,105 @@ export function setStockLevel(
     body,
     accessToken,
   });
+}
+
+// --- Controlled medicines (apps/pharmacy/controlled.py) ---
+
+export interface ControlledMedicine {
+  id: string;
+  drug: string;
+  drug_label: string;
+  note: string;
+  marked_by_name: string;
+  marked_at: string;
+}
+
+export interface ControlledCheck {
+  id: string;
+  kind: string;
+  kind_label: string;
+  store: string;
+  store_name: string;
+  summary: string;
+  status: "PENDING" | "CONFIRMED" | "DECLINED";
+  status_label: string;
+  requested_by: string | null;
+  requested_by_name: string;
+  requested_at: string;
+  decided_by_name: string;
+  decided_at: string | null;
+  decline_reason: string;
+  result_id: string;
+}
+
+/** A stock change with a controlled medicine on it: held (202) until a second person confirms. */
+export interface Held {
+  held: true;
+  check: ControlledCheck;
+}
+
+export function isHeld(x: unknown): x is Held {
+  return typeof x === "object" && x !== null && "held" in x;
+}
+
+export function listControlledMedicines(accessToken: string) {
+  return apiRequest<ControlledMedicine[]>("/pharmacy/controlled-medicines/", { accessToken });
+}
+
+export function markControlled(accessToken: string, drug: string, note: string) {
+  return apiRequest<ControlledMedicine>("/pharmacy/controlled-medicines/", {
+    method: "POST",
+    body: { drug, note },
+    accessToken,
+  });
+}
+
+export function unmarkControlled(accessToken: string, id: string, reason: string) {
+  return apiRequest<void>(`/pharmacy/controlled-medicines/${id}/remove/`, {
+    method: "POST",
+    body: { reason },
+    accessToken,
+  });
+}
+
+export function listControlledChecks(accessToken: string, status?: string) {
+  const q = status ? `?status=${status}` : "";
+  return apiRequest<Paginated<ControlledCheck>>(`/pharmacy/controlled-checks/${q}`, {
+    accessToken,
+  });
+}
+
+export function confirmControlledCheck(accessToken: string, id: string) {
+  return apiRequest<ControlledCheck>(`/pharmacy/controlled-checks/${id}/confirm/`, {
+    method: "POST",
+    body: {},
+    accessToken,
+  });
+}
+
+export function declineControlledCheck(accessToken: string, id: string, reason: string) {
+  return apiRequest<ControlledCheck>(`/pharmacy/controlled-checks/${id}/decline/`, {
+    method: "POST",
+    body: { reason },
+    accessToken,
+  });
+}
+
+export interface RegisterRow {
+  at: string | null;
+  type: string;
+  batch: string;
+  quantity: number;
+  balance: number;
+  by: string;
+  checked_by: string;
+  client_id: string | null;
+  client: string;
+}
+
+export function getControlledRegister(accessToken: string, store: string, drug: string) {
+  return apiRequest<{ store: string; drug: string; rows: RegisterRow[]; on_hand: number }>(
+    `/pharmacy/controlled-register/?store=${encodeURIComponent(store)}&drug=${encodeURIComponent(drug)}`,
+    { accessToken },
+  );
 }

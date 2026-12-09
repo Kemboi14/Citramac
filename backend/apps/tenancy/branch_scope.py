@@ -114,6 +114,7 @@ BRANCH_SCOPED = {
     "pharmacy.Store": ("branch",),
     "pharmacy.DrugStockItem": ("store__branch",),
     "pharmacy.StockLevel": ("store__branch",),
+    "pharmacy.ControlledStockCheck": ("store__branch",),
     "pharmacy.StockMovement": ("stock_item__store__branch",),
     "pharmacy.StockReceipt": ("store__branch",),
     "pharmacy.StockAdjustment": ("stock_item__store__branch",),

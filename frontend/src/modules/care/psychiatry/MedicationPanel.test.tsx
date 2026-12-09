@@ -58,6 +58,7 @@ const state: PrescribingState = {
   is_senior: true,
   frequencies: [],
   interval_frequencies: [],
+  controlled_drugs: [],
   max_course_days: 365,
   prescribers: [],
   payment: { cleared: true, basis: "SHA", label: "SHA cover verified", detail: "" },

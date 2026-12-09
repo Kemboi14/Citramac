@@ -7,11 +7,14 @@ import {
   startStockTake,
   type StockTake,
   type Store,
+  isHeld,
+  type Held,
 } from "../../lib/pharmacyApi";
 import { formatDate, formatDateTime } from "../care/shared/format";
 import { BTN, BTN_GHOST, BTN_SM, INPUT, TABLE, TD, TH } from "../care/shared/styles";
 import { Callout, Card, ErrorNote, Field } from "../care/shared/ui";
 import { errorText } from "../care/triage/helpers";
+import { HeldCallout } from "./PharmacyControlledPage";
 
 function signed(n: number) {
   return n > 0 ? `+${n}` : String(n);
@@ -37,6 +40,7 @@ export function StockTakeCard({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<StockTake | null>(null);
+  const [held, setHeld] = useState<Held | null>(null);
 
   async function start() {
     if (!accessToken) return;
@@ -57,6 +61,7 @@ export function StockTakeCard({
     <Card title={open ? `Stock-take in progress — ${store.name}` : "Stock-take"}>
       <div className="flex flex-col gap-3">
         <ErrorNote>{error}</ErrorNote>
+        {held && <HeldCallout held={held} />}
         {result?.result && (
           <Callout tone="success" role="status">
             Stock-take finalised: {result.result.corrected} batch(es) corrected,{" "}
@@ -79,7 +84,8 @@ export function StockTakeCard({
             take={open}
             onChanged={onChanged}
             onFinalised={(t) => {
-              setResult(t);
+              setHeld(isHeld(t) ? t : null);
+              setResult(isHeld(t) ? null : t);
               onChanged();
             }}
           />
@@ -126,7 +132,7 @@ function OpenStockTake({
 }: {
   take: StockTake;
   onChanged: () => void;
-  onFinalised: (t: StockTake) => void;
+  onFinalised: (t: StockTake | Held) => void;
 }) {
   const { accessToken } = useAuth();
   const [drafts, setDrafts] = useState<Map<string, string>>(() => new Map());

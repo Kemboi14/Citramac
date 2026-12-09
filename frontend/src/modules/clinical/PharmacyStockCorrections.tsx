@@ -12,11 +12,14 @@ import {
   type StockTransfer,
   type Store,
   type SupplierReturn,
+  isHeld,
+  type Held,
 } from "../../lib/pharmacyApi";
 import { formatDate, formatDateTime, newRequestId } from "../care/shared/format";
 import { BTN, BTN_GHOST, BTN_SM, INPUT, TABLE, TD, TH } from "../care/shared/styles";
 import { Callout, Card, ErrorNote, Field } from "../care/shared/ui";
 import { errorText } from "../care/triage/helpers";
+import { HeldCallout } from "./PharmacyControlledPage";
 import { daysUntil, todayLocal } from "./pharmacyDates";
 
 /**
@@ -39,7 +42,7 @@ export function AdjustBatchForm({
 }: {
   batch: StockItem;
   receipts: StockReceipt[];
-  onDone: (adjustment: StockAdjustment) => void;
+  onDone: (adjustment: StockAdjustment | Held) => void;
   onCancel: () => void;
 }) {
   const { accessToken } = useAuth();
@@ -258,6 +261,7 @@ export function ReturnToSupplierForm({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [done, setDone] = useState<SupplierReturn | null>(null);
+  const [held, setHeld] = useState<Held | null>(null);
 
   const available = stock.filter((b) => b.quantity_on_hand > 0);
   const byId = useMemo(() => new Map(stock.map((b) => [b.id, b])), [stock]);
@@ -312,7 +316,8 @@ export function ReturnToSupplierForm({
         client_request_id: requestId,
         lines: lines.map((l) => ({ stock_item: l.stock_item, quantity: Number(l.quantity) })),
       });
-      setDone(saved);
+      setHeld(isHeld(saved) ? saved : null);
+      setDone(isHeld(saved) ? null : saved);
       reset();
       setOpen(false);
       onReturned();
@@ -327,6 +332,7 @@ export function ReturnToSupplierForm({
   if (!open) {
     return (
       <div className="flex flex-col gap-3">
+        {held && <HeldCallout held={held} />}
         {done && (
           <Callout tone="success" role="status">
             Returned {done.lines.reduce((sum, l) => sum + l.quantity, 0)} unit(s) on{" "}
@@ -682,6 +688,7 @@ export function TransferForm({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [done, setDone] = useState<StockTransfer | null>(null);
+  const [held, setHeld] = useState<Held | null>(null);
 
   const destinations = stores.filter((s) => s.id !== store.id);
   // Expired batches are returned or destroyed, never moved.
@@ -730,7 +737,8 @@ export function TransferForm({
         client_request_id: requestId,
         lines: lines.map((l) => ({ stock_item: l.stock_item, quantity: Number(l.quantity) })),
       });
-      setDone(saved);
+      setHeld(isHeld(saved) ? saved : null);
+      setDone(isHeld(saved) ? null : saved);
       reset();
       setOpen(false);
       onTransferred();
@@ -745,6 +753,7 @@ export function TransferForm({
   if (!open) {
     return (
       <div className="flex flex-col gap-3">
+        {held && <HeldCallout held={held} />}
         {done && (
           <Callout tone="success" role="status">
             Transferred {done.lines.reduce((sum, l) => sum + l.quantity, 0)} unit(s) on{" "}

@@ -459,3 +459,87 @@ def ingredient_codes(drug, organization_id):
             organization_id=organization_id, product=drug, removed_at__isnull=True
         ).values_list("ingredient_id", flat=True)
     )
+
+
+class ControlledMedicine(TenantScopedModel):
+    """
+    A medicine the organisation treats as a controlled drug, marked by the
+    pharmacist or the Org Admin (apps.pharmacy.controlled). Kenya Core carries no
+    controlled-drug schedule, so this is the facility's own list. VERIFY: check
+    each against the national controlled-drug schedule. Every order for a marked
+    medicine is a controlled-drug order. A mark is removed with a reason, never
+    deleted. Inventory configuration, not patient data: no FHIR resource.
+    """
+
+    drug = models.ForeignKey(NationalDrugIndex, on_delete=models.PROTECT, related_name="+")
+    note = models.CharField(max_length=500, blank=True)
+    marked_by = models.ForeignKey(
+        "accounts.User", on_delete=models.SET_NULL, null=True, blank=True, related_name="+"
+    )
+    marked_at = models.DateTimeField(default=timezone.now)
+    removed_at = models.DateTimeField(null=True, blank=True)
+    removed_by = models.ForeignKey(
+        "accounts.User", on_delete=models.SET_NULL, null=True, blank=True, related_name="+"
+    )
+    removed_reason = models.CharField(max_length=500, blank=True)
+
+    class Meta(TenantScopedModel.Meta):
+        constraints = [
+            models.UniqueConstraint(
+                fields=["organization", "drug"],
+                condition=models.Q(removed_at__isnull=True),
+                name="one_live_controlled_mark_per_drug",
+            )
+        ]
+
+
+class ControlledStockCheck(TenantScopedModel):
+    """
+    A stock change that includes a controlled medicine, held until a second
+    person confirms it (apps.pharmacy.controlled). Confirming runs the same
+    service with the same payload, as the person who asked, so every check the
+    change normally gets is made then. A stock-take's corrections are confirmed
+    by an Org Admin. Never the person who asked. Not patient data.
+    """
+
+    KIND_RECEIPT = "receipt"
+    KIND_ADJUSTMENT = "adjustment"
+    KIND_RETURN = "return"
+    KIND_TRANSFER = "transfer"
+    KIND_STOCKTAKE = "stocktake"
+    KIND_CHOICES = [
+        (KIND_RECEIPT, "Delivery received"),
+        (KIND_ADJUSTMENT, "Stock adjustment"),
+        (KIND_RETURN, "Return to supplier"),
+        (KIND_TRANSFER, "Transfer between stores"),
+        (KIND_STOCKTAKE, "Stock-take corrections"),
+    ]
+    STATUS_PENDING = "PENDING"
+    STATUS_CONFIRMED = "CONFIRMED"
+    STATUS_DECLINED = "DECLINED"
+    STATUS_CHOICES = [
+        (STATUS_PENDING, "Waiting for a second check"),
+        (STATUS_CONFIRMED, "Confirmed"),
+        (STATUS_DECLINED, "Declined"),
+    ]
+
+    kind = models.CharField(max_length=12, choices=KIND_CHOICES)
+    store = models.ForeignKey(Store, on_delete=models.PROTECT, related_name="+")
+    payload = models.JSONField()
+    summary = models.CharField(max_length=500)
+    client_request_id = models.CharField(max_length=64, blank=True)
+    status = models.CharField(max_length=10, choices=STATUS_CHOICES, default=STATUS_PENDING)
+    requested_by = models.ForeignKey(
+        "accounts.User", on_delete=models.SET_NULL, null=True, related_name="+"
+    )
+    requested_at = models.DateTimeField(default=timezone.now)
+    decided_by = models.ForeignKey(
+        "accounts.User", on_delete=models.SET_NULL, null=True, blank=True, related_name="+"
+    )
+    decided_at = models.DateTimeField(null=True, blank=True)
+    decline_reason = models.CharField(max_length=500, blank=True)
+    # The receipt / adjustment / return / transfer / stock-take it produced.
+    result_id = models.CharField(max_length=64, blank=True)
+
+    class Meta(TenantScopedModel.Meta):
+        ordering = ["-requested_at"]
