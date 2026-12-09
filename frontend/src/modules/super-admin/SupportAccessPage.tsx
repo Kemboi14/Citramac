@@ -77,6 +77,7 @@ export function PlatformSupportAccessPage() {
   const [reason, setReason] = useState("");
   const [reference, setReference] = useState("");
   const [hours, setHours] = useState(String(DEFAULT_HOURS));
+  const [allowChanges, setAllowChanges] = useState(false);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const now = useNow(30_000);
   const { rows: grantRows, pager } = usePaged(grants ?? []);
@@ -132,8 +133,10 @@ export function PlatformSupportAccessPage() {
         reason: reason.trim(),
         reference: reference.trim() || undefined,
         duration_hours: duration,
+        allow_changes: allowChanges,
       });
       setOrganization("");
+      setAllowChanges(false);
       setReason("");
       setReference("");
       setHours(String(DEFAULT_HOURS));
@@ -186,6 +189,7 @@ export function PlatformSupportAccessPage() {
             </code>
             . Requests without it are refused.
           </li>
+          <li>A grant is read-only unless it was requested, and approved, to allow changes.</li>
           <li>
             A grant reaches only the facility that approved it, ends when it expires or the facility
             revokes it, and every request made under it is written to the audit log.
@@ -259,6 +263,20 @@ export function PlatformSupportAccessPage() {
               1 to {SUPPORT_GRANT_MAX_HOURS} hours.
             </span>
           </label>
+          <label className="flex items-start gap-2.5 self-end text-sm text-ink-700">
+            <input
+              type="checkbox"
+              className="mt-0.5 h-4 w-4 accent-brand-green"
+              checked={allowChanges}
+              onChange={(e) => setAllowChanges(e.target.checked)}
+            />
+            <span>
+              <span className="font-medium text-ink-900">Also allow changes to records</span>
+              <span className="block text-xs text-ink-500">
+                Access is read-only otherwise. The facility sees this before deciding.
+              </span>
+            </span>
+          </label>
         </div>
         {formError && (
           <p className="mt-4 rounded-sm bg-status-red-tint px-3 py-2 text-sm text-status-red">
@@ -316,7 +334,10 @@ export function PlatformSupportAccessPage() {
                   <td className="px-4 py-3 font-medium text-ink-900">{grant.organization_name}</td>
                   <td className="px-4 py-3 text-ink-700">
                     <div>{formatDateTime(grant.requested_at)}</div>
-                    <div className="text-xs text-ink-500">{grant.duration_hours}h requested</div>
+                    <div className="text-xs text-ink-500">
+                      {grant.duration_hours}h ·{" "}
+                      {grant.allow_changes ? "can make changes" : "read-only"}
+                    </div>
                   </td>
                   <td className="max-w-[260px] px-4 py-3 text-ink-700">
                     <div className="whitespace-pre-wrap">{grant.reason}</div>

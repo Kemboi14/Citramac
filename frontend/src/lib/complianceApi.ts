@@ -301,6 +301,8 @@ export interface SupportGrant {
   reason: string;
   reference: string;
   duration_hours: number;
+  /** Read-only unless true: changes need a grant approved for them. */
+  allow_changes: boolean;
   status: SupportGrantStatus;
   decided_by: string;
   decided_at: string | null;
@@ -318,7 +320,13 @@ export function listSupportGrants(accessToken: string) {
 
 export function requestSupportGrant(
   accessToken: string,
-  payload: { organization: string; reason: string; reference?: string; duration_hours: number },
+  payload: {
+    organization: string;
+    reason: string;
+    reference?: string;
+    duration_hours: number;
+    allow_changes: boolean;
+  },
 ) {
   return apiRequest<SupportGrant>("/compliance/support-grants/", {
     method: "POST",
