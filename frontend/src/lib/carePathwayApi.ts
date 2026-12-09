@@ -3220,6 +3220,8 @@ export interface PrescribingState {
   frequencies: string[];
   /** The depot frequencies, which need a first due date. */
   interval_frequencies: string[];
+  /** Medicines the pharmacy marked controlled: their orders are always controlled. */
+  controlled_drugs: string[];
   max_course_days: number;
   /** Prescribers who can be named as giving a telephone order. */
   prescribers: { id: string; name: string }[];

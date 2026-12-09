@@ -2925,3 +2925,36 @@ On the owner's selection of 2026-12-09 ("stock alerts"). `apps/pharmacy/stock_al
 
 Inventory, not patient data: no FHIR resource, no `EpisodeOfCare` hook. Reversibility: cheap —
 additive; no record changes.
+
+### 2026-12-09 (cont.) — controlled medicines: the facility's list, a second person on stock, a register
+
+On the owner's decisions of 2026-12-09 (pharmacist marks per medicine; second-person check on stock;
+Org Admin sign-off on stock-take corrections; a running register). `apps/pharmacy/controlled.py`,
+Pharmacy & medication → Controlled medicines (also in the Org Admin console).
+
+1. **Marked per medicine** (`ControlledMedicine`, `pharmacy 0012`, RLS) by `pharmacy.dispense`
+   holders or an Org Admin, with an optional note. A mark is removed with a reason, never deleted.
+   Kenya Core 1.0.0 carries no controlled-drug schedule, so this is the facility's own list.
+   **VERIFY** each medicine against the national controlled-drug schedule; no Act or schedule is
+   cited. Every order for a marked medicine is a controlled-drug order: the prescriber's tick is
+   set and locked (`interventions.place_order`), so the MAR witness (2026-11-30) and the
+   two-person dispense reversal (2026-12-03) follow from it. Orders placed earlier keep their flag.
+2. **Second-person check.** A delivery, adjustment, return or transfer with a marked medicine on it
+   is held (`ControlledStockCheck`, 202) and no stock moves. Another member of pharmacy staff,
+   never the person who asked, confirms it. That runs the same service with the same payload as the
+   person who asked, so every usual check (stock on hand, expiry, batch) is made again then.
+   Otherwise they decline it with a reason. A retry with the same `client_request_id` returns the
+   same check. The checkers are told in-app. The check names the medicines, not a client.
+3. **Stock-take corrections** to a marked medicine wait for an Org Admin other than the person who
+   finalised. Nothing is applied until then. This works even where one pharmacist runs the store.
+4. **Register** per medicine per store (GET `pharmacy/controlled-register/?store=&drug=`). It lists
+   every movement in order, with the running balance, who moved it and who checked it. Stock that
+   predates the ledger is shown as a first "balance before the ledger" row. A dispense names the
+   client, so the register is shown on screen or as Preview / PDF only, never a spreadsheet. Every
+   opening is a VIEW entry, plus one for each client named. Its layout is the facility's own.
+   **VERIFY** the prescribed format of a controlled-drug register before relying on it as the
+   statutory register.
+
+Inventory, not patient data: no FHIR resource, no `EpisodeOfCare` hook. Reversibility: cheap.
+The tables are additive and a held change never moved stock. A confirmed change is an ordinary
+movement, corrected by an ordinary adjustment.

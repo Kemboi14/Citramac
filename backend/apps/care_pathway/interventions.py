@@ -19,6 +19,7 @@ from django.utils import timezone
 from rest_framework.exceptions import PermissionDenied, ValidationError
 
 from apps.accounts.access import has_permission, users_with_permission
+from apps.pharmacy.controlled import controlled_ids
 
 from . import allergy_review, episode_scope
 from . import ews as ews_module
@@ -523,6 +524,8 @@ def prescribing_state(patient, user):
         "frequencies": FREQUENCIES,
         "interval_frequencies": list(INTERVAL_FREQUENCIES),
         "max_course_days": MAX_COURSE_DAYS,
+        # Medicines the pharmacy marked controlled: their orders are always controlled.
+        "controlled_drugs": sorted(controlled_ids(patient.organization_id)),
         # Who can be named as giving a telephone order (not yourself).
         "prescribers": [
             {"id": str(u.pk), "name": u.get_full_name() or u.email}
@@ -736,7 +739,9 @@ def place_order(patient, user, data):
         is_prn=is_prn,
         prn_max_per_24h=maximum,
         indication=indication,
-        controlled_drug=bool(data.get("controlled_drug")),
+        # A medicine the pharmacy marked controlled is always a controlled-drug order.
+        controlled_drug=bool(data.get("controlled_drug"))
+        or drug.pk in controlled_ids(patient.organization_id),
         order_type=order_type,
         authorised_by=authorised_by,
         cosigned_by=user if order_type == "PRESCRIPTION" else None,
