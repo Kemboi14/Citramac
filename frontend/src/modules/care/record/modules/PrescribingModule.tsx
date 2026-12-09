@@ -12,7 +12,7 @@ import {
 } from "../../../../lib/carePathwayApi";
 import { DRUG_KIND_SHORT, searchDrugIndex, type DrugIndexEntry } from "../../../../lib/pharmacyApi";
 import { EmergencyOverride, OrderPaymentStatus } from "../../shared/OrderPayment";
-import { formatDateTime } from "../../shared/format";
+import { formatDate, formatDateTime } from "../../shared/format";
 import {
   BTN,
   BTN_DANGER,
@@ -42,6 +42,10 @@ interface OrderForm {
   authorised_by: string;
   /** Optional quantity to dispense in total (R4 dispenseRequest.quantity). */
   quantity: string;
+  /** Optional course length in days; blank runs until stopped. */
+  days: string;
+  /** A depot (interval frequency): the date its first dose is due. */
+  first_due: string;
 }
 const EMPTY: OrderForm = {
   dose: "",
@@ -54,6 +58,8 @@ const EMPTY: OrderForm = {
   order_type: "PRESCRIPTION",
   authorised_by: "",
   quantity: "",
+  days: "",
+  first_due: "",
 };
 
 type OrderRow = PrescribingState["orders"][number];
@@ -134,6 +140,10 @@ export function PrescribingModule({
 
   // A PRN order is always as-needed (the server applies the same rule).
   const isPrn = form.is_prn || form.order_type === "PRN";
+  const isDepot = !isPrn && !!state?.interval_frequencies.includes(form.frequency);
+  const maxDays = state?.max_course_days ?? 365;
+  const isStat = !isPrn && form.frequency === "Stat (once)";
+  const days = Number(form.days);
   const missing = [
     form.order_type === "TELEPHONE" &&
       !form.authorised_by &&
@@ -147,6 +157,11 @@ export function PrescribingModule({
     form.quantity.trim() !== "" &&
       !(Number.isInteger(Number(form.quantity)) && Number(form.quantity) > 0) &&
       "a whole-number quantity to dispense (or leave it blank)",
+    !isStat &&
+      form.days.trim() !== "" &&
+      !(Number.isInteger(days) && days >= 1 && days <= maxDays) &&
+      `a course length of 1 to ${maxDays} days (or leave it blank)`,
+    isDepot && !form.first_due && "the date the first depot dose is due",
   ].filter(Boolean);
 
   async function runChecks() {
@@ -183,6 +198,8 @@ export function PrescribingModule({
           order_type: form.order_type,
           ...(form.order_type === "TELEPHONE" ? { authorised_by: form.authorised_by } : {}),
           ...(form.quantity.trim() ? { dispense_quantity: Number(form.quantity) } : {}),
+          ...(!isStat && form.days.trim() ? { duration_days: days } : {}),
+          ...(isDepot ? { first_due_on: form.first_due } : {}),
           ...(replacing ? { replaces: replacing.id } : {}),
         }),
       );
@@ -220,6 +237,8 @@ export function PrescribingModule({
       max: o.prn_max_per_24h ? String(o.prn_max_per_24h) : "",
       indication: o.indication,
       controlled: o.controlled_drug,
+      // A depot's new order starts where the old one's next dose falls.
+      first_due: o.next_due_on ?? "",
     });
     resetChecks();
   }
@@ -460,6 +479,30 @@ export function PrescribingModule({
               value={form.quantity}
               onChange={(e) => edit({ quantity: e.target.value })}
             />
+            {!isStat && (
+              <input
+                className={INPUT}
+                type="number"
+                min={1}
+                max={state.max_course_days}
+                aria-label="Course length in days (optional)"
+                placeholder="Course length, days (blank: until stopped)"
+                value={form.days}
+                onChange={(e) => edit({ days: e.target.value })}
+              />
+            )}
+            {isDepot && (
+              <label className="flex flex-col gap-1 text-[13px]">
+                <span>First dose due</span>
+                <input
+                  className={INPUT}
+                  type="date"
+                  aria-label="First dose due"
+                  value={form.first_due}
+                  onChange={(e) => edit({ first_due: e.target.value })}
+                />
+              </label>
+            )}
             <label className="flex items-center gap-2 text-[13px]">
               <input
                 type="checkbox"
@@ -590,6 +633,17 @@ export function PrescribingModule({
                         {" "}
                         <Tag>CD</Tag>
                       </>
+                    )}
+                    {o.next_due_on && (
+                      <span className="block text-[12px] text-ink-500">
+                        Next dose due {formatDate(o.next_due_on)}
+                      </span>
+                    )}
+                    {o.ends_at && (
+                      <span className="block text-[12px] text-ink-500">
+                        {o.status === "completed" ? "Course ended" : "Course ends"}{" "}
+                        {formatDateTime(o.ends_at)} ({o.duration_days} days)
+                      </span>
                     )}
                     {o.dispense_quantity !== null && (
                       <span className="block text-[12px] text-ink-500">

@@ -1,0 +1,78 @@
+{
+  "resourceType": "Bundle",
+  "id": "e5679bed-c4e7-4e41-9136-f817ba7b6ce5",
+  "type": "collection",
+  "entry": [
+    {
+      "fullUrl": "urn:uuid:e9a73634-dea2-42f2-a337-08db1dcd6947",
+      "resource": {
+        "resourceType": "Patient",
+        "id": "e9a73634-dea2-42f2-a337-08db1dcd6947",
+        "name": [
+          {
+            "family": "Kamau",
+            "given": [
+              "Peter"
+            ]
+          }
+        ],
+        "gender": "male",
+        "birthDate": "1987-03-14"
+      }
+    },
+    {
+      "fullUrl": "urn:uuid:33847bcc-1ad8-4ded-938b-abcd52f7ada1",
+      "resource": {
+        "resourceType": "MedicationRequest",
+        "id": "33847bcc-1ad8-4ded-938b-abcd52f7ada1",
+        "status": "active",
+        "intent": "order",
+        "medicationCodeableConcept": {
+          "coding": [
+            {
+              "system": "https://fhir.dha.go.ke/terminology/CodeSystem/generic-products-cs",
+              "version": "1.0.0",
+              "code": "GE11503",
+              "display": "Paliperidone Palmitate 156 mg Intramuscular Suspension"
+            }
+          ],
+          "text": "Paliperidone Palmitate 156 mg Intramuscular Suspension"
+        },
+        "subject": {
+          "reference": "urn:uuid:e9a73634-dea2-42f2-a337-08db1dcd6947"
+        },
+        "authoredOn": "2026-12-09T10:20:00+03:00",
+        "dosageInstruction": [
+          {
+            "text": "156 mg Intramuscular (IM) Every 4 weeks",
+            "timing": {
+              "repeat": {
+                "boundsPeriod": {
+                  "start": "2026-12-10"
+                },
+                "frequency": 1,
+                "period": 28,
+                "periodUnit": "d"
+              }
+            },
+            "route": {
+              "coding": [
+                {
+                  "system": "https://fhir.dha.go.ke/terminology/CodeSystem/route-of-administration-cs",
+                  "code": "RT10013",
+                  "display": "Intramuscular"
+                },
+                {
+                  "system": "urn:citramac:codesystem:medication-route",
+                  "code": "IM",
+                  "display": "Intramuscular (IM)"
+                }
+              ],
+              "text": "Intramuscular (IM)"
+            }
+          }
+        ]
+      }
+    }
+  ]
+}

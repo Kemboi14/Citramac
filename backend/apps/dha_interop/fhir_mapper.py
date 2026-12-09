@@ -158,6 +158,38 @@ def _medication_status_reason(item):
     return None
 
 
+UCUM = "http://unitsofmeasure.org"
+
+
+def _dosage_timing(item):
+    """R4 Dosage.timing for a course length and / or a depot interval: a depot
+    repeats once per `period` days from its first due date (boundsPeriod), and a
+    course runs `duration_days` (boundsDuration, or boundsPeriod.end when the
+    depot's start is also known). None when the order has neither."""
+    from fhir.resources.R4B.duration import Duration
+    from fhir.resources.R4B.period import Period
+    from fhir.resources.R4B.timing import Timing, TimingRepeat
+
+    from apps.care_pathway.interventions import interval_days
+
+    days = getattr(item, "duration_days", None)
+    first_due = getattr(item, "first_due_on", None)
+    interval = interval_days(item) if hasattr(item, "first_due_on") else None
+    if not days and not interval:
+        return None
+    repeat = {}
+    if interval:
+        repeat.update(frequency=1, period=interval, periodUnit="d")
+    if first_due:
+        ends = getattr(item, "ends_at", None)
+        repeat["boundsPeriod"] = Period(
+            start=first_due.isoformat(), end=ends.isoformat() if ends else None
+        )
+    elif days:
+        repeat["boundsDuration"] = Duration(value=days, unit="d", system=UCUM, code="d")
+    return Timing(repeat=TimingRepeat(**repeat))
+
+
 def build_medication_request_resource(item, patient_ref, prior_ref=None):
     # Kenya Core has no MedicationRequest profile: base R4, coded from its code
     # systems. A medicine with no national product is prescribed by ingredient;
@@ -189,6 +221,7 @@ def build_medication_request_resource(item, patient_ref, prior_ref=None):
                 # Kenya Core route-of-administration-cs beside the local code, when the
                 # stored route text is a known route (terminology/kenya_core_maps.py).
                 route=_dosage_route(item.route),
+                timing=_dosage_timing(item),
             )
         ],
         dispenseRequest=(
@@ -205,6 +238,7 @@ MEDICATION_STATUS_WORDS = {
     "on-hold": "held",
     "stopped": "stopped",
     "entered-in-error": "marked entered in error",
+    "completed": "course completed",
 }
 
 
@@ -215,6 +249,9 @@ def build_medication_status_provenance(change, target_ref):
     from fhir.resources.R4B.provenance import Provenance, ProvenanceAgent
 
     who = change.changed_by
+    if who is None and change.to_status == "completed":
+        # The system ended the course on the prescriber's authority: the length they set.
+        who = change.item.prescription.prescribed_by
     return Provenance(
         id=str(change.id),
         target=[Reference(reference=target_ref)],

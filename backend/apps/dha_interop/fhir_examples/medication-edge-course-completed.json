@@ -1,0 +1,109 @@
+{
+  "resourceType": "Bundle",
+  "id": "98bbd65f-424c-431c-85f2-e6ba11cc7273",
+  "type": "collection",
+  "entry": [
+    {
+      "fullUrl": "urn:uuid:7c3cbd09-6724-456b-90b8-bd7fa595012b",
+      "resource": {
+        "resourceType": "Patient",
+        "id": "7c3cbd09-6724-456b-90b8-bd7fa595012b",
+        "name": [
+          {
+            "family": "Achieng",
+            "given": [
+              "Mary"
+            ]
+          }
+        ],
+        "gender": "female",
+        "birthDate": "1994-05-02"
+      }
+    },
+    {
+      "fullUrl": "urn:uuid:a3faf7ec-bd39-4e60-b344-17ff8c1c6e37",
+      "resource": {
+        "resourceType": "MedicationRequest",
+        "id": "a3faf7ec-bd39-4e60-b344-17ff8c1c6e37",
+        "status": "completed",
+        "statusReason": {
+          "text": "Course complete"
+        },
+        "intent": "order",
+        "medicationCodeableConcept": {
+          "coding": [
+            {
+              "system": "https://fhir.dha.go.ke/terminology/CodeSystem/generic-products-cs",
+              "version": "1.0.0",
+              "code": "GE10410",
+              "display": "Fluoxetine 20 mg Oral Capsule"
+            }
+          ],
+          "text": "Fluoxetine 20 mg Oral Capsule"
+        },
+        "subject": {
+          "reference": "urn:uuid:7c3cbd09-6724-456b-90b8-bd7fa595012b"
+        },
+        "authoredOn": "2026-12-01T09:00:00+03:00",
+        "dosageInstruction": [
+          {
+            "text": "20 mg Oral Once daily",
+            "timing": {
+              "repeat": {
+                "boundsDuration": {
+                  "value": 7,
+                  "unit": "d",
+                  "system": "http://unitsofmeasure.org",
+                  "code": "d"
+                }
+              }
+            },
+            "route": {
+              "coding": [
+                {
+                  "system": "https://fhir.dha.go.ke/terminology/CodeSystem/route-of-administration-cs",
+                  "code": "RT10025",
+                  "display": "Oral"
+                },
+                {
+                  "system": "urn:citramac:codesystem:medication-route",
+                  "code": "ORAL",
+                  "display": "Oral"
+                }
+              ],
+              "text": "Oral"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "fullUrl": "urn:uuid:44c0dc5d-91db-42e1-ae0d-e01042bf1b95",
+      "resource": {
+        "resourceType": "Provenance",
+        "id": "44c0dc5d-91db-42e1-ae0d-e01042bf1b95",
+        "target": [
+          {
+            "reference": "urn:uuid:a3faf7ec-bd39-4e60-b344-17ff8c1c6e37"
+          }
+        ],
+        "recorded": "2026-12-08T09:00:00+03:00",
+        "activity": {
+          "text": "Medication order course completed"
+        },
+        "reason": [
+          {
+            "text": "Course complete"
+          }
+        ],
+        "agent": [
+          {
+            "who": {
+              "display": "Dr Achieng Otieno"
+            }
+          }
+        ]
+      }
+    }
+  ]
+}
