@@ -30,7 +30,9 @@ describe("clinical nav matching", () => {
     expect(topLevel.find((item) => item.label === "Laboratory")?.to).toBe("/clinical/lims");
     expect(group("Pharmacy & medication").children?.map((item) => item.label)).toEqual([
       "Medication orders & review",
+      "Depot injections due",
       "Stock & receiving",
+      "Controlled medicines",
       "Medicine ingredients",
       "Medication administration",
     ]);
@@ -82,6 +84,7 @@ describe("org admin nav", () => {
     const pharmacy = ORG_ADMIN_NAV.find((g) => g.label === "Pharmacy");
     expect(pharmacy?.items.map((item) => [item.label, item.to])).toEqual([
       ["Pharmacy Stock", "/org-admin/pharmacy/stock"],
+      ["Controlled Medicines", "/org-admin/pharmacy/controlled"],
       ["Medicine Ingredients", "/org-admin/pharmacy/ingredients"],
     ]);
   });
