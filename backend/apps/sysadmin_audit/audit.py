@@ -11,10 +11,31 @@ from .context import get_audit_context
 from .models import AuditLogEntry
 
 
-def write_event(organization_id, action, model, object_id, field_diff=None):
+def runtime_fields(context=None):
+    """session / environment / service, shared by every audit row writer."""
+    from django.conf import settings
+
+    context = context or get_audit_context()
+    return {
+        "session_id": context["session_id"],
+        "environment": settings.ENVIRONMENT_NAME,
+        "service": "api" if context["request_id"] else "background",
+    }
+
+
+def write_event(
+    organization_id,
+    action,
+    model,
+    object_id,
+    field_diff=None,
+    outcome=AuditLogEntry.OUTCOME_SUCCESS,
+):
     """Write an audit row for something that is not a single model instance."""
     context = get_audit_context()
     return AuditLogEntry.objects.create(
+        outcome=outcome,
+        **runtime_fields(context),
         organization_id=organization_id,
         branch_id=context["actor_branch_id"],
         actor_user_id=context["actor_user_id"],

@@ -33,7 +33,7 @@ class SuspectedAllergyTests(IntakeTestCase):
         with platform_admin_context():
             other = User.objects.create_user(
                 email=f"other-{uuid.uuid4().hex[:6]}@org.test",
-                password="Password123!",
+                password="Password123!",  # pragma: allowlist secret
                 organization=self.org,
                 is_active=True,
                 first_name="Other",
@@ -254,7 +254,7 @@ class SuspectedAllergyTests(IntakeTestCase):
             )
             other = User.objects.create_user(
                 email=f"cross-{uuid.uuid4().hex[:6]}@org.test",
-                password="Password123!",
+                password="Password123!",  # pragma: allowlist secret
                 organization=other_org,
                 is_active=True,
                 first_name="Cross",

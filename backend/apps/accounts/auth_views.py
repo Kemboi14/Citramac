@@ -178,8 +178,78 @@ def _otp_too_many():
     )
 
 
-def _log_auth_event(user, action, request, extra_object_id=None):
+_AUTH_OUTCOMES = {
+    AuditLogEntry.ACTION_LOGIN_FAILED: AuditLogEntry.OUTCOME_FAILURE,
+    AuditLogEntry.ACTION_DISCOVERY_FAILED: AuditLogEntry.OUTCOME_FAILURE,
+    AuditLogEntry.ACTION_MFA_FAILED: AuditLogEntry.OUTCOME_FAILURE,
+    AuditLogEntry.ACTION_ACCOUNT_LOCKED: AuditLogEntry.OUTCOME_DENIED,
+}
+
+
+def _log_otp_failure(otp, request, reason):
+    """MFA_FAILED for a wrong or expired code (never the code), and
+    ACCOUNT_LOCKED the moment the account reaches the daily cap."""
+    _log_auth_event(
+        otp.user,
+        AuditLogEntry.ACTION_MFA_FAILED,
+        request,
+        field_diff={
+            "reason": {"old": None, "new": reason},
+            "purpose": {"old": None, "new": otp.purpose},
+        },
+    )
+    if reason != "INCORRECT":
+        return
+    if _count_failure(_otp_failure_key(otp.user), 24 * 3600) == OTP_FAILURES_PER_DAY:
+        _log_auth_event(
+            otp.user,
+            AuditLogEntry.ACTION_ACCOUNT_LOCKED,
+            request,
+            field_diff={
+                "reason": {"old": None, "new": "MFA_FAILURES"},
+                "threshold": {"old": None, "new": OTP_FAILURES_PER_DAY},
+            },
+        )
+
+
+def _log_lockout(email, request, attempts, max_attempts):
+    """ACCOUNT_LOCKED when an email first goes over the limit, then once per
+    further refusal while locked (the general rate limit bounds how many)."""
+    with platform_admin_context():
+        user = User.all_objects.filter(email__iexact=email).first()
+    _log_auth_event(
+        user,
+        AuditLogEntry.ACTION_ACCOUNT_LOCKED,
+        request,
+        extra_object_id=email,
+        field_diff={
+            "reason": {"old": None, "new": "PASSWORD_FAILURES"},
+            "threshold": {"old": None, "new": max_attempts},
+            "state": {
+                "old": None,
+                "new": "LOCKED" if attempts == max_attempts + 1 else "REFUSED_WHILE_LOCKED",
+            },
+        },
+    )
+
+
+def _log_auth_event(
+    user,
+    action,
+    request,
+    extra_object_id=None,
+    field_diff=None,
+    outcome=None,
+):
+    """A sign-in event. Never a password, code or token in `field_diff`."""
+    from apps.sysadmin_audit.audit import runtime_fields
+
+    if outcome is None:
+        outcome = _AUTH_OUTCOMES.get(action, AuditLogEntry.OUTCOME_SUCCESS)
     AuditLogEntry.objects.create(
+        field_diff=field_diff or {},
+        outcome=outcome,
+        **runtime_fields(),
         organization_id=getattr(user, "organization_id", None) if user else None,
         branch_id=getattr(user, "primary_branch_id", None) if user else None,
         actor_user_id=user.pk if user else None,
@@ -518,12 +588,13 @@ class VerifyOtpView(APIView):
                 return _otp_too_many()
             result = otp.consume(data["otp"])
             if result == OneTimePassword.RESULT_EXPIRED:
+                _log_otp_failure(otp, request, "EXPIRED")
                 return _error(
                     "OTP_EXPIRED",
                     "This code has expired or is no longer valid. Request a new one.",
                 )
             if result == OneTimePassword.RESULT_INCORRECT:
-                _count_failure(_otp_failure_key(otp.user), 24 * 3600)
+                _log_otp_failure(otp, request, "INCORRECT")
                 return _error("OTP_INCORRECT", "Incorrect code.")
 
             if otp.purpose == OneTimePassword.PURPOSE_ACTIVATION:
@@ -645,7 +716,9 @@ class LoginView(APIView):
         # Each attempt is counted before the password is checked (and the
         # counters cleared on success), so guesses sent together can't all
         # pass a read of the counter before any of them is recorded.
-        if _count_failure(lockout_key, lockout_seconds) > max_attempts:
+        attempts = _count_failure(lockout_key, lockout_seconds)
+        if attempts > max_attempts:
+            _log_lockout(email, request, attempts, max_attempts)
             return _error(
                 "ACCOUNT_LOCKED",
                 "Too many failed attempts. Try again later or contact an admin.",
@@ -881,11 +954,12 @@ class LoginVerifyOtpView(APIView):
                 return _otp_too_many()
             result = otp.consume(data["otp"])
             if result == OneTimePassword.RESULT_EXPIRED:
+                _log_otp_failure(otp, request, "EXPIRED")
                 return _error(
                     "OTP_EXPIRED", "This code has expired. Log in again to get a new one."
                 )
             if result == OneTimePassword.RESULT_INCORRECT:
-                _count_failure(_otp_failure_key(otp.user), 24 * 3600)
+                _log_otp_failure(otp, request, "INCORRECT")
                 return _error("OTP_INCORRECT", "Incorrect code.")
 
             # Re-validate account/org state and the lockout counter, closing

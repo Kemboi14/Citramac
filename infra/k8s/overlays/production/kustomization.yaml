@@ -27,6 +27,7 @@ configMapGenerator:
     behavior: merge
     literals:
       - DJANGO_SETTINGS_MODULE=config.settings.production
+      - ENVIRONMENT_NAME=production
       - DJANGO_DEBUG=False
 
 patches:
