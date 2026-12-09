@@ -1,7 +1,9 @@
+import uuid
 from datetime import timedelta
 
 from rest_framework_simplejwt.tokens import RefreshToken
 
+from apps.sysadmin_audit.context import set_audit_session
 from apps.tenancy.context import platform_admin_context
 
 from .access import branches_for
@@ -90,6 +92,10 @@ def issue_tokens(user, remember=False):
     refresh = RefreshToken.for_user(user)
     refresh.set_exp(lifetime=timedelta(minutes=policy.session_timeout_minutes))
     apply_identity_claims(refresh, user)
+    # One id per sign-in: rotation keeps it and access tokens copy it, so the
+    # audit trail can group a session's actions without storing a token.
+    refresh["sid"] = uuid.uuid4().hex
+    set_audit_session(refresh["sid"])
     if remember:
         # Carried through every rotation, so RefreshView keeps the cookie
         # persistent for a "remember me" sign-in (it was dropped on the first

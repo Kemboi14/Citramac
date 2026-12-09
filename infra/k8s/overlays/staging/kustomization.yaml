@@ -27,6 +27,7 @@ configMapGenerator:
     behavior: merge
     literals:
       - DJANGO_SETTINGS_MODULE=config.settings.staging
+      - ENVIRONMENT_NAME=staging
       - DJANGO_DEBUG=False
 
 patches:

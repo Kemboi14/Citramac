@@ -16,6 +16,11 @@ def set_audit_request_meta(source_ip=None, request_id=None):
     _state.request_id = request_id
 
 
+def set_audit_session(session_id):
+    """The sign-in session (the `sid` claim, kept across token rotation)."""
+    _state.session_id = str(session_id or "")
+
+
 def set_audit_actor(user):
     _state.actor_user_id = str(user.pk) if user is not None else None
     _state.actor_role = _describe_role(user)
@@ -31,11 +36,19 @@ def get_audit_context():
         "actor_branch_id": getattr(_state, "actor_branch_id", None),
         "source_ip": getattr(_state, "source_ip", None),
         "request_id": getattr(_state, "request_id", ""),
+        "session_id": getattr(_state, "session_id", ""),
     }
 
 
 def clear_audit_context():
-    for attr in ("actor_user_id", "actor_role", "actor_branch_id", "source_ip", "request_id"):
+    for attr in (
+        "actor_user_id",
+        "actor_role",
+        "actor_branch_id",
+        "source_ip",
+        "request_id",
+        "session_id",
+    ):
         if hasattr(_state, attr):
             delattr(_state, attr)
 

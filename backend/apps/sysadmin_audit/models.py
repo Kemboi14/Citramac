@@ -66,6 +66,9 @@ class AuditLogEntry(models.Model):
     ACTION_CREDENTIAL_SUBMIT = "CREDENTIAL_SUBMIT"
     ACTION_CREDENTIAL_VERIFY = "CREDENTIAL_VERIFY"
     ACTION_CREDENTIAL_RETURN = "CREDENTIAL_RETURN"
+    ACTION_ACCOUNT_LOCKED = "ACCOUNT_LOCKED"
+    ACTION_MFA_FAILED = "MFA_FAILED"
+    ACTION_ACCESS_DENIED = "ACCESS_DENIED"
     ACTION_CHOICES = [
         (ACTION_CREATE, "Create"),
         (ACTION_UPDATE, "Update"),
@@ -88,6 +91,9 @@ class AuditLogEntry(models.Model):
         (ACTION_CREDENTIAL_SUBMIT, "Professional profile submitted"),
         (ACTION_CREDENTIAL_VERIFY, "Professional profile verified"),
         (ACTION_CREDENTIAL_RETURN, "Professional profile returned for changes"),
+        (ACTION_ACCOUNT_LOCKED, "Account locked"),
+        (ACTION_MFA_FAILED, "Sign-in code rejected"),
+        (ACTION_ACCESS_DENIED, "Access denied"),
     ]
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
@@ -102,12 +108,34 @@ class AuditLogEntry(models.Model):
     timestamp = models.DateTimeField(auto_now_add=True)
     source_ip = models.GenericIPAddressField(null=True, blank=True)
     request_id = models.CharField(max_length=64, blank=True)
+    # Sign-in session (JWT `sid` claim), never a token or a cookie value.
+    session_id = models.CharField(max_length=64, blank=True)
+    OUTCOME_SUCCESS = "SUCCESS"
+    OUTCOME_FAILURE = "FAILURE"
+    OUTCOME_DENIED = "DENIED"
+    OUTCOME_CHOICES = [
+        (OUTCOME_SUCCESS, "Success"),
+        (OUTCOME_FAILURE, "Failure"),
+        (OUTCOME_DENIED, "Denied"),
+    ]
+    # A row is written in the same transaction as what it records, so a
+    # change that rolled back leaves no row: anything not marked otherwise
+    # succeeded. Refusals and failed sign-ins say so.
+    outcome = models.CharField(
+        max_length=16, choices=OUTCOME_CHOICES, default=OUTCOME_SUCCESS, blank=True
+    )
+    environment = models.CharField(max_length=32, blank=True)
+    # "api" inside an HTTP request, "background" for Celery and commands.
+    service = models.CharField(max_length=32, blank=True)
 
     objects = AppendOnlyQuerySet.as_manager()
 
     class Meta:
         ordering = ["-timestamp"]
         verbose_name_plural = "audit log entries"
+        # Sealing reads by time range every 15 minutes, and the audit log
+        # pages list newest first; both scanned the whole table without it.
+        indexes = [models.Index(fields=["timestamp", "id"], name="audit_timestamp_id_idx")]
 
     def __str__(self):
         return f"{self.timestamp:%Y-%m-%d %H:%M:%S} {self.action} {self.model}:{self.object_id}"
@@ -119,3 +147,42 @@ class AuditLogEntry(models.Model):
 
     def delete(self, *args, **kwargs):
         raise PermissionError("AuditLogEntry rows are append-only and cannot be deleted.")
+
+
+class AuditSeal(models.Model):
+    """One link of the audit trail's tamper-evident chain (DHA gap G22).
+
+    Every 15 minutes the rows written in one period (`period_start`,
+    `period_end`] are hashed in order and sealed with a keyed HMAC that also
+    covers the previous seal. A row changed, removed or back-dated into a
+    sealed period no longer matches its seal; a seal removed or altered breaks
+    the chain. The key is not in the database, so someone holding only the
+    database cannot re-seal what they changed. Sealing runs behind the writes,
+    so it never holds a lock on the write path. Append-only, like the trail.
+    """
+
+    sealed_at = models.DateTimeField(auto_now_add=True)
+    period_start = models.DateTimeField(null=True, blank=True)  # None: from the first row
+    period_end = models.DateTimeField()
+    entry_count = models.PositiveIntegerField()
+    prev_seal_hash = models.CharField(max_length=64)
+    seal_hash = models.CharField(max_length=64)
+    # Which key sealed it (a short hash of the key), so a rotated key reads as
+    # "sealed under another key", not as tampering.
+    key_id = models.CharField(max_length=16)
+    # The row fields hashed; adding a column to the trail later doesn't break
+    # seals already made.
+    hash_version = models.PositiveSmallIntegerField(default=1)
+
+    objects = AppendOnlyQuerySet.as_manager()
+
+    class Meta:
+        ordering = ["period_end"]
+
+    def save(self, *args, **kwargs):
+        if self.pk and AuditSeal.objects.filter(pk=self.pk).exists():
+            raise PermissionError("AuditSeal rows are append-only and cannot be modified.")
+        super().save(*args, **kwargs)
+
+    def delete(self, *args, **kwargs):
+        raise PermissionError("AuditSeal rows are append-only and cannot be deleted.")

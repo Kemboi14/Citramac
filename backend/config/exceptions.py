@@ -108,6 +108,30 @@ def _friendly_message(exc, detail, code):
     return None
 
 
+def _log_access_denied(request):
+    """ACCESS_DENIED for every refused request (403): the route and method,
+    never the payload or query string. 401s are not logged here: an expired
+    access token is refused every 15 minutes in normal use, and failed
+    sign-ins are already LOGIN_FAILED."""
+    if request is None:
+        return
+    from apps.sysadmin_audit.audit import write_event
+    from apps.sysadmin_audit.models import AuditLogEntry
+    from apps.tenancy.context import get_current_organization_id
+
+    user = getattr(request, "user", None)
+    match = getattr(request, "resolver_match", None)
+    route = (match.view_name or match.route) if match else ""
+    write_event(
+        get_current_organization_id() or getattr(user, "organization_id", None),
+        AuditLogEntry.ACTION_ACCESS_DENIED,
+        "api.request",
+        route or "unresolved",
+        {"method": {"old": None, "new": request.method}, "route": {"old": None, "new": route}},
+        outcome=AuditLogEntry.OUTCOME_DENIED,
+    )
+
+
 def custom_exception_handler(exc, context):
     if isinstance(exc, (ProtectedError, RestrictedError)):
         # Clinical/financial foreign keys are PROTECT (never cascade-delete
@@ -119,6 +143,8 @@ def custom_exception_handler(exc, context):
             status.HTTP_409_CONFLICT,
         )
     response = drf_exception_handler(exc, context)
+    if response is not None and response.status_code == status.HTTP_403_FORBIDDEN:
+        _log_access_denied(context.get("request"))
     if response is None:
         # Not a DRF-recognized exception (e.g. an unhandled bug) — let
         # Django's own 500 handling deal with it, unchanged.

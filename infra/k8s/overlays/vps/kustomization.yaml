@@ -46,6 +46,8 @@ configMapGenerator:
     behavior: merge
     literals:
       - DJANGO_SETTINGS_MODULE=config.settings.production
+      # Stamped on every audit row (AuditLogEntry.environment).
+      - ENVIRONMENT_NAME=demo
       - DJANGO_DEBUG=False
       # Host nginx (TLS) → ingress-nginx → Django: two proxies append to
       # X-Forwarded-For (apps.sysadmin_audit.middleware.get_client_ip).

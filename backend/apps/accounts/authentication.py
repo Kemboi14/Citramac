@@ -2,7 +2,7 @@ from rest_framework.exceptions import AuthenticationFailed, PermissionDenied
 from rest_framework.permissions import SAFE_METHODS
 from rest_framework_simplejwt.authentication import JWTAuthentication
 
-from apps.sysadmin_audit.context import set_audit_actor
+from apps.sysadmin_audit.context import set_audit_actor, set_audit_session
 from apps.tenancy.context import platform_admin_context, set_branch_scope, set_tenant_context
 
 # Writes that stay allowed for a tenant whose subscription has EXPIRED.
@@ -136,6 +136,7 @@ class TenantAwareJWTAuthentication(JWTAuthentication):
                     )
                     set_branch_scope(scope, working)
             set_audit_actor(user)
+            set_audit_session(_token.get("sid"))
             if support_org is not None:
                 from apps.compliance.support_access import record_support_request
 

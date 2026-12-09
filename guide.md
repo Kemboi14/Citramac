@@ -2783,3 +2783,77 @@ read from hl7.fhir.r4.core 4.0.1, already mapped in the record copy), clinicalSt
 Patient. The review is a `Task` (code: the local `triage-action` `allergy_review`), focus the
 AllergyIntolerance, not emitted yet. Never sent to the SHR (2026-10-23). Reversibility: cheap.
 Additive; no signed record changes.
+
+### 2026-12-09 — DHA gap register: audit trail controls; the first attempt reverted
+
+On the owner's instruction (DHA Gap Register & Remediation Plan v1.1, 8 December 2026; "leave
+alone backup"; "revert, fix and continue"). Status per gap: `docs/security/DHA_GAP_TRACKER.md`.
+
+1. **Reverted.** Commits `ad637f2`, `95fd421` and `0c259be` were reverted (`2e5c204`) before any
+   deploy. CI was red, so neither server received them. Sign-in could not issue a token outside
+   production. Production would not start without ES256 keys no overlay provides.
+   `client_registry 0036` blanked `Patient.national_id` / `passport_number`, which registration,
+   the MHA forms, the subject-access export and the client report still read, while the
+   plaintext stayed in `PatientIdentifier`. Every audit outcome was PENDING, TOTP was never
+   checked at sign-in, and the idle timeout was extended by every background refresh.
+2. **Personal data in the trail (G21).** A client's and an emergency contact's ID numbers,
+   passport, phone, email and address, and `PatientIdentifier.value`, are kept only as a
+   fingerprint (`signals.MODEL_PII_FIELDS`). Every fingerprint is now a keyed HMAC-SHA256
+   (key derived from `SECRET_KEY`): a plain hash of an 8-digit ID is reversed by trying them all.
+   Rows written earlier keep what they hold.
+3. **Security events (G24–G26).** `ACCOUNT_LOCKED` (password limit first reached, then each
+   refusal while locked; the daily wrong-code cap), `MFA_FAILED` (wrong or expired code, never
+   the code) and `ACCESS_DENIED` (every 403: route and method only; a 401 is not logged, because
+   an expired access token is refused every 15 minutes in normal use).
+4. **Many-to-many changes (G27)** — roles, branches, role permissions and the other auto-created
+   many-to-many tables — log ADD / REMOVE / CLEAR with the ids.
+5. **Audit metadata (G28).** `session_id` (a `sid` claim minted at sign-in and kept across
+   rotation; never a token), `outcome` (SUCCESS / FAILURE / DENIED; earlier rows blank),
+   `environment` (`ENVIRONMENT_NAME`, set per overlay) and `service` (api / background). Sign-in
+   events now carry the request id (it was always empty). Migration `sysadmin_audit 0012`.
+6. **Tamper evidence (G22).** `AuditSeal` (`sysadmin_audit 0013`, append-only, trigger):
+   every 15 minutes the rows of the period since the last seal, up to one hour ago, are hashed
+   in order and sealed with HMAC-SHA256 over the previous seal. Each seal hash is also logged.
+   A daily check recomputes every seal and alerts platform admins in-app, by email and SMS.
+   The key is outside the database (`AUDIT_SEAL_KEY`, else derived from `SECRET_KEY`; old keys in
+   `AUDIT_SEAL_PREVIOUS_KEYS`). Nothing locks the write path. Limit: whoever holds both the
+   database and the key can re-seal; the logged hashes catch that once logs leave the server.
+   Symmetric primitives keep 128-bit strength against a quantum adversary.
+7. **Redis pinned (G43)** to `7.4.12` by digest. VERIFY: Redis 7.4's support window, and whether
+   to move to Redis 8 or Valkey.
+
+Open for the owner (detail in the tracker): G10 national-ID encryption design (§3 item 7); G12
+ES256 is not post-quantum and HS256 with a 256-bit key is, so ask DHA to accept HS256; G15 hybrid
+post-quantum TLS key exchange needs OpenSSL ≥ 3.5 on the servers; G17 TOTP policy; G18 idle
+timeout needs the frontend to refresh only on activity; G23 the migration credential is in the
+Secret every backend pod loads.
+
+Not clinical data capture; no FHIR change. Reversibility: cheap. Additive columns and a table;
+no record changes.
+
+### 2026-12-09 (cont.) — MOH reports in the Org Admin console; cookie notice; support access read-only by default
+
+On the owner's instructions the same day:
+
+1. **MOH reports** are also in the Org Admin console (Reports → MOH Reports,
+   `/org-admin/reports/moh`, the same page as the clinical workspace's). An Org Admin already held
+   `reports.moh.compile` but had no way to the page. The MOH 705 tab opens on the chosen month:
+   the four steps (mark MOH 204 → compile → validate → enter into KHIS), and each form's status
+   with its next action. Compiling a submitted month again waits for the amendment reason. The
+   MOH 204 register shows how many visits are marked. Presentation only; no FHIR or record change.
+2. **Cookie notice** is one short card ("Essential cookies only", a link to the cookie policy,
+   "Got it"). It stays a notice, not a consent prompt: everything CITRAMAC keeps in the browser is
+   essential or an interface choice. Adding any non-essential cookie needs a real opt-in first.
+3. **Support access** (`compliance.SupportAccessGrant`):
+   - A grant is **read-only** unless the request asked to make changes
+     (`allow_changes`, `compliance 0004`) and the facility approved it seeing that. A write under
+     a read-only grant is refused (403, and an ACCESS_DENIED entry). Grants approved before today
+     are read-only.
+   - The requester is told in-app when the facility approves, declines or revokes.
+   - Each request made under a grant is audited with its access level, session, request id,
+     environment and service.
+
+   Not built: a screen for platform staff to work under a grant (today each API request must carry
+   the `X-Support-Grant` header by hand).
+
+Reversibility: cheap. One added field; no record changes.

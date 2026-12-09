@@ -21,6 +21,7 @@ class AuditMiddleware:
 
     def __call__(self, request):
         request_id = str(uuid.uuid4())
+        request.request_id = request_id
         set_audit_request_meta(source_ip=get_client_ip(request), request_id=request_id)
 
         user = getattr(request, "user", None)
