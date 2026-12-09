@@ -96,6 +96,23 @@ class StoreViewSet(NoHardDeleteMixin, viewsets.ModelViewSet):
             raise ValidationError({"branch": "A store's branch can't be changed once it exists."})
         serializer.save()
 
+    @action(detail=True, methods=["get", "post"])
+    def levels(self, request, pk=None):
+        """GET: the store's minimum levels, low stock and expiring batches.
+        POST {drug, minimum}: set a medicine's minimum (pharmacy staff or Org Admin)."""
+        from apps.dha_interop.models import NationalDrugIndex
+
+        from . import stock_alerts
+
+        store = self.get_object()
+        if request.method == "POST":
+            _require_stock_manager(request.user)
+            drug = NationalDrugIndex.objects.filter(pk=request.data.get("drug") or "").first()
+            if drug is None:
+                raise ValidationError({"drug": "Choose the medicine from the drug index."})
+            stock_alerts.set_level(request.user, store, drug, request.data.get("minimum"))
+        return Response(stock_alerts.summary(store))
+
 
 class StockPagination(PageNumberPagination):
     # A store's whole stock list on one screen.

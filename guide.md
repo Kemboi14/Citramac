@@ -2905,3 +2905,23 @@ conformance step with the other medication examples). Not sent to the SHR (2026-
 
 Reversibility: cheap. Additive fields (`clinical_encounter 0017`, `ipd_ward 0016`). Orders placed
 earlier keep their text duration and have no end. No signed order or recorded dose changes.
+
+### 2026-12-09 (cont.) — pharmacy minimum levels, low stock and expiry alerts
+
+On the owner's selection of 2026-12-09 ("stock alerts"). `apps/pharmacy/stock_alerts.py`.
+
+1. **Minimum level** per medicine per store (`StockLevel`, `pharmacy 0011`, RLS, branch-scoped
+   through the store), set on Stock & receiving → Minimum levels by `pharmacy.dispense` holders or
+   an Org Admin (GET / POST `pharmacy/stores/<id>/levels/`). A medicine whose **in-date** stock is
+   at or below it is low; expired batches don't count, because they can't be dispensed. Changed in
+   place: configuration, every change in the audit trail.
+2. **Daily alert** (06:15, `pharmacy-stock-alerts`). Each store with a low medicine, an expired
+   batch still on hand, or a batch expiring within 90 days sends one alert, in-app, by email and by
+   SMS (2026-12-04), to its branch's `pharmacy.dispense` holders and the Org Admins. It names
+   medicines and counts only, never a client. The same list is sent once; it goes again only when
+   what is on it changes. Critical when a medicine is at zero or an expired batch is on hand.
+3. **Blind count kept.** While a stock-take is open, the levels card hides on-hand figures and the
+   low list, and no alert is sent until the stock-take closes.
+
+Inventory, not patient data: no FHIR resource, no `EpisodeOfCare` hook. Reversibility: cheap —
+additive; no record changes.
