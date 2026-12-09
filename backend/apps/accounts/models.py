@@ -252,11 +252,6 @@ class User(AbstractBaseUser):
     access_starts_at = models.DateTimeField(null=True, blank=True)
     access_ends_at = models.DateTimeField(null=True, blank=True)
 
-    # Encrypted TOTP secret and hashed recovery-code storage
-    totp_secret_encrypted = models.TextField(blank=True)
-    totp_enrolled_at = models.DateTimeField(null=True, blank=True)
-    mfa_recovery_codes = models.JSONField(default=list, blank=True)
-
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
