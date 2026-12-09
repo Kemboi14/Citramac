@@ -116,7 +116,7 @@ class SignInEventTests(APITestCase):
             org = Organization.objects.create(name="Org", slug="evt-org", facility_type="CLINIC")
             self.user = User.objects.create_user(
                 email="jane@evt.test",
-                password="Correct!Horse99",
+                password="Correct!Horse99",  # pragma: allowlist secret
                 organization=org,
                 is_active=True,
             )
@@ -203,7 +203,9 @@ class ManyToManyAuditTests(TestCase):
                 name="Org", slug="m2m-org", facility_type="CLINIC"
             )
             self.user = User.objects.create_user(
-                email="m2m@org.test", password="Correct!Horse99", organization=self.org
+                email="m2m@org.test",
+                password="Correct!Horse99",  # pragma: allowlist secret
+                organization=self.org,
             )
             self.role = Role.objects.create(organization=self.org, name="Custom role")
 
@@ -297,7 +299,10 @@ class AuditSealTests(TestCase):
         from apps.notifications.models import Notification
 
         with platform_admin_context():
-            User.objects.create_superuser(email="root@platform.test", password="Correct!Horse99")
+            User.objects.create_superuser(
+                email="root@platform.test",
+                password="Correct!Horse99",  # pragma: allowlist secret
+            )
         integrity.seal()
         self._entry_at(self.t0 + timedelta(seconds=30))
         from .tasks import verify_audit_trail
