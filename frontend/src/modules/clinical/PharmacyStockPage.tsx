@@ -23,6 +23,8 @@ import {
   type SupplierReturn,
   type StockTake,
   type StockTransfer,
+  isHeld,
+  type Held,
 } from "../../lib/pharmacyApi";
 import { formatDate, formatDateTime, newRequestId } from "../care/shared/format";
 import { BTN, BTN_GHOST, BTN_SM, INPUT, TABLE, TD, TH } from "../care/shared/styles";
@@ -36,6 +38,7 @@ import {
   TransferForm,
   TransfersCard,
 } from "./PharmacyStockCorrections";
+import { HeldCallout } from "./PharmacyControlledPage";
 import { StockLevelsCard } from "./PharmacyStockLevels";
 import { StockTakeCard } from "./PharmacyStockTake";
 import { daysUntil, todayLocal } from "./pharmacyDates";
@@ -98,7 +101,7 @@ export function PharmacyStockPage() {
   const [transfers, setTransfers] = useState<StockTransfer[]>([]);
   const [stockTakes, setStockTakes] = useState<StockTake[]>([]);
   const [adjustingId, setAdjustingId] = useState<string | null>(null);
-  const [adjusted, setAdjusted] = useState<StockAdjustment | null>(null);
+  const [adjusted, setAdjusted] = useState<StockAdjustment | Held | null>(null);
   const [showEmpty, setShowEmpty] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [loaded, setLoaded] = useState(0);
@@ -254,7 +257,8 @@ export function PharmacyStockPage() {
         />
       )}
 
-      {adjusted && !adjusting && (
+      {adjusted && !adjusting && isHeld(adjusted) && <HeldCallout held={adjusted} />}
+      {adjusted && !adjusting && !isHeld(adjusted) && (
         <Callout tone="success" role="status">
           {adjusted.reason_label}: {adjusted.quantity > 0 ? "+" : ""}
           {adjusted.quantity} on {adjusted.drug_name}, batch {adjusted.batch_number}.
@@ -426,6 +430,7 @@ function ReceiveStockForm({ store, onReceived }: { store: Store; onReceived: () 
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [done, setDone] = useState<StockReceipt | null>(null);
+  const [held, setHeld] = useState<Held | null>(null);
 
   const updateLine = (key: string, patch: Partial<LineDraft>) =>
     setLines((current) => current.map((l) => (l.key === key ? { ...l, ...patch } : l)));
@@ -490,7 +495,8 @@ function ReceiveStockForm({ store, onReceived }: { store: Store; onReceived: () 
           quantity: Number(l.quantity),
         })),
       });
-      setDone(receipt);
+      setHeld(isHeld(receipt) ? receipt : null);
+      setDone(isHeld(receipt) ? null : receipt);
       reset();
       setOpen(false);
       onReceived();
@@ -505,6 +511,7 @@ function ReceiveStockForm({ store, onReceived }: { store: Store; onReceived: () 
   if (!open) {
     return (
       <div className="flex flex-col gap-3">
+        {held && <HeldCallout held={held} />}
         {done && (
           <Callout tone="success" role="status">
             Received {done.lines.reduce((sum, l) => sum + l.quantity, 0)} unit(s) on{" "}

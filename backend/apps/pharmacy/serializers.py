@@ -1,6 +1,8 @@
 from rest_framework import serializers
 
 from .models import (
+    ControlledMedicine,
+    ControlledStockCheck,
     DispenseRecord,
     DrugStockItem,
     ProductIngredient,
@@ -478,3 +480,53 @@ class StockTakeSerializer(serializers.ModelSerializer):
             }
             for b in batches
         ]
+
+
+def _who(user):
+    return (user.get_full_name() or user.email) if user else ""
+
+
+class ControlledMedicineSerializer(serializers.ModelSerializer):
+    drug_label = serializers.CharField(source="drug.__str__", read_only=True)
+    marked_by_name = serializers.SerializerMethodField()
+
+    class Meta:
+        model = ControlledMedicine
+        fields = ["id", "drug", "drug_label", "note", "marked_by_name", "marked_at"]
+
+    def get_marked_by_name(self, obj):
+        return _who(obj.marked_by)
+
+
+class ControlledStockCheckSerializer(serializers.ModelSerializer):
+    kind_label = serializers.CharField(source="get_kind_display", read_only=True)
+    status_label = serializers.CharField(source="get_status_display", read_only=True)
+    store_name = serializers.CharField(source="store.name", read_only=True)
+    requested_by_name = serializers.SerializerMethodField()
+    decided_by_name = serializers.SerializerMethodField()
+
+    class Meta:
+        model = ControlledStockCheck
+        fields = [
+            "id",
+            "kind",
+            "kind_label",
+            "store",
+            "store_name",
+            "summary",
+            "status",
+            "status_label",
+            "requested_by",
+            "requested_by_name",
+            "requested_at",
+            "decided_by_name",
+            "decided_at",
+            "decline_reason",
+            "result_id",
+        ]
+
+    def get_requested_by_name(self, obj):
+        return _who(obj.requested_by)
+
+    def get_decided_by_name(self, obj):
+        return _who(obj.decided_by)

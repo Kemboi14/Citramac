@@ -134,6 +134,7 @@ export const ORG_ADMIN_NAV: NavGroup[] = [
     label: "Pharmacy",
     items: [
       { label: "Pharmacy Stock", to: "/org-admin/pharmacy/stock", icon: PackagePlus },
+      { label: "Controlled Medicines", to: "/org-admin/pharmacy/controlled", icon: ShieldCheck },
       { label: "Medicine Ingredients", to: "/org-admin/pharmacy/ingredients", icon: Layers },
     ],
   },
@@ -255,6 +256,12 @@ export const CLINICAL_NAV: NavGroup[] = [
             label: "Stock & receiving",
             to: "/clinical/pharmacy/stock",
             icon: PackagePlus,
+            permission: PHARMACY,
+          },
+          {
+            label: "Controlled medicines",
+            to: "/clinical/pharmacy/controlled",
+            icon: ShieldCheck,
             permission: PHARMACY,
           },
           {

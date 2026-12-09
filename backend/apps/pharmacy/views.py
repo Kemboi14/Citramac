@@ -14,10 +14,11 @@ from apps.billing.gate import BillingNotCleared, payment_required, require_clear
 from apps.retention.mixins import NoHardDeleteMixin
 from apps.sysadmin_audit.mixins import AuditedReadMixin
 
-from . import dispensing, stocktake
-from .adjustments import adjust_stock, return_to_supplier
+from . import controlled, dispensing, stocktake
 from .fefo import InsufficientStock
 from .models import (
+    ControlledMedicine,
+    ControlledStockCheck,
     DispenseRecord,
     DrugStockItem,
     ProductIngredient,
@@ -29,25 +30,21 @@ from .models import (
     Store,
     SupplierReturn,
 )
-from .receiving import receive_stock
 from .serializers import (
+    ControlledMedicineSerializer,
+    ControlledStockCheckSerializer,
     DispenseRecordSerializer,
     DrugStockItemSerializer,
     ProductIngredientSerializer,
-    StockAdjustmentInSerializer,
     StockAdjustmentSerializer,
     StockMovementSerializer,
-    StockReceiptInSerializer,
     StockReceiptSerializer,
     StockTakeLineSerializer,
     StockTakeSerializer,
-    StockTransferInSerializer,
     StockTransferSerializer,
     StoreSerializer,
-    SupplierReturnInSerializer,
     SupplierReturnSerializer,
 )
-from .transfers import transfer_stock
 
 
 def _require_stock_manager(user):
@@ -58,6 +55,19 @@ def _require_stock_manager(user):
     if user.is_superuser or has_permission(user, "pharmacy.dispense") or _has_org_admin_role(user):
         return
     raise PermissionDenied("Only pharmacy staff or an Org Admin can manage stores and stock.")
+
+
+def _held_response(check):
+    """202: the change waits for a second person (apps.pharmacy.controlled)."""
+    return Response(
+        {"held": True, "check": ControlledStockCheckSerializer(check).data},
+        status=status.HTTP_202_ACCEPTED,
+    )
+
+
+def _held(kind, request):
+    check = controlled.hold_if_controlled(kind, request)
+    return _held_response(check) if check is not None else None
 
 
 def _require_visible_branch(branch):
@@ -287,19 +297,10 @@ class StockReceiptViewSet(mixins.CreateModelMixin, viewsets.ReadOnlyModelViewSet
 
     def create(self, request, *args, **kwargs):
         _require_stock_manager(request.user)
-        data = StockReceiptInSerializer(data=request.data)
-        if not data.is_valid():
-            raise ValidationError(_flat_line_errors(data.errors))
-        values = dict(data.validated_data)
-        store = values.pop("store")
-        lines = values.pop("lines")
-        receipt, created = receive_stock(
-            store=store,
-            user=request.user,
-            organization=request.user.organization,
-            header=values,
-            lines=lines,
-        )
+        held = _held(controlled.K.KIND_RECEIPT, request)
+        if held:
+            return held
+        receipt, created = controlled.run(controlled.K.KIND_RECEIPT, request.data, request.user)
         receipt = self.get_queryset().get(pk=receipt.pk)
         return Response(
             StockReceiptSerializer(receipt).data,
@@ -327,15 +328,11 @@ class StockAdjustmentViewSet(mixins.CreateModelMixin, viewsets.ReadOnlyModelView
 
     def create(self, request, *args, **kwargs):
         _require_stock_manager(request.user)
-        data = StockAdjustmentInSerializer(data=request.data)
-        data.is_valid(raise_exception=True)
-        values = dict(data.validated_data)
-        stock_item = values.pop("stock_item")
-        adjustment, created = adjust_stock(
-            stock_item=stock_item,
-            user=request.user,
-            organization=request.user.organization,
-            values=values,
+        held = _held(controlled.K.KIND_ADJUSTMENT, request)
+        if held:
+            return held
+        adjustment, created = controlled.run(
+            controlled.K.KIND_ADJUSTMENT, request.data, request.user
         )
         adjustment = self.get_queryset().get(pk=adjustment.pk)
         return Response(
@@ -363,18 +360,11 @@ class SupplierReturnViewSet(mixins.CreateModelMixin, viewsets.ReadOnlyModelViewS
 
     def create(self, request, *args, **kwargs):
         _require_stock_manager(request.user)
-        data = SupplierReturnInSerializer(data=request.data)
-        if not data.is_valid():
-            raise ValidationError(_flat_line_errors(data.errors))
-        values = dict(data.validated_data)
-        store = values.pop("store")
-        lines = values.pop("lines")
-        supplier_return, created = return_to_supplier(
-            store=store,
-            user=request.user,
-            organization=request.user.organization,
-            header=values,
-            lines=lines,
+        held = _held(controlled.K.KIND_RETURN, request)
+        if held:
+            return held
+        supplier_return, created = controlled.run(
+            controlled.K.KIND_RETURN, request.data, request.user
         )
         supplier_return = self.get_queryset().get(pk=supplier_return.pk)
         return Response(
@@ -404,21 +394,10 @@ class StockTransferViewSet(mixins.CreateModelMixin, viewsets.ReadOnlyModelViewSe
 
     def create(self, request, *args, **kwargs):
         _require_stock_manager(request.user)
-        data = StockTransferInSerializer(data=request.data)
-        if not data.is_valid():
-            raise ValidationError(_flat_line_errors(data.errors))
-        values = dict(data.validated_data)
-        from_store = values.pop("from_store")
-        to_store = values.pop("to_store")
-        lines = values.pop("lines")
-        transfer, created = transfer_stock(
-            from_store=from_store,
-            to_store=to_store,
-            user=request.user,
-            organization=request.user.organization,
-            header=values,
-            lines=lines,
-        )
+        held = _held(controlled.K.KIND_TRANSFER, request)
+        if held:
+            return held
+        transfer, created = controlled.run(controlled.K.KIND_TRANSFER, request.data, request.user)
         transfer = self.get_queryset().get(pk=transfer.pk)
         return Response(
             StockTransferSerializer(transfer).data,
@@ -489,6 +468,9 @@ class StockTakeViewSet(viewsets.ReadOnlyModelViewSet):
     def finalise(self, request, pk=None):
         _require_stock_manager(request.user)
         stock_take = self.get_object()
+        check = controlled.hold_stocktake_if_controlled(stock_take, request.user)
+        if check is not None:
+            return _held_response(check)
         result = stocktake.finalise(stock_take=stock_take, user=request.user)
         data = StockTakeSerializer(self.get_queryset().get(pk=stock_take.pk)).data
         data["result"] = {
@@ -684,3 +666,154 @@ class DispenseRecordViewSet(AuditedReadMixin, NoHardDeleteMixin, viewsets.ModelV
         error, before the medicine left the pharmacy, goes back into its batch."""
         record = dispensing.reverse(request.user, self.get_object(), request.data.get("reason"))
         return Response(DispenseRecordSerializer(record).data)
+
+
+class ControlledMedicineViewSet(mixins.CreateModelMixin, viewsets.ReadOnlyModelViewSet):
+    """Medicines the organisation treats as controlled (apps.pharmacy.controlled).
+    GET (live marks), POST {drug, note} to mark, POST <id>/remove/ {reason}."""
+
+    serializer_class = ControlledMedicineSerializer
+    pagination_class = None
+
+    def get_queryset(self):
+        return ControlledMedicine.objects.filter(removed_at__isnull=True).select_related(
+            "drug", "marked_by"
+        )
+
+    def create(self, request, *args, **kwargs):
+        from apps.dha_interop.models import NationalDrugIndex
+
+        _require_stock_manager(request.user)
+        drug = NationalDrugIndex.objects.filter(pk=request.data.get("drug") or "").first()
+        if drug is None:
+            raise ValidationError({"drug": "Choose the medicine from the drug index."})
+        marked = controlled.mark(request.user, drug, str(request.data.get("note") or ""))
+        return Response(ControlledMedicineSerializer(marked).data, status=status.HTTP_201_CREATED)
+
+    @action(detail=True, methods=["post"])
+    def remove(self, request, pk=None):
+        _require_stock_manager(request.user)
+        controlled.unmark(request.user, self.get_object(), request.data.get("reason"))
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+class ControlledStockCheckViewSet(viewsets.ReadOnlyModelViewSet):
+    """Stock changes of controlled medicines waiting for (or given) a second check.
+    GET (?status=PENDING, ?store=), POST <id>/confirm/, POST <id>/decline/ {reason}."""
+
+    serializer_class = ControlledStockCheckSerializer
+
+    def get_queryset(self):
+        _require_stock_manager(self.request.user)
+        qs = ControlledStockCheck.objects.select_related("store", "requested_by", "decided_by")
+        for field in ("status", "store"):
+            value = self.request.query_params.get(field)
+            if value:
+                qs = qs.filter(**{field: value})
+        return qs
+
+    @action(detail=True, methods=["post"])
+    def confirm(self, request, pk=None):
+        check = controlled.confirm(self.get_object(), request.user)
+        return Response(ControlledStockCheckSerializer(check).data)
+
+    @action(detail=True, methods=["post"])
+    def decline(self, request, pk=None):
+        check = controlled.decline(self.get_object(), request.user, request.data.get("reason"))
+        return Response(ControlledStockCheckSerializer(check).data)
+
+
+class ControlledRegisterViewSet(viewsets.ViewSet):
+    """The running register of one controlled medicine in one store
+    (?store=&drug=). Names the client on a dispense, so it is on screen or a PDF
+    only, never a spreadsheet; every opening is audited, and every client named
+    is a VIEW entry."""
+
+    def _load(self, request):
+        from apps.client_registry.models import Patient
+        from apps.dha_interop.models import NationalDrugIndex
+        from apps.sysadmin_audit.audit import log_view, write_event
+        from apps.sysadmin_audit.models import AuditLogEntry
+
+        _require_stock_manager(request.user)
+        store = Store.objects.filter(pk=str(request.query_params.get("store") or "")).first()
+        drug = NationalDrugIndex.objects.filter(
+            pk=str(request.query_params.get("drug") or "")
+        ).first()
+        if store is None or drug is None:
+            raise ValidationError({"detail": "Choose a store and a medicine."})
+        if drug.pk not in controlled.controlled_ids(request.user.organization_id):
+            raise ValidationError({"drug": f"{drug} is not marked controlled."})
+        data, patients = controlled.register(store, drug)
+        write_event(
+            request.user.organization_id,
+            AuditLogEntry.ACTION_VIEW,
+            "pharmacy.controlledregister",
+            store.pk,
+            {"drug": drug.pk, "output": request.query_params.get("output") or "screen"},
+        )
+        for patient in Patient.objects.filter(pk__in=[p.pk for p in patients]):
+            log_view(patient)
+        return store, drug, data
+
+    def list(self, request):
+        store, drug, data = self._load(request)
+        return Response({"store": store.name, "drug": str(drug), **data})
+
+    @action(detail=False, methods=["get"], url_path="print", url_name="print")
+    def print_register(self, request):
+        from apps.care_pathway import facility_time
+        from apps.documents import printing, tabular
+
+        if tabular.wanted(request):
+            raise ValidationError(
+                {"output": "The register names clients: Preview or PDF only, no spreadsheet."}
+            )
+        store, drug, data = self._load(request)
+        as_at = facility_time.local_format(timezone.now(), "%d %b %Y %H:%M")
+        report = tabular.TabularReport(
+            title=f"Controlled medicine register — {drug}",
+            filename=printing.safe_filename("cd-register", str(drug), store.name),
+            about=[
+                ("Organisation", request.user.organization.name),
+                ("Store", store.name),
+                ("Medicine", str(drug)),
+                ("As at", as_at),
+            ],
+            sheets=[
+                tabular.Sheet(
+                    "Register",
+                    ["Date", "Entry", "Batch", "In / out", "Balance", "By", "Checked by", "Client"],
+                    [
+                        [
+                            facility_time.local_format(r["at"], "%d %b %Y %H:%M")
+                            if r["at"]
+                            else "",
+                            r["type"],
+                            r["batch"],
+                            r["quantity"],
+                            r["balance"],
+                            r["by"],
+                            r["checked_by"],
+                            r["client"],
+                        ]
+                        for r in data["rows"]
+                    ],
+                )
+            ],
+            notes=[
+                "The facility's own register layout, not a statutory form (VERIFY the "
+                "prescribed format). Balance is the store's stock of this medicine, all "
+                "batches."
+            ],
+        )
+        return tabular.render_pdf_table(
+            request,
+            report,
+            printing.letterhead(
+                request.user.organization,
+                store.branch or printing.default_branch(request.user.organization),
+            ),
+            meta=[("Store", store.name), ("Medicine", str(drug)), ("As at", as_at)],
+            end_meta=f"Balance as at {as_at}: {data['on_hand']}.",
+        )

@@ -202,6 +202,10 @@ const MedicineIngredientsPage = lazyNamed(
   () => import("./modules/clinical/MedicineIngredientsPage"),
   "MedicineIngredientsPage",
 );
+const PharmacyControlledPage = lazyNamed(
+  () => import("./modules/clinical/PharmacyControlledPage"),
+  "PharmacyControlledPage",
+);
 const PharmacyStockPage = lazyNamed(
   () => import("./modules/clinical/PharmacyStockPage"),
   "PharmacyStockPage",
@@ -398,6 +402,7 @@ function App() {
               <Route path="consent-wording" element={<ConsentWordingPage />} />
               <Route path="clinical-assessments" element={<ClinicalAssessmentsPage />} />
               <Route path="pharmacy/stock" element={<PharmacyStockPage />} />
+              <Route path="pharmacy/controlled" element={<PharmacyControlledPage />} />
               <Route path="pharmacy/ingredients" element={<MedicineIngredientsPage />} />
               <Route path="reports/moh" element={<MohReportsPage />} />
               <Route path="breach-incidents" element={<BreachIncidentsPage />} />
@@ -497,6 +502,7 @@ function App() {
             <Route path="pharmacy" element={<PharmacyPage />} />
             <Route path="pharmacy/depots" element={<DepotsDuePage />} />
             <Route path="pharmacy/stock" element={<PharmacyStockPage />} />
+            <Route path="pharmacy/controlled" element={<PharmacyControlledPage />} />
             <Route path="pharmacy/ingredients" element={<MedicineIngredientsPage />} />
             {/* One admission flow (legal status first): the old ADT screen redirects. */}
             <Route path="ipd" element={<Navigate to="/clinical/inpatient" replace />} />
