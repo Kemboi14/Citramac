@@ -16,7 +16,7 @@ services:
       retries: 10
 
   redis:
-    image: redis:7.4.5
+    image: redis:7
     restart: unless-stopped
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]

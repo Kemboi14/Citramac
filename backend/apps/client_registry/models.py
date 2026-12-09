@@ -156,11 +156,7 @@ class Patient(TenantScopedModel):
     disability_details = models.TextField("Disability / support needs", blank=True)
 
     national_id = models.CharField(max_length=32, blank=True)
-    national_id_encrypted = models.TextField(blank=True)
-    national_id_index = models.CharField(max_length=64, blank=True, db_index=True)
     passport_number = models.CharField(max_length=32, blank=True)
-    passport_number_encrypted = models.TextField(blank=True)
-    passport_number_index = models.CharField(max_length=64, blank=True, db_index=True)
 
     contact_phone = models.CharField(max_length=32, blank=True)
     contact_email = models.EmailField(blank=True)
@@ -342,8 +338,6 @@ class EmergencyContact(TenantScopedModel):
     # own National ID/Passport number — masked in the UI except for authorised
     # roles (LGL-DOC-06) — and free-text detail beside the coded relationship.
     id_number = models.CharField(max_length=64, blank=True)
-    id_number_encrypted = models.TextField(blank=True)
-    id_number_index = models.CharField(max_length=64, blank=True, db_index=True)
     relationship_detail = models.CharField(max_length=150, blank=True)
 
     def __str__(self):
@@ -801,7 +795,6 @@ class Attachment(TenantScopedModel):
         "accounts.User", on_delete=models.SET_NULL, null=True, blank=True, related_name="+"
     )
     uploaded_at = models.DateTimeField(default=timezone.now)
-    sha256 = models.CharField(max_length=64, blank=True, editable=False)
 
     class Meta(TenantScopedModel.Meta):
         ordering = ["-uploaded_at"]

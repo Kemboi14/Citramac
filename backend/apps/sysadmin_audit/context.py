@@ -11,15 +11,9 @@ import threading
 _state = threading.local()
 
 
-def set_audit_request_meta(source_ip=None, request_id=None, session_id=None, outcome=""):
+def set_audit_request_meta(source_ip=None, request_id=None):
     _state.source_ip = source_ip
     _state.request_id = request_id
-    _state.session_id = session_id or ""
-    _state.outcome = outcome
-    from django.conf import settings
-
-    _state.environment = getattr(settings, "ENVIRONMENT_NAME", "unspecified")
-    _state.service = "citramac-backend"
 
 
 def set_audit_actor(user):
@@ -37,25 +31,11 @@ def get_audit_context():
         "actor_branch_id": getattr(_state, "actor_branch_id", None),
         "source_ip": getattr(_state, "source_ip", None),
         "request_id": getattr(_state, "request_id", ""),
-        "session_id": getattr(_state, "session_id", ""),
-        "outcome": getattr(_state, "outcome", ""),
-        "environment": getattr(_state, "environment", ""),
-        "service": getattr(_state, "service", ""),
     }
 
 
 def clear_audit_context():
-    for attr in (
-        "actor_user_id",
-        "actor_role",
-        "actor_branch_id",
-        "source_ip",
-        "request_id",
-        "session_id",
-        "outcome",
-        "environment",
-        "service",
-    ):
+    for attr in ("actor_user_id", "actor_role", "actor_branch_id", "source_ip", "request_id"):
         if hasattr(_state, attr):
             delattr(_state, attr)
 

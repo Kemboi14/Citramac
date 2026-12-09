@@ -88,10 +88,7 @@ def issue_tokens(user, remember=False):
     policy = SecurityPolicy.get_solo()
 
     refresh = RefreshToken.for_user(user)
-    refresh.set_exp(lifetime=timedelta(hours=8))
-    refresh["session_start"] = str(int(refresh["iat"]))
-    refresh["absolute_exp"] = str(int(refresh["exp"]))
-    refresh["idle_exp"] = str(int(refresh["iat"]) + 15 * 60)
+    refresh.set_exp(lifetime=timedelta(minutes=policy.session_timeout_minutes))
     apply_identity_claims(refresh, user)
     if remember:
         # Carried through every rotation, so RefreshView keeps the cookie

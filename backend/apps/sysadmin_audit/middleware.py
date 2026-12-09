@@ -1,4 +1,3 @@
-import hashlib
 import uuid
 
 from .context import clear_audit_context, set_audit_actor, set_audit_request_meta
@@ -22,45 +21,16 @@ class AuditMiddleware:
 
     def __call__(self, request):
         request_id = str(uuid.uuid4())
-        request.request_id = request_id
-
-        from django.conf import settings
-
-        raw_session = (
-            request.COOKIES.get(getattr(settings, "SESSION_COOKIE_NAME", "sessionid"))
-            or request.COOKIES.get(getattr(settings, "REFRESH_COOKIE_NAME", "refresh_token"))
-            or request.COOKIES.get("refresh_token")
-            or ""
-        )
-        session_id = (
-            hashlib.sha256(raw_session.encode("utf-8")).hexdigest()[:32] if raw_session else ""
-        )
-        set_audit_request_meta(
-            source_ip=get_client_ip(request),
-            request_id=request_id,
-            session_id=session_id,
-            outcome="PENDING",
-        )
+        set_audit_request_meta(source_ip=get_client_ip(request), request_id=request_id)
 
         user = getattr(request, "user", None)
         if user is not None and user.is_authenticated:
             set_audit_actor(user)
 
-        response = None
         try:
             response = self.get_response(request)
             log_client_record_read(request, response)
         finally:
-            set_audit_request_meta(
-                source_ip=get_client_ip(request),
-                request_id=request_id,
-                session_id=session_id,
-                outcome=(
-                    "SUCCESS"
-                    if response is not None and 200 <= response.status_code < 400
-                    else "FAILURE"
-                ),
-            )
             clear_audit_context()
         response["X-Request-ID"] = request_id
         return response
