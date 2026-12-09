@@ -8,10 +8,10 @@ actually give "every write" coverage: they fire for saves from management
 commands, Celery tasks, and data migrations too, not just HTTP views.
 """
 
-import hashlib
+import hmac
 
 from django.conf import settings
-from django.db.models.signals import post_delete, post_save, pre_save
+from django.db.models.signals import m2m_changed, post_delete, post_save, pre_save
 
 from .audit import write_entry
 from .models import AuditLogEntry
@@ -85,10 +85,31 @@ MODEL_CONTENT_FIELDS = {
 }
 
 
+# Identifiers and contact details of a client or their emergency contact (DHA
+# gap register G21). Low-entropy values: a plain hash of an 8-digit ID number
+# is reversed by trying them all, so every fingerprint below is a keyed HMAC.
+MODEL_PII_FIELDS = {
+    "client_registry.patient": {
+        "national_id",
+        "passport_number",
+        "id_document_number",
+        "contact_phone",
+        "contact_email",
+        "address",
+    },
+    "client_registry.emergencycontact": {"id_number", "phone", "email", "address"},
+    "client_registry.patientidentifier": {"value"},
+}
+
+
 def _is_content(instance, name):
     return name in CLINICAL_CONTENT_FIELDS or name in MODEL_CONTENT_FIELDS.get(
         instance._meta.label_lower, ()
     )
+
+
+def _is_pii(instance, name):
+    return name in MODEL_PII_FIELDS.get(instance._meta.label_lower, ())
 
 
 def _is_fingerprinted(name):
@@ -112,13 +133,32 @@ def _local_app_labels():
     } - {"sysadmin_audit"}
 
 
-def _fingerprint(value):
+def _digest(value):
+    # Keyed, so a fingerprint can't be matched against a guessed value by
+    # anyone holding only the audit table (HMAC-SHA256 stays sound against a
+    # quantum adversary). A SECRET_KEY rotation changes later fingerprints;
+    # nothing compares fingerprints across one.
+    key = hmac.new(settings.SECRET_KEY.encode(), b"citramac:audit-fingerprint:v1", "sha256")
+    return hmac.new(key.digest(), str(value).encode(), "sha256").hexdigest()[:8]
+
+
+def _fingerprint(value, label="encrypted"):
     # Encrypted secrets (SMTP password, SMS keys, payer credentials) are never
     # copied into the audit trail, not even as ciphertext — only a short hash,
     # so the entry still shows *that* the secret changed.
     if not value:
         return value
-    return "[encrypted " + hashlib.sha256(str(value).encode()).hexdigest()[:8] + "]"
+    return f"[{label} {_digest(value)}]"
+
+
+def _redact(instance, name, value):
+    if _is_content(instance, name):
+        return _fingerprint(value, "clinical content")
+    if _is_pii(instance, name):
+        return _fingerprint(value, "personal data")
+    if _is_fingerprinted(name):
+        return _fingerprint(value)
+    return value
 
 
 def _serialize(instance, field_names=None):
@@ -129,15 +169,7 @@ def _serialize(instance, field_names=None):
             continue
         value = getattr(instance, name, None)
         value = str(value) if value is not None else None
-        if _is_content(instance, name):
-            value = (
-                "[clinical content " + hashlib.sha256(value.encode()).hexdigest()[:8] + "]"
-                if value
-                else value
-            )
-        elif _is_fingerprinted(name):
-            value = _fingerprint(value)
-        data[name] = value
+        data[name] = _redact(instance, name, value)
     return data
 
 
@@ -185,16 +217,43 @@ def _log_delete(sender, instance, **kwargs):
             continue
         value = getattr(instance, field.attname, None)
         value = str(value) if value is not None else None
-        if _is_content(instance, field.name):
-            value = (
-                "[clinical content " + hashlib.sha256(value.encode()).hexdigest()[:8] + "]"
-                if value
-                else value
-            )
-        elif _is_fingerprinted(field.name):
-            value = _fingerprint(value)
-        diff[field.name] = {"old": value, "new": None}
+        diff[field.name] = {"old": _redact(instance, field.name, value), "new": None}
     write_entry(instance, AuditLogEntry.ACTION_DELETE, diff)
+
+
+_M2M_OPERATIONS = {"post_add": "ADD", "post_remove": "REMOVE", "pre_clear": "CLEAR"}
+
+
+def _log_m2m(sender, instance, action, reverse, model, pk_set, **kwargs):
+    """A many-to-many change (a user's roles or branches, a role's
+    permissions, ...): which ids were added or removed, on which side. A clear
+    is logged before it happens so the removed ids are still known."""
+    operation = _M2M_OPERATIONS.get(action)
+    if operation is None:
+        return
+    if action == "pre_clear":
+        # No self-referencing many-to-many exists in our apps, so the owner
+        # and target columns are told apart by their model.
+        fks = [f for f in sender._meta.fields if f.related_model is not None]
+        owner = next(f for f in fks if isinstance(instance, f.related_model))
+        target = next(f for f in fks if f is not owner)
+        pk_set = set(
+            sender._base_manager.filter(**{owner.attname: instance.pk}).values_list(
+                target.attname, flat=True
+            )
+        )
+    if not pk_set:
+        return
+    write_entry(
+        instance,
+        AuditLogEntry.ACTION_UPDATE,
+        {
+            sender._meta.label_lower: {
+                "old": None,
+                "new": {"operation": operation, "ids": sorted(str(pk) for pk in pk_set)},
+            }
+        },
+    )
 
 
 def connect_audit_signals():
@@ -209,3 +268,7 @@ def connect_audit_signals():
         pre_save.connect(_capture_pre_save_snapshot, sender=model, weak=False)
         post_save.connect(_log_save, sender=model, weak=False)
         post_delete.connect(_log_delete, sender=model, weak=False)
+        for field in model._meta.local_many_to_many:
+            through = field.remote_field.through
+            if through._meta.auto_created:
+                m2m_changed.connect(_log_m2m, sender=through, weak=False)

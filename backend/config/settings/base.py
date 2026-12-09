@@ -306,6 +306,15 @@ CELERY_TASK_EAGER_PROPAGATES = CELERY_TASK_ALWAYS_EAGER
 CELERY_TASK_TIME_LIMIT = env.int("CELERY_TASK_TIME_LIMIT", default=1800)
 
 CELERY_BEAT_SCHEDULE = {
+    # Tamper evidence for the audit trail (apps.sysadmin_audit.integrity).
+    "seal-audit-trail": {
+        "task": "apps.sysadmin_audit.tasks.seal_audit_trail",
+        "schedule": crontab(minute="*/15"),
+    },
+    "verify-audit-trail-daily": {
+        "task": "apps.sysadmin_audit.tasks.verify_audit_trail",
+        "schedule": crontab(hour=2, minute=40),
+    },
     # Durable HIE outbox (guide.md §4): deliver queued / retry-due resources.
     "drain-hie-outbox": {
         "task": "apps.dha_interop.tasks.drain_hie_outbox",
@@ -724,6 +733,12 @@ LOGGING = {
 # third-party integrations.
 SENTRY_DSN = env("SENTRY_DSN", default="")
 SENTRY_ENVIRONMENT = env("SENTRY_ENVIRONMENT", default="development")
+# Audit trail seal key (apps.sysadmin_audit.integrity). Unset: derived from
+# SECRET_KEY. On rotation, list the old key in AUDIT_SEAL_PREVIOUS_KEYS.
+AUDIT_SEAL_KEY = env("AUDIT_SEAL_KEY", default="")
+AUDIT_SEAL_PREVIOUS_KEYS = env("AUDIT_SEAL_PREVIOUS_KEYS", default="")
+# Which deployment wrote an audit row (demo, live, staging, ...).
+ENVIRONMENT_NAME = env("ENVIRONMENT_NAME", default="development")
 SENTRY_RELEASE = env("SENTRY_RELEASE", default="") or None
 init_sentry(SENTRY_DSN, SENTRY_ENVIRONMENT, SENTRY_RELEASE)
 

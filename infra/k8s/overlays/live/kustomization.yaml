@@ -26,3 +26,10 @@ patches:
       - op: replace
         path: /spec/template/spec/containers/0/resources/limits/memory
         value: 1Gi
+
+# Stamped on every audit row (AuditLogEntry.environment); the vps base says demo.
+configMapGenerator:
+  - name: citramac-backend-config
+    behavior: merge
+    literals:
+      - ENVIRONMENT_NAME=live
