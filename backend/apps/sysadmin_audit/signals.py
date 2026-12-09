@@ -92,7 +92,7 @@ def _is_content(instance, name):
 
 
 def _is_fingerprinted(name):
-    return name.endswith("_encrypted") or name in FINGERPRINTED_FIELDS
+    return name.endswith("_encrypted") or name in FINGERPRINTED_FIELDS or name in PII_FIELDS
 
 
 _PRE_SAVE_SNAPSHOTS = {}
@@ -209,3 +209,19 @@ def connect_audit_signals():
         pre_save.connect(_capture_pre_save_snapshot, sender=model, weak=False)
         post_save.connect(_log_save, sender=model, weak=False)
         post_delete.connect(_log_delete, sender=model, weak=False)
+
+
+PII_FIELDS = {
+    "national_id",
+    "passport_number",
+    "id_document_number",
+    "id_number",
+    "guardian_id_number",
+    "contact_phone",
+    "phone",
+    "contact_email",
+    "email",
+    "address",
+    "emergency_phone",
+    "emergency_email",
+}

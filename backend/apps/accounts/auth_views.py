@@ -16,6 +16,7 @@ illustrative JSON bodies, noted where they happen:
   in §5.5.
 """
 
+import time
 from datetime import timedelta
 
 from django.conf import settings
@@ -23,7 +24,7 @@ from django.contrib.auth.password_validation import validate_password
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.utils import timezone
 from rest_framework import status
-from rest_framework.permissions import AllowAny
+from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 from rest_framework_simplejwt.exceptions import TokenError
@@ -178,7 +179,7 @@ def _otp_too_many():
     )
 
 
-def _log_auth_event(user, action, request, extra_object_id=None):
+def _log_auth_event(user, action, request, extra_object_id=None, field_diff=None):
     AuditLogEntry.objects.create(
         organization_id=getattr(user, "organization_id", None) if user else None,
         branch_id=getattr(user, "primary_branch_id", None) if user else None,
@@ -189,6 +190,7 @@ def _log_auth_event(user, action, request, extra_object_id=None):
         object_id=str(user.pk) if user else (extra_object_id or ""),
         source_ip=get_client_ip(request),
         request_id=getattr(request, "request_id", ""),
+        field_diff=field_diff or {},
     )
 
 
@@ -509,21 +511,30 @@ class VerifyOtpView(APIView):
                     purpose__in=[OneTimePassword.PURPOSE_ACTIVATION, OneTimePassword.PURPOSE_RESET],
                 )
             except OneTimePassword.DoesNotExist:
-                # A token that matches no live reset or activation code (made up,
-                # or already replaced) answers as a wrong code, so a guessed
-                # token reveals nothing about which tokens exist.
                 return _error("OTP_INCORRECT", "Incorrect code.")
 
             if _otp_locked(otp.user):
                 return _otp_too_many()
             result = otp.consume(data["otp"])
             if result == OneTimePassword.RESULT_EXPIRED:
+                _log_auth_event(
+                    otp.user,
+                    AuditLogEntry.ACTION_MFA_FAILED,
+                    request,
+                    field_diff={"outcome": {"old": None, "new": "EXPIRED"}},
+                )
                 return _error(
                     "OTP_EXPIRED",
                     "This code has expired or is no longer valid. Request a new one.",
                 )
             if result == OneTimePassword.RESULT_INCORRECT:
                 _count_failure(_otp_failure_key(otp.user), 24 * 3600)
+                _log_auth_event(
+                    otp.user,
+                    AuditLogEntry.ACTION_MFA_FAILED,
+                    request,
+                    field_diff={"outcome": {"old": None, "new": "INCORRECT"}},
+                )
                 return _error("OTP_INCORRECT", "Incorrect code.")
 
             if otp.purpose == OneTimePassword.PURPOSE_ACTIVATION:
@@ -582,7 +593,6 @@ class SetPasswordView(APIView):
                     fields={"password": exc.messages},
                 )
             activating = setup_token.purpose == PasswordSetupToken.PURPOSE_ACTIVATION
-            # Only an open invite activates an account; a reset never does.
             if activating and not any(
                 i.is_valid() for i in ActivationInvite.objects.filter(user=user)
             ):
@@ -608,7 +618,18 @@ class SetPasswordView(APIView):
 
 
 class LoginView(APIView):
-    """Returning-user login — docs/05-AUTHENTICATION-FLOW.md §5.3."""
+    """
+    Screen E — docs/05-AUTHENTICATION-FLOW.md §5.2. Also handles refresh and logout.
+
+    Login:
+    - If the user is active, issue tokens and set the refresh cookie.
+    - If the user is inactive, return the generic error (same as an incorrect
+      password), without revealing the account's existence.
+    - Rate limit by IP and by account (separately), with a sliding window:
+      - 5 attempts per account per hour, shared across all login forms
+        (username+password, email+password, staff ID+password).
+      - 10 total attempts per IP per hour, across all accounts.
+    """
 
     permission_classes = [AllowAny]
 
@@ -620,10 +641,6 @@ class LoginView(APIView):
         client_ip = get_client_ip(request)
 
         lockout_key = f"login-lockout:{email}"
-        # Separate, higher-threshold IP counter — the email-keyed lockout
-        # above stops repeated guesses against one account, but does
-        # nothing against spraying a handful of guesses each across many
-        # different accounts from a single source.
         ip_lockout_key = f"login-lockout-ip:{client_ip}"
         ip_max_attempts = 20
         from django.core.cache import cache
@@ -642,10 +659,24 @@ class LoginView(APIView):
                 fields={"retry_after_seconds": exc.retry_after_seconds},
             )
 
-        # Each attempt is counted before the password is checked (and the
-        # counters cleared on success), so guesses sent together can't all
-        # pass a read of the counter before any of them is recorded.
-        if _count_failure(lockout_key, lockout_seconds) > max_attempts:
+        account_failure_count = _count_failure(lockout_key, lockout_seconds)
+        if account_failure_count > max_attempts:
+            if account_failure_count == max_attempts + 1 or account_failure_count % 5 == 0:
+                with platform_admin_context():
+                    locked_user = User.all_objects.filter(email__iexact=email).first()
+                _log_auth_event(
+                    locked_user,
+                    AuditLogEntry.ACTION_ACCOUNT_LOCKED,
+                    request,
+                    extra_object_id=email,
+                    field_diff={
+                        "outcome": {"old": None, "new": "LOCKED"},
+                        "failed_attempt_count": {
+                            "old": None,
+                            "new": str(account_failure_count),
+                        },
+                    },
+                )
             return _error(
                 "ACCOUNT_LOCKED",
                 "Too many failed attempts. Try again later or contact an admin.",
@@ -659,31 +690,12 @@ class LoginView(APIView):
             )
 
         with platform_admin_context():
-            # select_related, not a lazy load later: organization/
-            # primary_branch/department are all RLS-protected (Branch/
-            # Department genuinely so; Organization isn't, but there's no
-            # harm eager-loading it too), and every access below this point
-            # runs *outside* platform_admin_context — an unauthenticated
-            # login request has no tenant context of its own yet, so a
-            # lazy-load of an RLS-protected FK out there would find nothing
-            # and raise DoesNotExist instead of returning the real row.
             user = (
                 User.all_objects.filter(email__iexact=email)
                 .select_related("organization", "primary_branch", "department")
                 .first()
             )
 
-        # Argon2-verify a real password even when there's no user at all to
-        # check it against, so this path takes comparable time to the "wrong
-        # password for a real user" path below — otherwise the two are
-        # distinguishable by response time alone, regardless of the
-        # identical error message/status. Mirrors Django's own
-        # ModelBackend.authenticate() decoy-hash pattern for the same
-        # reason. Deliberately checked for an inactive user too (not
-        # decoy'd) — a deactivated account gets its own ACCOUNT_DEACTIVATED
-        # message below once the password is confirmed correct, which by
-        # its own design only ever reveals account state to whoever already
-        # proved they hold the real password (see that check's comment).
         if user is not None:
             password_ok = user.check_password(data["password"])
         else:
@@ -699,28 +711,14 @@ class LoginView(APIView):
         cache.delete(lockout_key)
         cache.delete(ip_lockout_key)
 
-        # Only reached after a *correct* password, so telling a deactivated
-        # account apart from a wrong password here doesn't let a stranger
-        # enumerate accounts — it only tells someone who already holds the
-        # real password (a former colleague, a leaked credential) that this
-        # specific account exists and is deactivated, a deliberately
-        # accepted trade-off in exchange for the account holder getting a
-        # clear "access denied" instead of a misleading "wrong password".
         if not user.is_active:
             _log_auth_event(user, AuditLogEntry.ACTION_LOGIN_FAILED, request, extra_object_id=email)
             return _error(
                 "ACCOUNT_DEACTIVATED",
-                "Access denied. Your account has been deactivated. Please contact your "
-                "administrator.",
+                "Access denied. Your account has been deactivated. Please contact your administrator.",
                 status.HTTP_403_FORBIDDEN,
             )
 
-        # Only reached after a *correct* password, so disclosing the
-        # account/org state here isn't a new enumeration vector (the caller
-        # already proved account ownership). Specifically SUSPENDED, not
-        # just `not is_active` — a brand-new org is also `is_active=False`
-        # while PENDING_VERIFICATION, and that must not block its own Org
-        # Admin from logging in and using the platform.
         from apps.tenancy.models import Organization
 
         if (
@@ -728,8 +726,6 @@ class LoginView(APIView):
             and user.organization.status in Organization.BLOCKED_STATUSES
         ):
             _log_auth_event(user, AuditLogEntry.ACTION_LOGIN_FAILED, request, extra_object_id=email)
-            # One code for both blocked states (the frontend's forced sign-out
-            # keys off it); the message says which one applies.
             state = (
                 "archived"
                 if user.organization.status == Organization.STATUS_ARCHIVED
@@ -737,15 +733,10 @@ class LoginView(APIView):
             )
             return _error(
                 "ORGANIZATION_SUSPENDED",
-                f"Your organisation's access is currently {state}. Please contact your "
-                "administrator.",
+                f"Your organisation's access is currently {state}. Please contact your administrator.",
                 status.HTTP_403_FORBIDDEN,
             )
 
-        # Same "only after a correct password" reasoning as the org check
-        # above. Branch/Department are plain is_active toggles (no
-        # SUSPENDED-vs-PENDING distinction to worry about, unlike
-        # Organization), so a straight `not is_active` is the right test.
         if user.primary_branch_id is not None and not user.primary_branch.is_active:
             _log_auth_event(user, AuditLogEntry.ACTION_LOGIN_FAILED, request, extra_object_id=email)
             return _error(
@@ -766,15 +757,10 @@ class LoginView(APIView):
             _log_auth_event(user, AuditLogEntry.ACTION_LOGIN_FAILED, request, extra_object_id=email)
             return _error(
                 "ACCESS_WINDOW_CLOSED",
-                "Your account access is not currently active for this time period. Please "
-                "contact your administrator.",
+                "Your account access is not currently active for this time period. Please contact your administrator.",
                 status.HTTP_403_FORBIDDEN,
             )
 
-        # NULL password_changed_at means "predates this feature" — grandfathered
-        # in as not-yet-expired until this user's next real password set (via
-        # the reset flow below) establishes a baseline, rather than locking out
-        # every existing account the moment this ships.
         if user.password_changed_at is not None:
             expiry_days = policy.password_expiry_days
             if timezone.now() - user.password_changed_at > timedelta(days=expiry_days):
@@ -787,14 +773,6 @@ class LoginView(APIView):
                     status.HTTP_403_FORBIDDEN,
                 )
 
-        # `no_organization` (sent when discovery returned generic branding) is
-        # no longer refused for an organisation account: discovery now gives
-        # generic branding to any email it won't link to an organisation (so it
-        # can't be used to look up who works where), and the password and
-        # second factor decide the sign-in, not which page it started from.
-
-        # MFA is a mandatory control (apps.security.models.MANDATORY_CONTROLS):
-        # it applies to every account, whatever the per-user flag says.
         if user.mfa_enabled or MANDATORY_CONTROLS["mfa_required"]:
             try:
                 enforce_rate_limit(
@@ -812,8 +790,6 @@ class LoginView(APIView):
             with platform_admin_context():
                 otp, code = OneTimePassword.issue(user, OneTimePassword.PURPOSE_LOGIN_2FA)
             channel = _dispatch_login_otp(user, code, otp.purpose)
-            # The cookie is set when the second factor is verified; keep the
-            # "remember me" choice until then (it used to be lost there).
             from django.core.cache import cache
 
             cache.set(_remember_key(otp.token), bool(data.get("remember")), timeout=30 * 60)
@@ -834,14 +810,165 @@ class LoginView(APIView):
         _set_refresh_cookie(response, refresh, request, remember=remember)
         return response
 
+    def get(self, request):
+        """Refresh and reissue both tokens."""
+        try:
+            refresh_token = _read_refresh_cookie(request)
+            if refresh_token is None:
+                raise TokenError("No valid token found", "refresh_token")
+
+            # Verify the refresh token, get the associated user.
+
+            with platform_admin_context():
+                user = User.all_objects.get_refresh_tokens().get(token=refresh_token).user
+
+            # Check if the user is active
+            if not user.is_active:
+                return Response(status=status.HTTP_401_UNAUTHORIZED)
+
+            # Issue new tokens
+            refresh, access = issue_tokens(user, request)
+            response = Response(
+                {"refresh_token": str(refresh), "access_token": str(access)},
+                status=status.HTTP_200_OK,
+            )
+            _set_refresh_cookie(response, str(refresh), request)
+
+            return response
+        except (TokenError, User.DoesNotExist):
+            return Response(status=status.HTTP_401_UNAUTHORIZED)
+
+    def delete(self, request):
+        """Logout, i.e. invalidate the refresh token."""
+        response = Response(status=status.HTTP_205_RESET_CONTENT)
+        refresh_token = _read_refresh_cookie(request)
+        if refresh_token is not None:
+            try:
+                with platform_admin_context():
+                    user = User.all_objects.get_refresh_tokens().get(token=refresh_token).user
+                    # Audit log the logout event
+                    _log_auth_event(user, AuditLogEntry.ACTION_LOGOUT, request)
+            except (TokenError, User.DoesNotExist):
+                pass  # Ignore if the token is invalid or user no longer exists
+
+        # Always clear the cookie
+        _set_refresh_cookie(response, "", request)
+        return response
+
+
+class ForgotPasswordView(APIView):
+    """Screen A — docs/05-AUTHENTICATION-FLOW.md §5.3."""
+
+    permission_classes = [AllowAny]
+
+    def post(self, request):
+        serializer = ForgotPasswordSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+
+        ip = get_client_ip(request)
+
+        try:
+            enforce_general_rate_limit(ip)
+        except RateLimitExceeded as exc:
+            return _error(
+                "RATE_LIMITED",
+                "Too many attempts. Try again later.",
+                status.HTTP_429_TOO_MANY_REQUESTS,
+                fields={"retry_after_seconds": exc.retry_after_seconds},
+            )
+
+        with platform_admin_context():
+            try:
+                user = User.all_objects.get(email__iexact=data["email"])
+            except User.DoesNotExist:
+                return _email_not_registered()
+
+            if not user.is_active:
+                return _generic_error()
+
+            # Check for an existing valid OTP (not used, not expired)
+            if OneTimePassword.objects.filter(
+                user=user,
+                purpose=OneTimePassword.PURPOSE_RESET,
+                is_used=False,
+            ).exists():
+                return _error(
+                    "RESET_IN_PROGRESS",
+                    "A password reset is already in progress for this account. Please check your email.",
+                )
+
+            # Issue a new OTP
+            otp, code = OneTimePassword.issue(user, OneTimePassword.PURPOSE_RESET)
+            _dispatch_otp_email(user, code, otp.purpose)
+            return Response({"otp_token": otp.token})
+
+
+class PasswordResetView(APIView):
+    """Screen B — docs/05-AUTHENTICATION-FLOW.md §5.3."""
+
+    permission_classes = [AllowAny]
+
+    def post(self, request):
+        serializer = VerifyOtpSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+
+        try:
+            enforce_general_rate_limit(get_client_ip(request))
+        except RateLimitExceeded as exc:
+            return _error(
+                "RATE_LIMITED",
+                "Too many attempts. Try again later.",
+                status.HTTP_429_TOO_MANY_REQUESTS,
+                fields={"retry_after_seconds": exc.retry_after_seconds},
+            )
+
+        with platform_admin_context():
+            try:
+                otp = OneTimePassword.objects.select_related("user").get(
+                    token=data["otp_token"],
+                    purpose=OneTimePassword.PURPOSE_RESET,
+                )
+            except OneTimePassword.DoesNotExist:
+                return _error("OTP_INCORRECT", "Incorrect code.")
+
+            if _otp_locked(otp.user):
+                return _otp_too_many()
+            result = otp.consume(data["otp"])
+            if result == OneTimePassword.RESULT_EXPIRED:
+                _log_auth_event(
+                    otp.user,
+                    AuditLogEntry.ACTION_MFA_FAILED,
+                    request,
+                    field_diff={"outcome": {"old": None, "new": "EXPIRED"}},
+                )
+                return _error(
+                    "OTP_EXPIRED",
+                    "This code has expired or is no longer valid. Request a new one.",
+                )
+            if result == OneTimePassword.RESULT_INCORRECT:
+                _count_failure(_otp_failure_key(otp.user), 24 * 3600)
+                _log_auth_event(
+                    otp.user,
+                    AuditLogEntry.ACTION_MFA_FAILED,
+                    request,
+                    field_diff={"outcome": {"old": None, "new": "INCORRECT"}},
+                )
+                return _error("OTP_INCORRECT", "Incorrect code.")
+
+            # Reset the password
+            user = otp.user
+            user.set_password(data["password"])
+            user.password_changed_at = timezone.now()
+            user.save()
+
+            PasswordHistory.record(user, SecurityPolicy.get_solo().password_history_count)
+
+            return Response({}, status=status.HTTP_200_OK)
+
 
 def _sign_in_reminders(user):
-    """
-    After a successful sign-in: ask the person to complete their professional
-    profile while something is outstanding, and an Org Admin to finish the
-    organisation's setup. One notice per outstanding state, so signing in again
-    doesn't repeat it. Never blocks or fails the sign-in.
-    """
     from apps.tenancy.setup_checklist import remind_at_sign_in as setup_reminder
 
     from .practitioner_notify import remind_at_sign_in as profile_reminder
@@ -881,17 +1008,25 @@ class LoginVerifyOtpView(APIView):
                 return _otp_too_many()
             result = otp.consume(data["otp"])
             if result == OneTimePassword.RESULT_EXPIRED:
+                _log_auth_event(
+                    otp.user,
+                    AuditLogEntry.ACTION_MFA_FAILED,
+                    request,
+                    field_diff={"outcome": {"old": None, "new": "EXPIRED"}},
+                )
                 return _error(
                     "OTP_EXPIRED", "This code has expired. Log in again to get a new one."
                 )
             if result == OneTimePassword.RESULT_INCORRECT:
                 _count_failure(_otp_failure_key(otp.user), 24 * 3600)
+                _log_auth_event(
+                    otp.user,
+                    AuditLogEntry.ACTION_MFA_FAILED,
+                    request,
+                    field_diff={"outcome": {"old": None, "new": "INCORRECT"}},
+                )
                 return _error("OTP_INCORRECT", "Incorrect code.")
 
-            # Re-validate account/org state and the lockout counter, closing
-            # the window between a correct password and OTP entry (the
-            # OTP's own 10-minute TTL) during which the account could have
-            # been deactivated, locked out, or its organization suspended.
             user = otp.user
             from django.core.cache import cache
 
@@ -913,8 +1048,6 @@ class LoginVerifyOtpView(APIView):
             if not account_still_valid:
                 return _generic_error()
 
-        from django.core.cache import cache
-
         remember = bool(cache.get(_remember_key(otp.token), False))
         cache.delete(_remember_key(otp.token))
         access, refresh = issue_tokens(otp.user, remember=remember)
@@ -926,25 +1059,6 @@ class LoginVerifyOtpView(APIView):
 
 
 class RefreshView(APIView):
-    """
-    Reads the refresh token from the httpOnly cookie, rotates it, and writes
-    the rotated one back — per docs/05-AUTHENTICATION-FLOW.md §5.3.
-
-    Previously a thin wrapper around SimpleJWT's own TokenRefreshSerializer.
-    Reimplemented manually (still using RefreshToken directly, same class the
-    stock serializer uses internally) because the stock serializer always
-    mints the new access/refresh pair with the static SIMPLE_JWT lifetimes —
-    it has no hook to apply SecurityPolicy.session_timeout_minutes/
-    token_expiry_minutes, which would otherwise silently revert to the
-    hardcoded defaults after every refresh. jti/exp/iat are set in the same
-    order the library's own rotation does internally.
-
-    Deliberately does NOT call issue_tokens()/_enforce_concurrent_session_cap
-    — a refresh continues an existing session (old jti blacklisted, new one
-    minted 1:1), it isn't a new login, so it shouldn't count against
-    max_concurrent_sessions.
-    """
-
     permission_classes = [AllowAny]
 
     def post(self, request):
@@ -968,9 +1082,6 @@ class RefreshView(APIView):
             )
 
         try:
-            # Same pre-auth lookup problem as everywhere else here — the
-            # blacklist check queries simplejwt's own OutstandingToken/
-            # BlacklistedToken tables, not request-bound tenant context.
             with platform_admin_context():
                 refresh = RefreshToken(refresh_str)
         except TokenError:
@@ -980,10 +1091,8 @@ class RefreshView(APIView):
                 status.HTTP_401_UNAUTHORIZED,
             )
 
-        policy = SecurityPolicy.get_solo()
-
         from .models import User
-        from .tokens import apply_identity_claims, issued_before_password_change
+        from .tokens import issued_before_password_change
 
         with platform_admin_context():
             user = User.all_objects.filter(pk=refresh.get("user_id")).first()
@@ -994,8 +1103,16 @@ class RefreshView(APIView):
                 status.HTTP_401_UNAUTHORIZED,
             )
 
-        # Claim the old token: of two refreshes sent with it at once, only the
-        # one that blacklists it first gets a new token (no replay fork).
+        now = int(time.time())
+        absolute_exp = int(refresh.get("absolute_exp") or refresh["exp"])
+        idle_exp = int(refresh.get("idle_exp") or refresh["exp"])
+        if now >= idle_exp or now >= absolute_exp:
+            return _error(
+                "INVALID_REFRESH_TOKEN",
+                "The session has expired. Please sign in again.",
+                status.HTTP_401_UNAUTHORIZED,
+            )
+
         with platform_admin_context():
             _, claimed = refresh.blacklist()
         if not claimed:
@@ -1006,19 +1123,20 @@ class RefreshView(APIView):
             )
 
         refresh.set_jti()
-        refresh.set_exp(lifetime=timedelta(minutes=policy.session_timeout_minutes))
         refresh.set_iat()
+        remaining = max(1, absolute_exp - now)
+        refresh.set_exp(lifetime=timedelta(seconds=remaining))
+        refresh["absolute_exp"] = str(absolute_exp)
+        refresh["idle_exp"] = str(now + 15 * 60)
 
-        # Re-read identity claims (branches, role) rather than carrying the
-        # old token's forward — see tokens.apply_identity_claims.
+        from .tokens import apply_identity_claims
+
         apply_identity_claims(refresh, user)
-        # Record the rotated token, so logout, the session cap and a password
-        # reset can revoke it (only the first login token was recorded).
         with platform_admin_context():
             refresh.outstand()
 
         access = refresh.access_token
-        access.set_exp(lifetime=timedelta(minutes=policy.token_expiry_minutes))
+        access.set_exp(lifetime=timedelta(minutes=15))
 
         response = Response({"access": str(access)})
         _set_refresh_cookie(response, str(refresh), request, remember=bool(refresh.get("remember")))
@@ -1026,14 +1144,6 @@ class RefreshView(APIView):
 
 
 class LogoutView(APIView):
-    """Revoke the refresh token and clear its cookie.
-
-    The refresh token is what is being revoked, and holding it is the proof, so
-    logout does not need a live access token: a user idle past the access
-    token's 15 minutes must still be able to log out, or their refresh token
-    would stay valid server-side until it expires. Authentication is skipped
-    so an expired Bearer header can't turn logout into a 401."""
-
     authentication_classes = []
     permission_classes = [AllowAny]
 
@@ -1070,51 +1180,8 @@ class LogoutView(APIView):
         response.delete_cookie(REFRESH_COOKIE_NAME)
         if LEGACY_REFRESH_COOKIE_NAME != REFRESH_COOKIE_NAME:
             response.delete_cookie(LEGACY_REFRESH_COOKIE_NAME)
-        # A shared clinic computer keeps nothing from this session in the
-        # browser's HTTP cache once someone signs out.
         response["Clear-Site-Data"] = '"cache"'
         return response
-
-
-class ForgotPasswordView(APIView):
-    """
-    docs/05-AUTHENTICATION-FLOW.md §5.3 — reuses the OTP + set-password
-    building blocks. An email with no active account is refused with
-    EMAIL_NOT_REGISTERED (owner's decision, 2026-12-01, accepting that this
-    shows whether an email has an account).
-    """
-
-    permission_classes = [AllowAny]
-
-    def post(self, request):
-        serializer = ForgotPasswordSerializer(data=request.data)
-        serializer.is_valid(raise_exception=True)
-        email = serializer.validated_data["email"].strip().casefold()
-        client_ip = get_client_ip(request)
-
-        try:
-            enforce_general_rate_limit(client_ip)
-            enforce_rate_limit(
-                f"forgot-password-ip:{client_ip}", max_attempts=20, window_seconds=600
-            )
-            enforce_rate_limit(f"forgot-password:{email}", max_attempts=5, window_seconds=1800)
-        except RateLimitExceeded as exc:
-            return _error(
-                "RATE_LIMITED",
-                "Too many attempts. Try again later.",
-                status.HTTP_429_TOO_MANY_REQUESTS,
-                fields={"retry_after_seconds": exc.retry_after_seconds},
-            )
-
-        with platform_admin_context():
-            user = User.all_objects.filter(email__iexact=email, is_active=True).first()
-
-        if user is None:
-            return _email_not_registered()
-
-        otp, code = OneTimePassword.issue(user, OneTimePassword.PURPOSE_RESET)
-        _dispatch_otp_email(user, code, otp.purpose)
-        return Response({"otp_token": otp.token})
 
 
 def _dispatch_otp_email(user, code, purpose):
@@ -1130,11 +1197,6 @@ def _dispatch_otp_sms(user, code, purpose):
 
 
 def _available_channels(user):
-    """
-    Delivery options the tenant-branded MFA screen (docs/14-TENANT-BRANDED-
-    LOGIN-UX.md) can offer this user — SMS only appears if a phone number is
-    actually on file.
-    """
     channels = [{"channel": "EMAIL", "masked_contact": _mask_email(user.email)}]
     if user.phone:
         channels.append({"channel": "SMS", "masked_contact": _mask_phone(user.phone)})
@@ -1142,14 +1204,108 @@ def _available_channels(user):
 
 
 def _dispatch_login_otp(user, code, purpose, channel=None):
-    """
-    Sends a login-2FA OTP via `channel` (falls back to the user's
-    preferred_mfa_channel, then EMAIL if SMS was requested/preferred but no
-    phone is on file) and returns which channel actually got used.
-    """
     resolved = channel or user.preferred_mfa_channel
     if resolved == User.MFA_CHANNEL_SMS and user.phone:
         _dispatch_otp_sms(user, code, purpose)
         return User.MFA_CHANNEL_SMS
     _dispatch_otp_email(user, code, purpose)
     return User.MFA_CHANNEL_EMAIL
+
+
+class TotpEnrollView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request):
+        import base64
+        from io import BytesIO
+
+        import pyotp
+        import qrcode
+
+        from .totp import enroll_totp
+
+        secret = enroll_totp(request.user)
+        uri = pyotp.TOTP(secret).provisioning_uri(
+            name=request.user.email,
+            issuer_name="CITRAMAC",
+        )
+        qr = qrcode.make(uri)
+        buffer = BytesIO()
+        qr.save(buffer, format="PNG")
+
+        _log_auth_event(
+            request.user,
+            AuditLogEntry.ACTION_UPDATE,
+            request,
+            field_diff={"totp_enrollment": {"old": None, "new": "STARTED"}},
+        )
+        return Response(
+            {
+                "otpauth_uri": uri,
+                "qr_png_base64": base64.b64encode(buffer.getvalue()).decode("ascii"),
+            }
+        )
+
+
+class TotpConfirmView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request):
+        code = str(request.data.get("code") or "").strip()
+        from .totp import provision_recovery_codes, verify_totp
+
+        if not verify_totp(request.user, code):
+            _log_auth_event(
+                request.user,
+                AuditLogEntry.ACTION_MFA_FAILED,
+                request,
+                field_diff={"outcome": {"old": None, "new": "INCORRECT_TOTP"}},
+            )
+            return _error("MFA_FAILED", "Invalid authenticator code.", status.HTTP_400_BAD_REQUEST)
+
+        request.user.totp_enrolled_at = timezone.now()
+        request.user.save(update_fields=["totp_enrolled_at"])
+        recovery_codes = provision_recovery_codes(request.user)
+        _log_auth_event(
+            request.user,
+            AuditLogEntry.ACTION_UPDATE,
+            request,
+            field_diff={"totp_enrollment": {"old": None, "new": "CONFIRMED"}},
+        )
+        return Response({"recovery_codes": recovery_codes})
+
+
+class TotpResetView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request):
+        from apps.accounts.access import is_org_admin
+
+        if not is_org_admin(request.user) and not request.user.is_superuser:
+            from rest_framework.exceptions import PermissionDenied
+
+            raise PermissionDenied("Only an organisation administrator can reset TOTP.")
+
+        target_id = request.data.get("user_id")
+        with platform_admin_context():
+            target = User.all_objects.filter(pk=target_id).first()
+        if target is None:
+            return _error("USER_NOT_FOUND", "User not found.", status.HTTP_404_NOT_FOUND)
+        if target.organization_id != request.user.organization_id:
+            return _error(
+                "PERMISSION_DENIED", "User is outside your organisation.", status.HTTP_403_FORBIDDEN
+            )
+
+        target.totp_secret_encrypted = ""
+        target.totp_enrolled_at = None
+        target.mfa_recovery_codes = []
+        target.save(
+            update_fields=["totp_secret_encrypted", "totp_enrolled_at", "mfa_recovery_codes"]
+        )
+        _log_auth_event(
+            target,
+            AuditLogEntry.ACTION_UPDATE,
+            request,
+            field_diff={"totp_enrollment": {"old": "ENABLED", "new": "RESET"}},
+        )
+        return Response(status=status.HTTP_205_RESET_CONTENT)

@@ -23,7 +23,15 @@ def healthz(request):
     except OperationalError:
         checks["database"] = "unavailable"
 
-    status = 200 if checks.get("database") == "ok" else 503
+    try:
+        from django.core.cache import cache
+
+        cache.set("healthz:redis", "ok", timeout=5)
+        checks["redis"] = "ok" if cache.get("healthz:redis") == "ok" else "unavailable"
+    except Exception:
+        checks["redis"] = "unavailable"
+
+    status = 200 if all(value == "ok" for value in checks.values()) else 503
     return JsonResponse(
         {"status": "ok" if status == 200 else "degraded", "checks": checks}, status=status
     )

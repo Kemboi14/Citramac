@@ -1,0 +1,11 @@
+[Unit]
+Description=Run CITRAMAC encrypted backup nightly
+
+[Timer]
+OnCalendar=*-*-* 02:00:00
+Persistent=true
+RandomizedDelaySec=15m
+Unit=citramac-backup.service
+
+[Install]
+WantedBy=timers.target

@@ -36,6 +36,9 @@ SECRET_KEY = env("DJANGO_SECRET_KEY", default=DEFAULT_SECRET_KEY)
 # print(Fernet.generate_key().decode())"`) via FIELD_ENCRYPTION_KEY.
 FIELD_ENCRYPTION_KEY = env("FIELD_ENCRYPTION_KEY", default=DEFAULT_FIELD_ENCRYPTION_KEY)
 
+# Configure an application field-key identifier for AES-GCM ciphertext envelopes.
+FIELD_ENCRYPTION_KEY_ID = env("FIELD_ENCRYPTION_KEY_ID", default="k1")
+
 DEBUG = env.bool("DJANGO_DEBUG", default=False)
 
 # "localhost" is always allowed regardless of DJANGO_ALLOWED_HOSTS — k8s's
@@ -271,7 +274,13 @@ REST_FRAMEWORK = {
         "hie_lookup": env("THROTTLE_HIE_LOOKUP", default="60/min"),
         "hie_otp": env("THROTTLE_HIE_OTP", default="10/min"),
         "hie_callback": env("THROTTLE_HIE_CALLBACK", default="300/min"),
+        "anon": env("THROTTLE_ANON", default="60/minute"),
+        "user": env("THROTTLE_USER", default="120/minute"),
     },
+    "DEFAULT_THROTTLE_CLASSES": (
+        "rest_framework.throttling.AnonRateThrottle",
+        "rest_framework.throttling.UserRateThrottle",
+    ),
     "TEST_REQUEST_DEFAULT_FORMAT": "json",
 }
 
@@ -279,9 +288,12 @@ from datetime import timedelta  # noqa: E402
 
 SIMPLE_JWT = {
     "ACCESS_TOKEN_LIFETIME": timedelta(minutes=15),
-    "REFRESH_TOKEN_LIFETIME": timedelta(days=7),
+    "REFRESH_TOKEN_LIFETIME": timedelta(hours=8),
     "ROTATE_REFRESH_TOKENS": True,
     "BLACKLIST_AFTER_ROTATION": True,
+    "ALGORITHM": env("JWT_ALGORITHM", default="HS256"),
+    "SIGNING_KEY": env("JWT_SIGNING_KEY", default=None),
+    "VERIFYING_KEY": env("JWT_VERIFYING_KEY", default=None),
 }
 
 SPECTACULAR_SETTINGS = {
@@ -403,6 +415,11 @@ CELERY_BEAT_SCHEDULE = {
     "sweep-legal-statuses": {
         "task": "apps.care_pathway.tasks.sweep_legal_statuses",
         "schedule": crontab(minute=5),
+    },
+    # Daily audit hash-chain integrity verification.
+    "verify-audit-chain-daily": {
+        "task": "apps.security.tasks.verify_audit_chain",
+        "schedule": crontab(hour=2, minute=15),
     },
 }
 
@@ -729,3 +746,5 @@ init_sentry(SENTRY_DSN, SENTRY_ENVIRONMENT, SENTRY_RELEASE)
 
 # Celery queue depth + SHA failure-rate gauges — see config/metrics.py.
 init_custom_metrics()
+
+ENVIRONMENT_NAME = env("ENVIRONMENT_NAME", default="development")

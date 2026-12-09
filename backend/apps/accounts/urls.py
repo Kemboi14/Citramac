@@ -20,4 +20,7 @@ urlpatterns = [
     path("refresh/", auth_views.RefreshView.as_view(), name="auth-refresh"),
     path("logout/", auth_views.LogoutView.as_view(), name="auth-logout"),
     path("forgot-password/", auth_views.ForgotPasswordView.as_view(), name="auth-forgot-password"),
+    path("mfa/totp/enroll/", auth_views.TotpEnrollView.as_view(), name="auth-totp-enroll"),
+    path("mfa/totp/confirm/", auth_views.TotpConfirmView.as_view(), name="auth-totp-confirm"),
+    path("mfa/totp/reset/", auth_views.TotpResetView.as_view(), name="auth-totp-reset"),
 ]
