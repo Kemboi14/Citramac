@@ -47,7 +47,7 @@ PATIENT_PATHS = {
     "lims.LabResult": "lab_order__encounter__patient",
     "pharmacy.DispenseRecord": "prescription_item__prescription__encounter__patient",
     "ipd_ward.Admission": "patient",
-    "ipd_ward.MedicationAdministration": "admission__patient",
+    "ipd_ward.MedicationAdministration": "patient",
     "ipd_ward.NursingNote": "admission__patient",
     "ipd_ward.ShiftHandover": "patient",
     "ipd_ward.ShiftAssignment": "patient",

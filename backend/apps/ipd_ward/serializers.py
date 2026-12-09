@@ -428,6 +428,8 @@ class MedicationAdministrationSerializer(serializers.ModelSerializer):
             "notes",
         ]
         read_only_fields = ["status", "administered_by", "administered_at"]
+        # The ward MAR records doses against an admission; clinic depots have their own route.
+        extra_kwargs = {"admission": {"required": True, "allow_null": False}}
 
     def validate(self, attrs):
         item = attrs.get("prescription_item")

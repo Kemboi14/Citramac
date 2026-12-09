@@ -2870,3 +2870,38 @@ locked. Losing the passphrase loses that server's data. Demo was done on 2026-12
 yet. Not covered: field encryption of identifiers (G10) and the other services that share the demo
 server. Not clinical data capture; no FHIR change. Reversibility: cheap until `purge-plain`; afterwards
 the data exists only inside the container.
+
+### 2026-12-09 (cont.) — medication courses end; depot injections scheduled and recorded in clinic
+
+On the owner's decisions of 2026-12-09 (mapping stated before building, §7):
+
+1. **Course length.** An order may carry a course length in days (1–365; blank runs until it is
+   stopped, as before). It ends exactly that long after it was placed (`PrescriptionItem.ends_at`).
+   From then on no dose time is offered on the MAR, and it can't be given, dispensed, held or
+   resumed. Every 15 minutes (`complete-finished-courses`) it becomes **Course complete**
+   (R4 `MedicationRequest.status` `completed`), with a status change by the system (reason text
+   "Course complete"; its Provenance names the prescriber who set the length). A stat dose takes no
+   course length. R4: `Dosage.timing.repeat.boundsDuration` (UCUM `d`).
+2. **Depot (long-acting) injections.** New frequencies: weekly, every 2, 3, 4 and 12 weeks. A depot
+   order needs the date its first dose is due (90 days back to a year ahead). Each later dose is due
+   one interval after the last dose given under that order. "Change dose" carries the next due
+   date into the new order for the prescriber to confirm. On the ward MAR the due dose stays
+   open, however overdue, until it is recorded. R4: `timing.repeat` frequency 1 per `period` days,
+   with `boundsPeriod.start` set to the first due date.
+3. **Depot injections due** (Pharmacy & medication, `/clinical/pharmacy/depots`, GET `care/depots/`):
+   depots due within 7 days or overdue at the user's branches, for clinical staff. Each client listed
+   is a VIEW audit entry. A client who is not admitted has the dose recorded there: given, declined or
+   withheld, with the MAR's checks (active and confirmed order, a reason for an allergy recorded
+   since the order, a witness for a controlled drug, a reason when declined or withheld). A second
+   "given" within 24 hours is refused. An admitted client's depot is charted on the ward MAR.
+4. **A dose given in clinic** is a `MedicationAdministration` with no admission. It carries the
+   client and today's clinic encounter (R4 `MedicationAdministration.context`, in its
+   EpisodeOfCare), and it is branch-scoped through that encounter. Every MAR row now carries its
+   patient (`ipd_ward 0016` backfills it from the admission), which the record copy and retention use.
+
+VERIFY: the facility's depot clinic time (`DEPOT_DOSE_TIME`, 08:00, like the drug rounds).
+Examples: `medication-depot-every-4-weeks.json`, `medication-edge-course-completed.json` (in CI's
+conformance step with the other medication examples). Not sent to the SHR (2026-10-23).
+
+Reversibility: cheap. Additive fields (`clinical_encounter 0017`, `ipd_ward 0016`). Orders placed
+earlier keep their text duration and have no end. No signed order or recorded dose changes.

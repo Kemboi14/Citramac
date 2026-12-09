@@ -297,11 +297,14 @@ class PrescriptionItem(TenantScopedModel):
     STATUS_ON_HOLD = "on-hold"
     STATUS_STOPPED = "stopped"
     STATUS_ENTERED_IN_ERROR = "entered-in-error"
+    # The course ran its length (duration_days); set by the system, never by hand.
+    STATUS_COMPLETED = "completed"
     STATUS_CHOICES = [
         (STATUS_ACTIVE, "Active"),
         (STATUS_ON_HOLD, "On hold"),
         (STATUS_STOPPED, "Stopped"),
         (STATUS_ENTERED_IN_ERROR, "Entered in error"),
+        (STATUS_COMPLETED, "Course complete"),
     ]
     status = models.CharField(max_length=20, choices=STATUS_CHOICES, default=STATUS_ACTIVE)
     status_changed_by = models.ForeignKey(
@@ -316,6 +319,17 @@ class PrescriptionItem(TenantScopedModel):
     # R4 dispenseRequest.quantity — how much the pharmacy may supply in total.
     # Optional (owner decision 2026-12-03); when set, dispensing never exceeds it.
     dispense_quantity = models.PositiveIntegerField(null=True, blank=True)
+    # Length of the course in days (R4 Dosage.timing.repeat.boundsDuration). The
+    # order ends `duration_days` after it was placed (`ends_at`) and becomes
+    # `completed` (care_pathway.medication_orders.complete_finished_courses).
+    # Blank: it runs until a prescriber stops it. Orders placed before
+    # 2026-12-09 kept their duration as text in `duration` and have no end.
+    duration_days = models.PositiveSmallIntegerField(null=True, blank=True)
+    ends_at = models.DateTimeField(null=True, blank=True)
+    # A depot / long-acting order (an interval frequency, e.g. "Every 4 weeks"):
+    # the date the first dose is due (R4 timing.repeat.boundsPeriod.start). Each
+    # later dose is due one interval after the last one given.
+    first_due_on = models.DateField(null=True, blank=True)
     # R4 priorPrescription: the order this one replaced.
     replaces = models.OneToOneField(
         "self", on_delete=models.PROTECT, null=True, blank=True, related_name="replaced_by"

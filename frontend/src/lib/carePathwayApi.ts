@@ -3132,13 +3132,24 @@ export interface MedicationOrder {
   dispense_quantity: number | null;
   /** The order this one replaced (R4 priorPrescription), or "". */
   replaces: string;
+  /** Course length in days (R4 timing.repeat.boundsDuration), or null: until stopped. */
+  duration_days: number | null;
+  /** When the course ends; the order then becomes "completed". */
+  ends_at: string | null;
+  /** A depot order's interval in days, else null. */
+  interval_days: number | null;
+  first_due_on: string | null;
+  /** An active depot order's next dose date. */
+  next_due_on: string | null;
 }
-export type MedicationOrderStatus = "active" | "on-hold" | "stopped" | "entered-in-error";
+export type MedicationOrderStatus =
+  "active" | "on-hold" | "stopped" | "entered-in-error" | "completed";
 export const ORDER_STATUS_LABEL: Record<MedicationOrderStatus, string> = {
   active: "Active",
   "on-hold": "On hold",
   stopped: "Stopped",
   "entered-in-error": "Entered in error",
+  completed: "Course complete",
 };
 export interface OrderStatusChange {
   from: MedicationOrderStatus;
@@ -3207,6 +3218,9 @@ export interface PrescribingState {
   can_prescribe: boolean;
   is_senior: boolean;
   frequencies: string[];
+  /** The depot frequencies, which need a first due date. */
+  interval_frequencies: string[];
+  max_course_days: number;
   /** Prescribers who can be named as giving a telephone order. */
   prescribers: { id: string; name: string }[];
   /** `can_confirm`: a senior clinician who did not place the order. */
@@ -3258,7 +3272,45 @@ export interface OrderPayload {
   dispense_quantity?: number;
   /** The order this one replaces; it is stopped when this one is placed. */
   replaces?: string;
+  /** Course length in days; omit to run until stopped. */
+  duration_days?: number;
+  /** A depot order: the date its first dose is due (YYYY-MM-DD). */
+  first_due_on?: string;
 }
+/** A depot injection due within a week, or overdue (care/depots/). */
+export interface DepotDue {
+  order: string;
+  patient_id: string;
+  patient: string;
+  drug: string;
+  dose: string;
+  route: string;
+  frequency: string;
+  due_on: string;
+  days_overdue: number;
+  controlled_drug: boolean;
+  confirmation: MedicationOrder["confirmation"];
+  admitted: boolean;
+  prescribed_by: string;
+  witnesses: { id: string; name: string }[];
+}
+export const getDepotsDue = (t: string) =>
+  apiRequest<{ due: DepotDue[]; within_days: number }>(`/care/depots/`, { accessToken: t });
+export const recordDepot = (
+  t: string,
+  patientId: string,
+  orderId: string,
+  body: {
+    outcome: "ADMINISTERED" | "REFUSED" | "WITHHELD";
+    notes?: string;
+    witness?: string;
+    allergy_override_reason?: string;
+  },
+) =>
+  apiRequest<{ entry: string; status: string; next_due_on: string | null }>(
+    `/care/clients/${patientId}/depots/${orderId}/administer/`,
+    { method: "POST", accessToken: t, body },
+  );
 export const getPrescribing = (t: string, id: string) =>
   apiRequest<PrescribingState>(`/care/clients/${id}/prescribing/`, { accessToken: t });
 export const placeOrder = (t: string, id: string, body: OrderPayload) =>
