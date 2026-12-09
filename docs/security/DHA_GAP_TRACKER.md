@@ -25,6 +25,7 @@ outcome as PENDING. Nothing from it is counted below.
 | G26 | TESTED | `ACCESS_DENIED` for every 403: route and method, never the payload. A 401 is not logged here: an expired access token is refused every 15 minutes in normal use. | `AccessDeniedAndSessionTests` |
 | G27 | TESTED | Every auto-created many-to-many in our apps (user roles, user branches, role permissions, care-plan goals and participants, discharge diagnoses, programme eligibility) logs ADD / REMOVE / CLEAR with the ids. | `ManyToManyAuditTests` |
 | G28 | TESTED | `session_id` (a `sid` claim minted at sign-in, kept across rotation, never a token), `outcome` (SUCCESS / FAILURE / DENIED; rows from before this change stay blank), `environment` (`ENVIRONMENT_NAME`, set per overlay: demo, live, staging, production), `service` (api / background). `request_id` now reaches sign-in events (it was always empty). | `RuntimeFieldTests`, `SignInEventTests`, `AccessDeniedAndSessionTests` |
+| G09 | IN_PROGRESS | Demo: k3s state (Postgres, Redis, Secrets, images), pod volumes and logs, uploaded files and every database dump moved into a LUKS2 container (AES-256-XTS, Argon2id), unlocked by a passphrase held off the server (`infra/vps/vault/`). k3s and auto-deploy can't start while it is locked. Live: not started. Plain copies on demo not yet purged. | On demo, 2026-12-09: record counts and `/healthz` matched before and after; a lock / unlock cycle with the passphrase; k3s refused to start while locked. |
 | G43 | IMPLEMENTED | Redis pinned to `7.4.12@sha256:6b645a37…b738` (digest read from the Docker registry) in CI, Compose and the VPS manifest. | `kustomize build` of every overlay. Proven when deployed. |
 
 ## Not started: leave backups alone (owner, 2026-12-09)
@@ -44,4 +45,4 @@ G01, G02, G03, G04, G05, G06, G07, and the backup-heartbeat part of G08.
 
 ## Not started
 
-G08 (other than backups), G09, G11, G13, G14, G16, G19, G20, G29–G42, G44.
+G08 (other than backups), G11, G13, G14, G16, G19, G20, G29–G42, G44.
