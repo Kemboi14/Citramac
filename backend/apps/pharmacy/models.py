@@ -45,6 +45,32 @@ class DrugStockItem(TenantScopedModel):
         return f"{self.drug.generic_name} batch {self.batch_number} (exp {self.expiry_date})"
 
 
+class StockLevel(TenantScopedModel):
+    """
+    The least of a medicine a store should hold — its reorder level — set by the
+    pharmacist (apps.pharmacy.stock_alerts). At or below it, the medicine is on
+    the store's low-stock list and in the daily stock alert. Configuration, not
+    a record: changed in place, every change in the audit trail. Inventory, not
+    patient data: no FHIR resource.
+    """
+
+    store = models.ForeignKey(Store, on_delete=models.PROTECT, related_name="levels")
+    drug = models.ForeignKey(NationalDrugIndex, on_delete=models.PROTECT, related_name="+")
+    minimum = models.PositiveIntegerField()
+    set_by = models.ForeignKey(
+        "accounts.User", on_delete=models.SET_NULL, null=True, blank=True, related_name="+"
+    )
+    set_at = models.DateTimeField(default=timezone.now)
+
+    class Meta(TenantScopedModel.Meta):
+        constraints = [
+            models.UniqueConstraint(fields=["store", "drug"], name="one_level_per_store_drug")
+        ]
+
+    def __str__(self):
+        return f"{self.drug} minimum {self.minimum} at {self.store.name}"
+
+
 class StockReceipt(TenantScopedModel):
     """
     One delivery received into a store (goods received note): who supplied it,

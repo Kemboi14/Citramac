@@ -413,6 +413,11 @@ CELERY_BEAT_SCHEDULE = {
         "task": "apps.care_pathway.tasks.sweep_legal_statuses",
         "schedule": crontab(minute=5),
     },
+    # Pharmacy: low stock and expiring batches, once a day per store.
+    "pharmacy-stock-alerts": {
+        "task": "apps.pharmacy.tasks.send_stock_alerts",
+        "schedule": crontab(hour=6, minute=15),
+    },
     # Medication orders whose course length has run end as `completed`.
     "complete-finished-courses": {
         "task": "apps.care_pathway.tasks.complete_finished_courses",
