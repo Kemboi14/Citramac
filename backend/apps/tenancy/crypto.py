@@ -29,7 +29,7 @@ def _aes_key():
         if len(decoded) == 32:
             return decoded
     except Exception:
-        pass
+        pass  # nosec B110 — unsupported base64 formats intentionally fall back to SHA-256
     return hashlib.sha256(raw).digest()
 
 

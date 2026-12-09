@@ -168,6 +168,6 @@ def custom_exception_handler(exc, context):
             )
         except Exception:
             # Audit failure must never change the security decision or expose data.
-            pass
+            pass  # nosec B110
 
     return response

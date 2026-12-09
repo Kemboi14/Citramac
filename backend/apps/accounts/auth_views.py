@@ -1296,7 +1296,7 @@ class TotpResetView(APIView):
                 "PERMISSION_DENIED", "User is outside your organisation.", status.HTTP_403_FORBIDDEN
             )
 
-        target.totp_secret_encrypted = ""
+        target.totp_secret_encrypted = ""  # nosec B105
         target.totp_enrolled_at = None
         target.mfa_recovery_codes = []
         target.save(

@@ -12,7 +12,7 @@ spec:
   tls:
     - hosts:
         - citramac.example.invalid
-      secretName: citramac-tls
+      secretName: citramac-tls # pragma: allowlist secret
   rules:
     - host: citramac.example.invalid
       http:
