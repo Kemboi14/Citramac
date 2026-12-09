@@ -19,3 +19,5 @@ ADMIN_URL = f"{ADMIN_URL}/" if ADMIN_URL else ""
 SESSION_COOKIE_NAME = "__Host-sessionid"
 CSRF_COOKIE_NAME = "__Host-csrftoken"
 REFRESH_COOKIE_NAME = "__Host-refresh_token"
+
+ENVIRONMENT_NAME = "staging"

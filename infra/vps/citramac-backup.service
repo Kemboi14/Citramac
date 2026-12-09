@@ -1,0 +1,13 @@
+[Unit]
+Description=CITRAMAC encrypted database and media backup
+After=network-online.target postgresql.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=citramac
+EnvironmentFile=/opt/citramac/backup.env
+ExecStart=/opt/citramac/app/backend/scripts/backup_full.sh
+NoNewPrivileges=true
+PrivateTmp=true
+UMask=027
