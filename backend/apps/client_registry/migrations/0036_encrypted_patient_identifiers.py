@@ -55,7 +55,10 @@ def reverse_encrypted_identifiers(apps, schema_editor):
 
 
 class Migration(migrations.Migration):
-    dependencies = [("client_registry", "0034_attachment_sha256")]
+    dependencies = [
+        ("client_registry", "0034_attachment_sha256"),
+        ("client_registry", "0035_allergy_branch_and_dedup"),
+    ]
 
     operations = [
         migrations.AddField(model_name="patient", name="national_id_encrypted", field=models.TextField(blank=True)),
