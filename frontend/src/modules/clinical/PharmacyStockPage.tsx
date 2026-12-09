@@ -36,6 +36,7 @@ import {
   TransferForm,
   TransfersCard,
 } from "./PharmacyStockCorrections";
+import { StockLevelsCard } from "./PharmacyStockLevels";
 import { StockTakeCard } from "./PharmacyStockTake";
 import { daysUntil, todayLocal } from "./pharmacyDates";
 
@@ -100,6 +101,7 @@ export function PharmacyStockPage() {
   const [adjusted, setAdjusted] = useState<StockAdjustment | null>(null);
   const [showEmpty, setShowEmpty] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [loaded, setLoaded] = useState(0);
 
   const loadStores = useCallback(async () => {
     if (!accessToken) return;
@@ -131,6 +133,7 @@ export function PharmacyStockPage() {
       setReturns(ret.results);
       setTransfers(trf.results);
       setStockTakes(takes.results);
+      setLoaded((n) => n + 1);
     } catch (e) {
       setError(errorText(e, "Couldn't load this store's stock."));
     }
@@ -190,6 +193,16 @@ export function PharmacyStockPage() {
             </select>
           </Field>
         </div>
+      )}
+
+      {store && (
+        <StockLevelsCard
+          key={`levels-${store.id}`}
+          store={store}
+          stock={stock}
+          canManage={canManage}
+          version={loaded}
+        />
       )}
 
       {canManage && store && (

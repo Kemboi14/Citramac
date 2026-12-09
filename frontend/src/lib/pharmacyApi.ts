@@ -458,3 +458,49 @@ export function reverseDispense(accessToken: string, id: string, reason: string)
     accessToken,
   });
 }
+
+/** apps/pharmacy/stock_alerts.py summary. Counts are null while a stock-take is open. */
+export interface StockLevelRow {
+  drug: string;
+  drug_label: string;
+  minimum: number;
+  on_hand: number | null;
+  low: boolean;
+  set_by: string;
+  set_at: string;
+}
+
+export interface ExpiryRow {
+  id: string;
+  drug_label: string;
+  batch_number: string;
+  expiry_date: string;
+  quantity_on_hand: number | null;
+  days_left: number;
+}
+
+export interface StockSummary {
+  levels: StockLevelRow[];
+  low: StockLevelRow[];
+  expiring: ExpiryRow[];
+  expired: ExpiryRow[];
+  expiry_alert_days: number;
+  counting: boolean;
+}
+
+export function getStockSummary(accessToken: string, storeId: string) {
+  return apiRequest<StockSummary>(`/pharmacy/stores/${storeId}/levels/`, { accessToken });
+}
+
+/** Set (or change) a medicine's minimum level in a store. */
+export function setStockLevel(
+  accessToken: string,
+  storeId: string,
+  body: { drug: string; minimum: number },
+) {
+  return apiRequest<StockSummary>(`/pharmacy/stores/${storeId}/levels/`, {
+    method: "POST",
+    body,
+    accessToken,
+  });
+}
