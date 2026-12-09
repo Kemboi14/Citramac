@@ -1,0 +1,33 @@
+# Preparation manifest for migrating from retired ingress-nginx.
+# Do not apply until Traefik/Gateway API is installed and dual-run routing is verified.
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: citramac-traefik
+  annotations:
+    traefik.ingress.kubernetes.io/router.entrypoints: websecure
+    traefik.ingress.kubernetes.io/router.tls: "true"
+spec:
+  ingressClassName: traefik
+  tls:
+    - hosts:
+        - citramac.example.invalid
+      secretName: citramac-tls
+  rules:
+    - host: citramac.example.invalid
+      http:
+        paths:
+          - path: /api
+            pathType: Prefix
+            backend:
+              service:
+                name: citramac-backend
+                port:
+                  number: 8000
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: citramac-frontend
+                port:
+                  number: 80

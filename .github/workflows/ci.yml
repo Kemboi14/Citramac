@@ -26,7 +26,7 @@ jobs:
           --health-timeout 5s
           --health-retries 10
       redis:
-        image: redis:7
+        image: redis:7.4.5
         ports: ["6379:6379"]
         options: >-
           --health-cmd "redis-cli ping"
@@ -124,7 +124,7 @@ jobs:
           python scripts/hl7_validator_gate.py /tmp/shr-outcome.json
 
       - name: Tests (coverage)
-        run: pytest --ds=config.settings.test --cov=apps --cov-report=term-missing
+        run: pytest --ds=config.settings.test --cov=apps --cov-report=term-missing --cov-fail-under=80
 
   frontend:
     runs-on: ubuntu-latest

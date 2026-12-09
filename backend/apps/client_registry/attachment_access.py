@@ -11,6 +11,7 @@ Every preview, request, decision and download is audited. Requests are never
 deleted. Not clinical data, so no FHIR resource.
 """
 
+import hashlib
 import mimetypes
 from datetime import timedelta
 
@@ -100,6 +101,7 @@ PREVIEWABLE_TYPES = frozenset(
 
 
 def preview(attachment):
+    verify_integrity(attachment)
     kind = content_type(attachment)
     if kind not in PREVIEWABLE_TYPES:
         raise ValidationError(
@@ -205,6 +207,7 @@ def decide(req, user, decision, reason=""):
 def download(attachment, user):
     """The file as a download: an Org Admin directly; anyone else once per
     approval, within 24 hours of it."""
+    verify_integrity(attachment)
     now = timezone.now()
     if is_org_admin(user):
         _audit(attachment, AuditLogEntry.ACTION_EXPORT, "attachment_downloaded", by="org_admin")
@@ -233,3 +236,17 @@ def download(attachment, user):
     )
     response["Cache-Control"] = "no-store"
     return response
+
+
+def verify_integrity(attachment):
+    digest = hashlib.sha256()
+    with attachment.file.open("rb") as source:
+        for chunk in iter(lambda: source.read(1024 * 1024), b""):
+            digest.update(chunk)
+    actual = digest.hexdigest()
+    if not attachment.sha256:
+        attachment.sha256 = actual
+        attachment.save(update_fields=["sha256"])
+        return
+    if actual != attachment.sha256:
+        raise ValidationError({"detail_message": "This attachment failed integrity verification."})

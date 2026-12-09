@@ -66,6 +66,9 @@ class AuditLogEntry(models.Model):
     ACTION_CREDENTIAL_SUBMIT = "CREDENTIAL_SUBMIT"
     ACTION_CREDENTIAL_VERIFY = "CREDENTIAL_VERIFY"
     ACTION_CREDENTIAL_RETURN = "CREDENTIAL_RETURN"
+    ACTION_ACCOUNT_LOCKED = "ACCOUNT_LOCKED"
+    ACTION_MFA_FAILED = "MFA_FAILED"
+    ACTION_ACCESS_DENIED = "ACCESS_DENIED"
     ACTION_CHOICES = [
         (ACTION_CREATE, "Create"),
         (ACTION_UPDATE, "Update"),
@@ -88,6 +91,9 @@ class AuditLogEntry(models.Model):
         (ACTION_CREDENTIAL_SUBMIT, "Professional profile submitted"),
         (ACTION_CREDENTIAL_VERIFY, "Professional profile verified"),
         (ACTION_CREDENTIAL_RETURN, "Professional profile returned for changes"),
+        (ACTION_ACCOUNT_LOCKED, "Account Locked"),
+        (ACTION_MFA_FAILED, "MFA Failed"),
+        (ACTION_ACCESS_DENIED, "Access Denied"),
     ]
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
@@ -102,6 +108,12 @@ class AuditLogEntry(models.Model):
     timestamp = models.DateTimeField(auto_now_add=True)
     source_ip = models.GenericIPAddressField(null=True, blank=True)
     request_id = models.CharField(max_length=64, blank=True)
+    session_id = models.CharField(max_length=64, blank=True)
+    outcome = models.CharField(max_length=32, blank=True)
+    environment = models.CharField(max_length=32, blank=True)
+    service = models.CharField(max_length=64, blank=True)
+    prev_hash = models.CharField(max_length=64, blank=True, db_index=True)
+    entry_hash = models.CharField(max_length=64, blank=True, db_index=True)
 
     objects = AppendOnlyQuerySet.as_manager()
 
@@ -115,7 +127,48 @@ class AuditLogEntry(models.Model):
     def save(self, *args, **kwargs):
         if self.pk and AuditLogEntry.objects.filter(pk=self.pk).exists():
             raise PermissionError("AuditLogEntry rows are append-only and cannot be modified.")
-        super().save(*args, **kwargs)
+
+        import hashlib
+        import json
+
+        from django.db import connection, transaction
+
+        with transaction.atomic():
+            if connection.vendor == "postgresql":
+                with connection.cursor() as cursor:
+                    cursor.execute(
+                        "SELECT pg_advisory_xact_lock(hashtext(%s))", ["citramac:audit-chain"]
+                    )
+
+            previous = (
+                AuditLogEntry.objects.filter(entry_hash__regex=r"^[0-9a-f]{64}$")
+                .order_by("-timestamp", "-pk")
+                .values_list("entry_hash", flat=True)
+                .first()
+            )
+            self.prev_hash = previous or "GENESIS"
+
+            payload = {
+                "id": str(self.pk),
+                "organization_id": str(self.organization_id) if self.organization_id else None,
+                "branch_id": str(self.branch_id) if self.branch_id else None,
+                "actor_user_id": str(self.actor_user_id) if self.actor_user_id else None,
+                "actor_role": self.actor_role,
+                "action": self.action,
+                "model": self.model,
+                "object_id": self.object_id,
+                "field_diff": self.field_diff,
+                "source_ip": str(self.source_ip) if self.source_ip else None,
+                "request_id": self.request_id,
+                "session_id": self.session_id,
+                "outcome": self.outcome,
+                "environment": self.environment,
+                "service": self.service,
+                "prev_hash": self.prev_hash,
+            }
+            canonical = json.dumps(payload, sort_keys=True, separators=(",", ":"), default=str)
+            self.entry_hash = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+            super().save(*args, **kwargs)
 
     def delete(self, *args, **kwargs):
         raise PermissionError("AuditLogEntry rows are append-only and cannot be deleted.")
