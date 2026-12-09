@@ -167,6 +167,9 @@ class SupportAccessGrant(TenantScopedModel):
     reason = models.TextField()
     reference = models.CharField("Support ticket reference", max_length=64, blank=True)
     duration_hours = models.PositiveSmallIntegerField(default=4)
+    # Read-only unless the request asked to make changes and the facility
+    # approved it as such; the facility sees which before deciding.
+    allow_changes = models.BooleanField(default=False)
     status = models.CharField(max_length=10, choices=STATUS_CHOICES, default=STATUS_REQUESTED)
     decided_by = models.ForeignKey(
         "accounts.User", on_delete=models.SET_NULL, null=True, blank=True, related_name="+"
