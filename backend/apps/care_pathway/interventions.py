@@ -380,9 +380,30 @@ ROUTES = [
     ("SC", "Subcutaneous (SC)"),
     ("SL", "Sublingual"),
 ]
-# Frequencies the MAR can turn into dose times (FREQUENCY_SLOTS below), plus a
-# single stat dose, which has no scheduled time and is recorded as unscheduled.
-FREQUENCIES = ["Once daily", "Mane", "Nocte", "BD", "TDS", "QDS", "Stat (once)"]
+# Depot / long-acting intervals in days (R4 timing.repeat: frequency 1 per
+# `period` days). The first dose is due on the order's `first_due_on`; each later
+# one is due an interval after the last dose given (2026-12-09).
+INTERVAL_FREQUENCIES = {
+    "Weekly": 7,
+    "Every 2 weeks": 14,
+    "Every 3 weeks": 21,
+    "Every 4 weeks": 28,
+    "Every 12 weeks": 84,
+}
+# Frequencies the MAR can turn into dose times (FREQUENCY_SLOTS below), a single
+# stat dose, which has no scheduled time and is recorded as unscheduled, and the
+# depot intervals.
+FREQUENCIES = [
+    "Once daily",
+    "Mane",
+    "Nocte",
+    "BD",
+    "TDS",
+    "QDS",
+    "Stat (once)",
+    *INTERVAL_FREQUENCIES,
+]
+MAX_COURSE_DAYS = 365
 # Allergy status that locks prescribing until it is assessed.
 PRESCRIBING_LOCKED = ("UNKNOWN", "")
 
@@ -453,6 +474,11 @@ def _order_row(item):
         "status_changed_at": item.status_changed_at,
         "dispense_quantity": item.dispense_quantity,
         "replaces": str(item.replaces_id or ""),
+        "duration_days": item.duration_days,
+        "ends_at": item.ends_at,
+        "interval_days": interval_days(item),
+        "first_due_on": item.first_due_on,
+        "next_due_on": next_due_on(item) if item.status == "active" else None,
     }
 
 
@@ -495,6 +521,8 @@ def prescribing_state(patient, user):
         "can_prescribe": can_prescribe(user),
         "is_senior": plan_extras.can_cosign(user),
         "frequencies": FREQUENCIES,
+        "interval_frequencies": list(INTERVAL_FREQUENCIES),
+        "max_course_days": MAX_COURSE_DAYS,
         # Who can be named as giving a telephone order (not yourself).
         "prescribers": [
             {"id": str(u.pk), "name": u.get_full_name() or u.email}
@@ -632,6 +660,14 @@ def place_order(patient, user, data):
         frequency = str(data.get("frequency") or "")
         if frequency not in FREQUENCIES:
             raise ValidationError({"frequency": "Choose the frequency, or mark the order PRN."})
+    duration_days = _course_days(data.get("duration_days"))
+    if duration_days and frequency == "Stat (once)":
+        raise ValidationError(
+            {"duration_days": "A stat dose is given once; leave the course length blank."}
+        )
+    first_due_on = None
+    if frequency in INTERVAL_FREQUENCIES:
+        first_due_on = _first_due(data.get("first_due_on"))
     dispense_quantity = data.get("dispense_quantity")
     if dispense_quantity in (None, ""):
         dispense_quantity = None
@@ -710,6 +746,9 @@ def place_order(patient, user, data):
         + [{"level": "WARN", "text": t} for t in checks["warnings"]],
         allergy_override_reason=override if checks["blocking"] else "",
         dispense_quantity=dispense_quantity,
+        duration_days=duration_days,
+        ends_at=rx.prescribed_at + timedelta(days=duration_days) if duration_days else None,
+        first_due_on=first_due_on,
     )
     if replaces is not None:
         from . import medication_orders
@@ -742,6 +781,41 @@ def place_order(patient, user, data):
             subject_id=item.pk,
         )
     return item
+
+
+def _course_days(value):
+    """The course length in whole days, 1–MAX_COURSE_DAYS, or None (no end)."""
+    if value in (None, ""):
+        return None
+    try:
+        days = int(value)
+    except (TypeError, ValueError):
+        days = 0
+    if not 1 <= days <= MAX_COURSE_DAYS:
+        raise ValidationError(
+            {
+                "duration_days": f"Course length is 1 to {MAX_COURSE_DAYS} days, or blank to run until stopped."
+            }
+        )
+    return days
+
+
+def _first_due(value):
+    """A depot's first due date: required, from 90 days ago (a client already on
+    the depot) to a year ahead."""
+    from django.utils.dateparse import parse_date
+
+    due = parse_date(str(value or ""))
+    if due is None:
+        raise ValidationError(
+            {"first_due_on": "A depot order needs the date its first dose is due."}
+        )
+    today = facility_time.local_date()
+    if not today - timedelta(days=90) <= due <= today + timedelta(days=365):
+        raise ValidationError(
+            {"first_due_on": "The first dose is due between 90 days ago and a year from today."}
+        )
+    return due
 
 
 def _order_for_request(patient, request_id):
@@ -859,6 +933,8 @@ def apply_confirmation(req, user, action):
 # ── MAR ──
 # VERIFY: the facility's drug-round times. Times are facility wall-clock times
 # (settings.FACILITY_TIME_ZONE, via facility_time), not UTC.
+# VERIFY: the facility's depot clinic time, as for the drug rounds.
+DEPOT_DOSE_TIME = time(8, 0)
 FREQUENCY_SLOTS = {
     "once daily": ["08:00"],
     "mane": ["08:00"],
@@ -939,23 +1015,61 @@ def prn_given_24h(item, now=None):
     ).count()
 
 
+def interval_days(item):
+    """A depot order's interval in days, or None for any other frequency."""
+    return None if item.is_prn else INTERVAL_FREQUENCIES.get(item.frequency or "")
+
+
+def next_due_on(item):
+    """When a depot order's next dose is due: an interval after the last dose
+    given under this order, else its first due date. None when it is not a
+    depot order, or the course ends first."""
+    from apps.ipd_ward.models import MedicationAdministration
+
+    days = interval_days(item)
+    if not days:
+        return None
+    last = (
+        MedicationAdministration.objects.filter(prescription_item=item, status="ADMINISTERED")
+        .order_by("-administered_at")
+        .values_list("administered_at", flat=True)
+        .first()
+    )
+    due = facility_time.local_date(last) + timedelta(days=days) if last else item.first_due_on
+    if due is None or (item.ends_at and _depot_time(due) >= item.ends_at):
+        return None
+    return due
+
+
+def _depot_time(day):
+    return facility_time.combine_local(day, DEPOT_DOSE_TIME)
+
+
 def slot_times(item, now=None):
-    """Today's scheduled dose times for a regular order (none for PRN or stat)."""
+    """Today's scheduled dose times for a regular order (none for PRN or stat).
+    A depot has one: its due time, once the due date has come (an overdue depot
+    stays until it is recorded). Nothing at or after the end of the course."""
     if item.is_prn:
         return []
+    if interval_days(item):
+        due = next_due_on(item)
+        return [_depot_time(due)] if due and due <= facility_time.local_date(now) else []
     day = facility_time.local_date(now)
     times = []
     for hhmm in FREQUENCY_SLOTS.get((item.frequency or "").strip().lower(), []):
         hour, minute = (int(x) for x in hhmm.split(":"))
         times.append(facility_time.combine_local(day, time(hour, minute)))
-    return times
+    return [t for t in times if not item.ends_at or t < item.ends_at]
 
 
 def open_slot_times(item, now=None):
     """Dose times a nurse can still chart: today's, plus yesterday's from the
     last 24 h, so a 22:00 dose not recorded by midnight stays on the MAR as
-    missed instead of disappearing (audit 2026-12-07)."""
+    missed instead of disappearing (audit 2026-12-07). A depot's due time
+    stays open however overdue it is."""
     now = now or timezone.now()
+    if interval_days(item):
+        return slot_times(item, now)
     times = slot_times(item, now) + slot_times(item, now - timedelta(days=1))
     return sorted(t for t in set(times) if t >= now - timedelta(hours=24))
 
@@ -997,6 +1111,9 @@ def _order_mar(item, entries, now, allergies=None):
         times = set(open_slot_times(item, now)) | {
             t for t, e in by_time.items() if e.status == "SCHEDULED"
         }
+        if interval_days(item):
+            # A depot given today moves its due date on; keep today's record in view.
+            times |= {t for t in by_time if t >= now - timedelta(hours=24)}
     else:
         times = {t for t, e in by_time.items() if e.status != "SCHEDULED"}
     for at in sorted(times):
@@ -1094,9 +1211,10 @@ def _mar_row(e, now):
     }
 
 
-def witness_choices(admission, user=None):
-    """[{"id", "name"}] — clinical staff who can open the admission's branch and
-    may witness a controlled-drug dose; never the person giving it."""
+def witness_choices(admission, user=None, encounter=None):
+    """[{"id", "name"}] — clinical staff who can open the admission's (or, for
+    a depot given in clinic, the visit's) branch and may witness a
+    controlled-drug dose; never the person giving it."""
     from . import task_assignees
 
     branch_id = None
@@ -1105,11 +1223,14 @@ def witness_choices(admission, user=None):
         branch_id = (episode.branch_id if episode else None) or getattr(
             admission.encounter, "branch_id", None
         )
-    people = task_assignees.people_at_branch(admission.organization_id, branch_id)
+        organization_id = admission.organization_id
+    else:
+        branch_id, organization_id = encounter.branch_id, encounter.organization_id
+    people = task_assignees.people_at_branch(organization_id, branch_id)
     return [p for p in people if not user or p["id"] != str(user.pk)]
 
 
-def resolve_witness(admission, user, witness_id):
+def resolve_witness(admission, user, witness_id, encounter=None):
     """The witness for a controlled-drug dose: a named member of the clinical
     staff, picked from the list, who is not the person giving the dose."""
     wanted = str(witness_id or "").strip()
@@ -1119,7 +1240,7 @@ def resolve_witness(admission, user, witness_id):
         )
     if wanted == str(user.pk):
         raise ValidationError({"witness": "The witness must be someone other than you."})
-    if not any(p["id"] == wanted for p in witness_choices(admission, user)):
+    if not any(p["id"] == wanted for p in witness_choices(admission, user, encounter)):
         raise ValidationError({"witness": "Choose the witness from the clinical staff list."})
     from apps.accounts.models import User
 
@@ -1229,7 +1350,7 @@ def record_administration(
     witness_user = None
     if outcome == "ADMINISTERED":
         if entry.controlled_drug:
-            witness_user = resolve_witness(entry.admission, user, witness)
+            witness_user = resolve_witness(entry.admission, user, witness, entry.encounter)
         if entry.is_prn and not (indication or "").strip():
             raise ValidationError({"prn_indication": "Say why the PRN dose is being given now."})
         if entry.is_prn and order:

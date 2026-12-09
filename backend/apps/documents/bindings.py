@@ -368,7 +368,7 @@ def _mar(ctx):
     from apps.ipd_ward.models import MedicationAdministration
 
     rows = list(
-        MedicationAdministration.objects.filter(admission__patient=ctx.patient)
+        MedicationAdministration.objects.filter(patient=ctx.patient)
         .select_related("prescription_item__drug", "administered_by")
         .order_by("-scheduled_time")[:30]
     )

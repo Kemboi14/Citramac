@@ -282,6 +282,12 @@ urlpatterns = [
         name="care-mar-order-administer",
     ),
     path("care/mar/<uuid:pk>/effect/", iview.MarEffectView.as_view(), name="care-mar-effect"),
+    path("care/depots/", iview.DepotsDueView.as_view(), name="care-depots-due"),
+    path(
+        "care/clients/<uuid:patient_id>/depots/<uuid:item_id>/administer/",
+        iview.DepotGivenView.as_view(),
+        name="care-depot-administer",
+    ),
     path(
         "care/clients/<uuid:patient_id>/restrictive-practice/",
         iview.RestrictivePracticeView.as_view(),

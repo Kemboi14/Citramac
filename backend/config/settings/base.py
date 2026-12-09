@@ -413,6 +413,11 @@ CELERY_BEAT_SCHEDULE = {
         "task": "apps.care_pathway.tasks.sweep_legal_statuses",
         "schedule": crontab(minute=5),
     },
+    # Medication orders whose course length has run end as `completed`.
+    "complete-finished-courses": {
+        "task": "apps.care_pathway.tasks.complete_finished_courses",
+        "schedule": crontab(minute="*/15"),
+    },
 }
 
 # How far ahead of an appointment its one reminder email goes out.

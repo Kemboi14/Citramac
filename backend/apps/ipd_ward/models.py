@@ -277,7 +277,22 @@ class MedicationAdministration(TenantScopedModel):
         ("WITHHELD", "Withheld"),
     ]
 
-    admission = models.ForeignKey(Admission, on_delete=models.PROTECT, related_name="mar_entries")
+    # A dose on the ward belongs to the admission. A depot injection given in
+    # clinic has no admission: it belongs to that visit's encounter (R4
+    # MedicationAdministration.context), 2026-12-09.
+    admission = models.ForeignKey(
+        Admission, on_delete=models.PROTECT, related_name="mar_entries", null=True, blank=True
+    )
+    encounter = models.ForeignKey(
+        "clinical_encounter.Encounter",
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="+",
+    )
+    patient = models.ForeignKey(
+        "client_registry.Patient", on_delete=models.PROTECT, related_name="+"
+    )
     prescription_item = models.ForeignKey(
         PrescriptionItem, on_delete=models.SET_NULL, null=True, blank=True, related_name="+"
     )
@@ -312,8 +327,13 @@ class MedicationAdministration(TenantScopedModel):
     # placed matches it (care_pathway.interventions.require_allergy_reason).
     allergy_override_reason = models.CharField(max_length=400, blank=True)
 
+    def save(self, *args, **kwargs):
+        if self.patient_id is None and self.admission_id:
+            self.patient_id = self.admission.patient_id
+        super().save(*args, **kwargs)
+
     def __str__(self):
-        return f"MAR entry for {self.admission} @ {self.scheduled_time}"
+        return f"MAR entry for {self.admission or self.encounter} @ {self.scheduled_time}"
 
 
 class NursingNote(TenantScopedModel):

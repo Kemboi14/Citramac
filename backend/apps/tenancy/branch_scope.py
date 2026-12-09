@@ -84,6 +84,7 @@ BRANCH_SCOPED = {
     "ipd_ward.MedicationAdministration": (
         "admission__episode__branch",
         "admission__encounter__branch",
+        "encounter__branch",
     ),
     "ipd_ward.NursingNote": ("admission__episode__branch", "admission__encounter__branch"),
     "ipd_ward.Room": ("ward__branch",),

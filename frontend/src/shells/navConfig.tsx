@@ -6,6 +6,7 @@ import {
   Brain,
   Building2,
   ClipboardCheck,
+  Syringe,
   ClipboardList,
   Download,
   CreditCard,
@@ -243,6 +244,12 @@ export const CLINICAL_NAV: NavGroup[] = [
             to: "/clinical/pharmacy",
             icon: Pill,
             permission: [CLINICAL, PHARMACY],
+          },
+          {
+            label: "Depot injections due",
+            to: "/clinical/pharmacy/depots",
+            icon: Syringe,
+            permission: CLINICAL,
           },
           {
             label: "Stock & receiving",

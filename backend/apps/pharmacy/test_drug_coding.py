@@ -224,7 +224,7 @@ class FhirR4ConformanceDrugCodingExamplesTests(TestCase):
 
         for path in sorted(EXAMPLES.parent.parent.glob("*/fhir_examples/*.json")):
             walk(json.loads(path.read_text()), path.name)
-        self.assertEqual(sorted(set(seen)), ["AC10678", "AC11410", "GE10410"])
+        self.assertEqual(sorted(set(seen)), ["AC10678", "AC11410", "GE10410", "GE11503"])
 
     def test_the_omission_example_has_no_coding(self):
         bundle = json.loads((EXAMPLES / "allergy-omission-not-coded-drug-class.json").read_text())

@@ -23,6 +23,8 @@ ORDER_STATUS_EXAMPLES = (
     "medication-routine-national-product",
     "medication-edge-stopped-replaced",
     "medication-omission-entered-in-error",
+    "medication-depot-every-4-weeks",
+    "medication-edge-course-completed",
 )
 
 
@@ -258,4 +260,4 @@ class FhirR4ConformanceMedicationOrderExamplesTests(ModulesTestCase):
                 for coding in resource.get("statusReason", {}).get("coding", []):
                     self.assertEqual(coding["system"], STATUS_REASON_SYSTEM)
                     self.assertEqual(coding["display"], codes[coding["code"]])
-        self.assertTrue({"active", "stopped", "entered-in-error"} <= set(statuses))
+        self.assertTrue({"active", "stopped", "entered-in-error", "completed"} <= set(statuses))

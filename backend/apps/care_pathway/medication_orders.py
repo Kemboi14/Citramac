@@ -22,6 +22,7 @@ from rest_framework.exceptions import PermissionDenied, ValidationError
 STATUS_REASON_VALUESET_ID = "medication-order-status-reason"
 STATUS_REASON_SYSTEM = "http://terminology.hl7.org/CodeSystem/medicationrequest-status-reason"
 REPLACED_TEXT = "Replaced by a new order"
+COMPLETED_TEXT = "Course complete"
 
 # action → (statuses it may start from, status it leads to)
 ACTIONS = {
@@ -38,9 +39,18 @@ ACTION_WORDS = {
 }
 
 
+def course_ended(item, now=None):
+    return bool(item.ends_at and item.ends_at <= (now or timezone.now()))
+
+
 def not_actionable_message(item, doing):
     """Why nothing may be done with an order that is not active, or ""."""
     if item.status == "active":
+        if course_ended(item):
+            # Ended, and not yet marked completed by the sweep.
+            from .facility_time import local_format
+
+            return f"This order's course ended on {local_format(item.ends_at, '%d %b %Y %H:%M')}, so it can't be {doing}."
         return ""
     label = dict(type(item).STATUS_CHOICES).get(item.status, item.status).lower()
     return f"This order is {label}, so it can't be {doing}."
@@ -141,7 +151,7 @@ def change_status(item, user, action, reason_code="", note=""):
         raise ValidationError({"action": "Use hold, resume, stop or entered_in_error."})
     item = type(item).objects.select_for_update().get(pk=item.pk)
     allowed_from, to_status = ACTIONS[action]
-    if item.status not in allowed_from:
+    if item.status not in allowed_from or course_ended(item):
         raise ValidationError(
             {"detail": not_actionable_message(item, ACTION_WORDS[action]) or "No change."}
         )
@@ -164,6 +174,32 @@ def change_status(item, user, action, reason_code="", note=""):
     return _record(
         item, user, to_status, reason_code=reason_code, reason_text=reason_text, note=note
     )
+
+
+def complete_finished_courses(now=None):
+    """Mark every active or held order whose course has ended `completed`, with
+    a status change by the system. Returns how many."""
+    from apps.clinical_encounter.models import PrescriptionItem
+
+    now = now or timezone.now()
+    done = 0
+    due = PrescriptionItem.all_objects.filter(
+        status__in=("active", "on-hold"), ends_at__lte=now
+    ).values_list("pk", flat=True)
+    for pk in list(due):
+        with transaction.atomic():
+            item = PrescriptionItem.all_objects.select_for_update().get(pk=pk)
+            if item.status not in ("active", "on-hold") or not course_ended(item, now):
+                continue
+            _record(
+                item,
+                None,
+                "completed",
+                reason_text=COMPLETED_TEXT,
+                note=f"The {item.duration_days}-day course ended.",
+            )
+            done += 1
+    return done
 
 
 def stop_replaced(old, user, new_item):

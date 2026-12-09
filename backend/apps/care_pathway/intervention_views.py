@@ -237,7 +237,7 @@ class MarAdministerView(APIView):
             override_reason=d.get("override_reason", ""),
             allergy_override_reason=d.get("allergy_override_reason", ""),
         )
-        return Response(iv.mar_today(entry.admission.patient))
+        return Response(iv.mar_today(entry.patient))
 
 
 class MarOrderAdministerView(APIView):
@@ -272,12 +272,57 @@ class MarOrderAdministerView(APIView):
         return Response(iv.mar_today(patient), status=status.HTTP_201_CREATED)
 
 
+class DepotsDueView(APIView):
+    """GET care/depots/ — depot injections due within a week, or overdue, at the
+    user's branches. Lists names, so each client listed is a VIEW audit entry."""
+
+    @clinical_only()
+    def get(self, request):
+        from apps.client_registry.models import Patient
+        from apps.sysadmin_audit.audit import log_view
+
+        from . import depots
+
+        rows = depots.due_list()
+        for patient in Patient.objects.filter(pk__in={r["patient_id"] for r in rows}):
+            log_view(patient)
+        return Response({"due": rows, "within_days": depots.DUE_WITHIN_DAYS})
+
+
+class DepotGivenView(APIView):
+    """POST care/clients/<id>/depots/<item>/administer/ {outcome, notes, witness, …}
+    — a depot dose given (declined, withheld) in clinic."""
+
+    @clinical_only()
+    def post(self, request, patient_id, item_id):
+        from . import depots
+
+        patient = _patient(patient_id)
+        item = get_object_or_404(
+            PrescriptionItem, pk=item_id, prescription__encounter__patient=patient
+        )
+        d = request.data
+        entry = depots.record_in_clinic(
+            patient,
+            item,
+            request.user,
+            d.get("outcome"),
+            notes=d.get("notes", ""),
+            witness=d.get("witness") or "",
+            allergy_override_reason=d.get("allergy_override_reason", ""),
+        )
+        return Response(
+            {"entry": str(entry.pk), "status": entry.status, "next_due_on": iv.next_due_on(item)},
+            status=status.HTTP_201_CREATED,
+        )
+
+
 class MarEffectView(APIView):
     @clinical_only()
     def post(self, request, pk):
         entry = get_object_or_404(MedicationAdministration, pk=pk)
         iv.record_effect(entry, request.user, request.data.get("effect"))
-        return Response(iv.mar_today(entry.admission.patient))
+        return Response(iv.mar_today(entry.patient))
 
 
 def _episode_row(e):
