@@ -25,10 +25,6 @@ def write_event(organization_id, action, model, object_id, field_diff=None):
         field_diff=field_diff or {},
         source_ip=context["source_ip"],
         request_id=context["request_id"],
-        session_id=context["session_id"],
-        outcome=context["outcome"],
-        environment=context["environment"],
-        service=context["service"],
     )
 
 

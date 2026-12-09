@@ -44,9 +44,9 @@ class SecurityPolicy(models.Model):
     password_history_count = models.PositiveSmallIntegerField(default=5)
     max_failed_login_attempts = models.PositiveSmallIntegerField(default=5)
     lockout_duration_minutes = models.PositiveSmallIntegerField(default=30)
-    session_timeout_minutes = models.PositiveSmallIntegerField(default=15)
+    session_timeout_minutes = models.PositiveSmallIntegerField(default=30)
     max_concurrent_sessions = models.PositiveSmallIntegerField(default=3)
-    token_expiry_minutes = models.PositiveSmallIntegerField(default=15)
+    token_expiry_minutes = models.PositiveSmallIntegerField(default=60)
     rate_limit_per_minute = models.PositiveIntegerField(default=120)
     data_retention_years = models.PositiveSmallIntegerField(default=7)
 

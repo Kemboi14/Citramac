@@ -1,7 +1,6 @@
 from django.conf import settings
 from rest_framework import serializers
 
-from .identifier_crypto import blind_index, decrypt_identifier, encrypt_identifier
 from .models import (
     AllergyRecord,
     Appointment,
@@ -71,13 +70,8 @@ class ErasureRequestSerializer(serializers.ModelSerializer):
 class EmergencyContactSerializer(serializers.ModelSerializer):
     class Meta:
         model = EmergencyContact
-        fields = ["id", "patient", "name", "relationship", "phone", "email", "address", "id_number"]
+        fields = ["id", "patient", "name", "relationship", "phone", "email", "address"]
         read_only_fields = ["patient"]
-
-    def to_representation(self, instance):
-        data = super().to_representation(instance)
-        data["id_number"] = decrypt_identifier(instance.id_number_encrypted)
-        return data
 
 
 class AllergyRecordSerializer(serializers.ModelSerializer):
@@ -198,18 +192,6 @@ class AttachmentSerializer(serializers.ModelSerializer):
                     }
                 )
         return super().update(instance, validated_data)
-
-    def create(self, validated_data):
-        import hashlib
-
-        uploaded = validated_data["file"]
-        digest = hashlib.sha256()
-        for chunk in uploaded.chunks():
-            digest.update(chunk)
-        instance = super().create(validated_data)
-        instance.sha256 = digest.hexdigest()
-        instance.save(update_fields=["sha256"])
-        return instance
 
     def get_name(self, obj):
         from .attachment_access import display_name
@@ -433,16 +415,6 @@ class PatientDetailSerializer(serializers.ModelSerializer):
                 }
                 if missing:
                     raise serializers.ValidationError(missing)
-        if "national_id" in attrs:
-            value = str(attrs.pop("national_id") or "").strip()
-            attrs["national_id"] = ""
-            attrs["national_id_encrypted"] = encrypt_identifier(value)
-            attrs["national_id_index"] = blind_index(value)
-        if "passport_number" in attrs:
-            value = str(attrs.pop("passport_number") or "").strip()
-            attrs["passport_number"] = ""
-            attrs["passport_number_encrypted"] = encrypt_identifier(value)
-            attrs["passport_number_index"] = blind_index(value)
         return attrs
 
     def validate_photo(self, value):
@@ -450,12 +422,6 @@ class PatientDetailSerializer(serializers.ModelSerializer):
             max_mb = settings.AVATAR_MAX_SIZE_BYTES // (1024 * 1024)
             raise serializers.ValidationError(f"Client photo must be {max_mb}MB or smaller.")
         return value
-
-    def to_representation(self, instance):
-        data = super().to_representation(instance)
-        data["national_id"] = decrypt_identifier(instance.national_id_encrypted)
-        data["passport_number"] = decrypt_identifier(instance.passport_number_encrypted)
-        return data
 
 
 # Where a manually booked appointment's work is done, by its type

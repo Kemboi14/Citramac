@@ -12,7 +12,6 @@ from config.errors import error_response
 
 from .consent import capture_consent
 from .erasure import execute_erasure
-from .identifier_crypto import blind_index
 from .identity import generate_citramac_number
 from .models import (
     AllergyRecord,
@@ -262,7 +261,6 @@ class PatientViewSet(AuditedReadMixin, NoHardDeleteMixin, viewsets.ModelViewSet)
                     | models.Q(uhid_number__icontains=q)
                     | models.Q(citramac_number__icontains=q)
                     | models.Q(national_id__icontains=q)
-                    | models.Q(national_id_index=blind_index(q))
                 )
         return queryset
 

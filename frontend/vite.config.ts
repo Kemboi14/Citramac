@@ -6,8 +6,6 @@ import react from "@vitejs/plugin-react";
 export default defineConfig({
   plugins: [react()],
   test: {
-    include: ["src/**/*.test.{ts,tsx}"],
-    exclude: ["tests/**", "node_modules/**"],
     environment: "jsdom",
     setupFiles: "./src/setupTests.ts",
     globals: true,

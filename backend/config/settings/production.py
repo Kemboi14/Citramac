@@ -60,16 +60,3 @@ SPECTACULAR_SETTINGS = {  # noqa: F405
 # Secrets (DB creds, SHA API keys, JWT signing keys, SMTP creds) are sourced from
 # Kubernetes Secret objects backed by a managed secrets manager, never baked into
 # images — per docs/09-SECURITY-COMPLIANCE.md §9.1.
-
-JWT_ALGORITHM = env("JWT_ALGORITHM", default="ES256")  # noqa: F405
-JWT_SIGNING_KEY = env("JWT_SIGNING_KEY", default="")  # noqa: F405
-JWT_VERIFYING_KEY = env("JWT_VERIFYING_KEY", default="")  # noqa: F405
-if JWT_ALGORITHM != "ES256":
-    raise ImproperlyConfigured("JWT_ALGORITHM must be ES256 in production.")
-if not JWT_SIGNING_KEY or not JWT_VERIFYING_KEY:
-    raise ImproperlyConfigured("JWT_SIGNING_KEY and JWT_VERIFYING_KEY must be set in production.")
-SIMPLE_JWT["ALGORITHM"] = JWT_ALGORITHM  # noqa: F405
-SIMPLE_JWT["SIGNING_KEY"] = JWT_SIGNING_KEY  # noqa: F405
-SIMPLE_JWT["VERIFYING_KEY"] = JWT_VERIFYING_KEY  # noqa: F405
-
-ENVIRONMENT_NAME = "production"

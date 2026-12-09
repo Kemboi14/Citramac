@@ -142,32 +142,4 @@ def custom_exception_handler(exc, context):
     )
     message = _friendly_message(exc, detail, code) or str(detail)
     response.data = {"error": {"code": str(code).upper(), "message": message}}
-
-    if response.status_code in (401, 403, 423, 429):
-        try:
-            from apps.sysadmin_audit.audit import write_event
-            from apps.sysadmin_audit.models import AuditLogEntry
-
-            request = context.get("request")
-            user = getattr(request, "user", None)
-            organization_id = getattr(user, "organization_id", None)
-            if organization_id is None:
-                from apps.tenancy.context import get_current_organization_id
-
-                organization_id = get_current_organization_id()
-            write_event(
-                organization_id,
-                AuditLogEntry.ACTION_ACCESS_DENIED,
-                "api.request",
-                getattr(request, "path", ""),
-                {
-                    "outcome": {"old": None, "new": str(response.status_code)},
-                    "method": {"old": None, "new": getattr(request, "method", "")},
-                    "code": {"old": None, "new": str(code).upper()},
-                },
-            )
-        except Exception:
-            # Audit failure must never change the security decision or expose data.
-            pass  # nosec B110
-
     return response
