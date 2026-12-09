@@ -1,0 +1,151 @@
+#!/usr/bin/env bash
+# Encrypted storage for everything CITRAMAC keeps on a single-node VPS:
+# k3s state (Postgres data, Secrets, container images), kubelet volumes, pod
+# logs, and /opt/citramac (uploaded files, database dumps, the checkout).
+#
+# One LUKS2 container file (AES-256-XTS, Argon2id) mounted at $VAULT, with each
+# directory bind-mounted back to where k3s, nginx and auto-deploy expect it.
+# It is unlocked by a passphrase typed after each boot, so a copied disk or
+# provider snapshot does not carry the key. Until it is unlocked, k3s and
+# auto-deploy refuse to start (systemd ConditionPathIsMountPoint), so Postgres
+# can never start empty on the plain disk.
+#
+#   citramac-vault setup SIZE   once: create, copy the data in, switch over
+#   citramac-vault open         after boot: unlock, mount, start k3s
+#   citramac-vault close        stop k3s and lock
+#   citramac-vault status
+#   citramac-vault purge-plain  after checking the site: delete the plain
+#                               originals left by setup and overwrite free space
+set -euo pipefail
+
+VAULT_FILE=${VAULT_FILE:-/srv/citramac-vault.luks}
+VAULT=${VAULT:-/srv/citramac-vault}
+MAPPER=citramac-vault
+DIRS=(/var/lib/rancher /var/lib/kubelet /var/log/pods /opt/citramac)
+
+die() { echo "citramac-vault: $*" >&2; exit 1; }
+[[ $EUID -eq 0 ]] || die "run as root"
+name() { echo "${1#/}" | tr / _; }   # /var/lib/rancher -> var_lib_rancher
+
+bind_all() {
+  for d in "${DIRS[@]}"; do
+    mountpoint -q "$d" || mount --bind "$VAULT/$(name "$d")" "$d"
+  done
+}
+
+stop_k3s() {
+  systemctl stop citramac-autodeploy.timer 2>/dev/null || true
+  systemctl stop k3s 2>/dev/null || true
+  # Unmounts pod volumes and stops containers that outlive the k3s service.
+  [[ -x /usr/local/bin/k3s-killall.sh ]] && /usr/local/bin/k3s-killall.sh >/dev/null 2>&1 || true
+}
+
+start_k3s() {
+  systemctl start k3s
+  systemctl start citramac-autodeploy.timer 2>/dev/null || true
+}
+
+install_guards() {
+  # k3s and auto-deploy only run with the vault mounted; k3s waits for `open`.
+  for unit in k3s citramac-autodeploy; do
+    mkdir -p "/etc/systemd/system/$unit.service.d"
+    {
+      echo "[Unit]"
+      for d in "${DIRS[@]}"; do echo "ConditionPathIsMountPoint=$d"; done
+    } >"/etc/systemd/system/$unit.service.d/citramac-vault.conf"
+  done
+  systemctl daemon-reload
+  systemctl disable k3s >/dev/null 2>&1 || true
+}
+
+case "${1:-}" in
+setup)
+  size=${2:?usage: citramac-vault setup SIZE (e.g. 40G)}
+  [[ -e $VAULT_FILE ]] && die "$VAULT_FILE already exists"
+  command -v cryptsetup >/dev/null || die "install cryptsetup first"
+  for d in "${DIRS[@]}"; do [[ -e $d.plain ]] && die "$d.plain exists from an earlier run"; done
+  fallocate -l "$size" "$VAULT_FILE"
+  chmod 600 "$VAULT_FILE"
+  # Typed at a terminal, or one line on stdin (cryptsetup reads it the same way).
+  if [[ -t 0 ]]; then
+    read -rsp "Vault passphrase (asked for after every reboot): " pass; echo
+    read -rsp "Again: " again; echo
+    [[ $pass == "$again" ]] || die "passphrases differ"
+  else
+    IFS= read -r pass
+  fi
+  ((${#pass} >= 20)) || die "use a passphrase of at least 20 characters"
+  printf '%s\n' "$pass" | cryptsetup luksFormat --type luks2 --cipher aes-xts-plain64 \
+    --key-size 512 --hash sha512 --pbkdf argon2id --batch-mode "$VAULT_FILE"
+  cryptsetup luksHeaderBackup "$VAULT_FILE" --header-backup-file "$VAULT_FILE.header"
+  chmod 600 "$VAULT_FILE.header"
+  printf '%s\n' "$pass" | cryptsetup open "$VAULT_FILE" "$MAPPER"
+  unset pass again
+  mkfs.ext4 -q -L citramac-vault "/dev/mapper/$MAPPER"
+  mkdir -p "$VAULT" && mount "/dev/mapper/$MAPPER" "$VAULT" && chmod 700 "$VAULT"
+  stop_k3s
+  for d in "${DIRS[@]}"; do
+    mkdir -p "$d"
+    rsync -aHAX --numeric-ids "$d/" "$VAULT/$(name "$d")/"
+  done
+  # Keep the plain originals until the site is checked; purge-plain removes them.
+  for d in "${DIRS[@]}"; do
+    mv "$d" "$d.plain"
+    mkdir -p "$d"
+    chmod --reference="$d.plain" "$d"; chown --reference="$d.plain" "$d"
+  done
+  bind_all
+  install_guards
+  start_k3s
+  echo "Done. Check the site, then: citramac-vault purge-plain"
+  echo "Copy $VAULT_FILE.header off this server: with the passphrase it restores a damaged header."
+  ;;
+open)
+  [[ -e /dev/mapper/$MAPPER ]] || cryptsetup open "$VAULT_FILE" "$MAPPER"
+  mkdir -p "$VAULT"
+  mountpoint -q "$VAULT" || mount "/dev/mapper/$MAPPER" "$VAULT"
+  bind_all
+  start_k3s
+  echo "Unlocked; k3s started."
+  ;;
+close)
+  stop_k3s
+  for ((i = ${#DIRS[@]} - 1; i >= 0; i--)); do
+    mountpoint -q "${DIRS[i]}" && umount "${DIRS[i]}"
+  done
+  mountpoint -q "$VAULT" && umount "$VAULT"
+  [[ -e /dev/mapper/$MAPPER ]] && cryptsetup close "$MAPPER"
+  echo "Locked."
+  ;;
+status)
+  if [[ -e /dev/mapper/$MAPPER ]]; then cryptsetup status "$MAPPER" | head -4; else echo "locked"; fi
+  for d in "${DIRS[@]}"; do
+    printf '%-20s %s\n' "$d" "$(mountpoint -q "$d" && echo encrypted || echo 'NOT MOUNTED')"
+  done
+  ;;
+purge-plain)
+  for d in "${DIRS[@]}"; do mountpoint -q "$d" || die "$d is not on the vault; nothing removed"; done
+  for d in "${DIRS[@]}"; do
+    [[ -e $d.plain ]] || continue
+    # k3s-killall leaves nothing mounted under the old copies, but check.
+    grep -q " $d.plain/" /proc/mounts && die "something is still mounted under $d.plain"
+    rm -rf --one-file-system "$d.plain"
+  done
+  # Deleted files stay readable on the disk until overwritten. Fill free space
+  # with zeros, keeping a margin for the other services on this server.
+  margin_kb=$((10 * 1024 * 1024))
+  free_kb=$(df --output=avail -k / | tail -1)
+  fill_mb=$(((free_kb - margin_kb) / 1024))
+  if ((fill_mb > 0)); then
+    fill="/var/tmp/citramac-zero-fill"
+    ionice -c3 dd if=/dev/zero of="$fill" bs=1M count="$fill_mb" status=none conv=fsync || true
+    rm -f "$fill"
+  fi
+  fstrim / 2>/dev/null || true
+  echo "Plain copies removed; free space overwritten except the last 10 GB."
+  ;;
+*)
+  sed -n '2,24p' "$0" | sed 's/^# \{0,1\}//'
+  exit 2
+  ;;
+esac
