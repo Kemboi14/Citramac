@@ -2857,3 +2857,16 @@ On the owner's instructions the same day:
    the `X-Support-Grant` header by hand).
 
 Reversibility: cheap. One added field; no record changes.
+
+### 2026-12-09 (cont.) — encryption at rest on the VPS servers (G09)
+
+On the owner's decisions of 2026-12-09 (a passphrase at reboot; database dumps move onto the
+encrypted volume; demo first, live after a day; the OS upgrade for post-quantum TLS is a separate job):
+everything CITRAMAC keeps on a server's disk is in one LUKS2 container (AES-256-XTS, Argon2id),
+`infra/vps/vault/`. That covers k3s state (Postgres, Redis, Kubernetes Secrets), pod volumes and logs,
+uploaded files, and every database dump. Its passphrase is not on the server: after a reboot the site
+stays down until `citramac-vault open` is run, and k3s and auto-deploy cannot start while it is
+locked. Losing the passphrase loses that server's data. Demo was done on 2026-12-09. Live is not done
+yet. Not covered: field encryption of identifiers (G10) and the other services that share the demo
+server. Not clinical data capture; no FHIR change. Reversibility: cheap until `purge-plain`; afterwards
+the data exists only inside the container.
