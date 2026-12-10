@@ -11,8 +11,8 @@ configuration (settings), not clinical advice.
 """
 
 import uuid
-from decimal import Decimal, InvalidOperation
 from datetime import time, timedelta
+from decimal import Decimal, InvalidOperation
 
 from django.conf import settings
 from django.db import IntegrityError, transaction
