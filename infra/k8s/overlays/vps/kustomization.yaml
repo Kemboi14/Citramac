@@ -69,9 +69,10 @@ patches:
       # Uploaded media (platform/org logos, patient attachments) was landing
       # in the pod's own ephemeral container filesystem — the base
       # Deployment never mounted anything at MEDIA_ROOT (/app/mediafiles).
-      # Host nginx serves the public /media/ path straight from
-      # /opt/citramac/mediafiles (same bind-mount the Compose-era deployment
-      # used, per project deployment notes), so every upload was invisible
+      # Host nginx serves only /media/platform/, /media/organizations/ and
+      # /media/avatars/users/ straight from /opt/citramac/mediafiles and
+      # refuses the rest of /media/ (2026-12-10): client attachments and other
+      # documents are served by the app, signed in and audited. Every upload was invisible
       # to it and 404'd. This hostPath makes writes land where nginx already
       # looks. citramac-backend runs a single replica here (see `replicas:`
       # below), so there's no cross-pod staleness to worry about.
