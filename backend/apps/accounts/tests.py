@@ -399,7 +399,8 @@ class LoginSecurityTests(APITestCase):
 
         for n in range(3):
             self.client.post(
-                reverse("auth-login"), {"email": f"other{n}@org-x.test", "password": "guess"}
+                reverse("auth-login"),
+                {"email": f"other{n}@org-x.test", "password": "guess"},  # pragma: allowlist secret
             )
         self.client.post(
             reverse("auth-login"), {"email": "jane@org-x.test", "password": "Correct!Horse99"}
