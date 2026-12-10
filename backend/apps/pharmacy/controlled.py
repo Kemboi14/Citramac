@@ -194,14 +194,25 @@ def hold_stocktake_if_controlled(take, user):
     ]
     if not held:
         return None
-    return _hold(
-        K.KIND_STOCKTAKE,
-        user,
-        take.store,
-        {"stock_take": str(take.pk)},
-        held,
-        f"stocktake:{take.pk}",
-    )
+    # A declined check is final, so a recount and a new finalise ask again.
+    request_id = f"stocktake:{take.pk}"
+    declined = ControlledStockCheck.objects.filter(
+        kind=K.KIND_STOCKTAKE,
+        client_request_id__startswith=request_id,
+        status=ControlledStockCheck.STATUS_DECLINED,
+    ).count()
+    if declined:
+        request_id = f"{request_id}:{declined}"
+    return _hold(K.KIND_STOCKTAKE, user, take.store, {"stock_take": str(take.pk)}, held, request_id)
+
+
+def stocktake_awaiting_check(take):
+    """Whether this stock-take's corrections are waiting for an Org Admin."""
+    return ControlledStockCheck.objects.filter(
+        kind=K.KIND_STOCKTAKE,
+        client_request_id__startswith=f"stocktake:{take.pk}",
+        status=ControlledStockCheck.STATUS_PENDING,
+    ).exists()
 
 
 def _tell_checkers(check):

@@ -11,9 +11,10 @@ def seal_audit_trail():
 
 @shared_task
 def verify_audit_trail():
-    """Daily: recompute every seal. On failure, platform admins are told in-app,
+    """Daily: check the seal chain and recompute a slice of seals from their rows
+    (integrity.verify). On failure, platform admins are told in-app,
     by email and SMS. The notice names periods only, never row content."""
-    result = integrity.verify()
+    result = integrity.verify(full=False)
     if not result["ok"]:
         from apps.notifications.dispatch import EmailContent, notify, platform_admins
         from apps.notifications.models import Notification

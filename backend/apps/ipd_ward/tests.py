@@ -652,6 +652,35 @@ class AccommodationTests(APITestCase):
             self.assertTrue(all(n.accommodation_type_id == private.id for n in nights))
             self.assertTrue(all(str(n.charge.unit_price) == "5000.00" for n in nights))
 
+    def test_a_discharge_signed_during_the_run_stops_the_next_night_charge(self):
+        """The run reads its stays once; a discharge signed after that read must
+        still stop nights after it from being charged."""
+        from datetime import timedelta
+        from unittest import mock
+
+        from apps.care_pathway import facility_time
+
+        from . import accommodation
+        from .models import BedNight, BedStay
+
+        with platform_admin_context():
+            admission = Admission.objects.create(
+                organization=self.org, patient=self.patient, bed=self.bed_a, admitted_by=self.nurse
+            )
+            start = facility_time.combine_local(facility_time.local_date() - timedelta(days=3))
+            accommodation.open_stay(admission, self.bed_a, start)
+            discharged = start + timedelta(hours=30)  # after the first midnight only
+            real_nights = accommodation._nights
+
+            def discharge_mid_run(stay, now):
+                BedStay.all_objects.filter(pk=stay.pk).update(ended_at=discharged)
+                return real_nights(stay, now)
+
+            now = facility_time.combine_local(facility_time.local_date()) + timedelta(hours=8)
+            with mock.patch.object(accommodation, "_nights", discharge_mid_run):
+                accommodation.charge_nights(now=now)
+            self.assertEqual(BedNight.objects.filter(admission=admission).count(), 1)
+
     def test_beat_task_charges_nights_with_no_tenant_context(self):
         """The beat worker has no tenant set. RLS must not hide every stay from it."""
         from datetime import timedelta

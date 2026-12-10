@@ -392,6 +392,20 @@ class LoginSecurityTests(APITestCase):
         self.assertEqual(response.status_code, 423)
         self.assertEqual(response.data["error"]["code"], "ACCOUNT_LOCKED")
 
+    def test_a_correct_password_does_not_clear_the_address_counter(self):
+        """Guesses at other accounts stay counted against the address after the
+        guesser signs in to their own account."""
+        from django.core.cache import cache
+
+        for n in range(3):
+            self.client.post(
+                reverse("auth-login"), {"email": f"other{n}@org-x.test", "password": "guess"}
+            )
+        self.client.post(
+            reverse("auth-login"), {"email": "jane@org-x.test", "password": "Correct!Horse99"}
+        )
+        self.assertEqual(cache.get("login-lockout-ip:127.0.0.1"), 3)
+
     def test_mfa_is_required_even_when_the_account_flag_is_off(self):
         """MFA is a mandatory control: the per-user flag (Django admin) can't
         switch the second factor off."""

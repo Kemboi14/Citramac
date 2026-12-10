@@ -1,12 +1,19 @@
 import { lazy, Suspense, type ComponentType } from "react";
 import { Loader2 } from "lucide-react";
-import { Navigate, Route, Routes } from "react-router-dom";
+import { Navigate, Route, Routes, useParams } from "react-router-dom";
 import { ActivationPage } from "./auth/ActivationPage";
 import { ForgotPasswordPage } from "./auth/ForgotPasswordPage";
 import { LoginPage } from "./auth/LoginPage";
 import { CookieNotice } from "./legal/CookieNotice";
 import { CookiesPage } from "./legal/CookiesPage";
 import { ProtectedRoute, RootRedirect } from "./auth/ProtectedRoute";
+
+/** Remount a client page when only the client in the URL changes, so the
+ * previous client's data is never shown under the new client's name. */
+function ByClient({ page: Page }: { page: ComponentType }) {
+  const { patientId } = useParams();
+  return <Page key={patientId} />;
+}
 
 // Named-export equivalent of React.lazy (which only accepts a default
 // export) - keeps every page/shell as its own chunk instead of one ~700KB
@@ -434,9 +441,15 @@ function App() {
             />
             <Route path="withdrawal/:patientId" element={<WithdrawalPage />} />
             <Route path="clients/:patientId" element={<Navigate to="triage" replace />} />
-            <Route path="clients/:patientId/actions/:actionKey" element={<InterventionPage />} />
+            <Route
+              path="clients/:patientId/actions/:actionKey"
+              element={<ByClient page={InterventionPage} />}
+            />
             <Route path="clients/:patientId/report" element={<ClientReportPage />} />
-            <Route path="clients/:patientId/allergies" element={<AllergiesPage />} />
+            <Route
+              path="clients/:patientId/allergies"
+              element={<ByClient page={AllergiesPage} />}
+            />
             <Route path="clients/:patientId/registration" element={<RegistrationDetailsPage />} />
             <Route path="clients/:patientId/:view" element={<ClientRecordPage />} />
             <Route path="inpatient" element={<InpatientAdmissionsPage />} />

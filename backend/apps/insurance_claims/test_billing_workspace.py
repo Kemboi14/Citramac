@@ -235,6 +235,19 @@ class BillingWorkspaceTests(APITestCase):
             [h["status"] for h in claim["status_history"]],
             ["DRAFT", "SUBMITTED", "UNDER_REVIEW", "PARTIALLY_APPROVED"],
         )
+        # The payer owes only what it approved; the shortfall is the client's.
+        from decimal import Decimal
+
+        from . import workspace
+
+        with platform_admin_context():
+            self.patient.refresh_from_db()
+            owed_by_payer = workspace._outstanding(self.patient, "claimed_balance")
+            owed_by_client = workspace._outstanding(self.patient)
+        self.assertEqual(owed_by_payer, Decimal("1200.00"))
+        shortfall = Decimal(claim["total_claimed_amount"]) - Decimal("1200.00")
+        self.assertGreaterEqual(owed_by_client, shortfall)
+        self.assertGreater(shortfall, 0)
 
     def test_guarantor_required_when_a_balance_is_left_to_the_client(self):
         self._make_ready()

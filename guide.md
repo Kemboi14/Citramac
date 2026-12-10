@@ -3060,3 +3060,49 @@ From a read-through of the code against the CITRAMAC backlog. Each item fixes ex
    only at preview. Files uploaded earlier are unchanged.
 
 Not clinical data capture; no FHIR change. Reversibility: cheap. No record changes.
+
+### 2026-12-10 (cont.) — whole-repo audit fixes
+
+From a whole-repo audit the same day ("fix all"). Each item fixes existing behaviour.
+
+1. **Allergies follow the client again.** 2026-12-08 made `AllergyRecord` branch-scoped, so an allergy
+   recorded at one branch was hidden from a prescriber at the client's other branches: no hard stop.
+   It keeps the branch it was written at (`STAMPED`) and is seen wherever the client is.
+2. **The MAR offers no dose time from before the order was placed** (`interventions.slot_times`), so a
+   new order no longer shows earlier doses as late or missed, and none can be charted against them.
+3. **Discharge time** can't be in the future (it freed the bed but kept charging bed-nights).
+4. **Safety plan 72-hour contact** and **staff access windows** are shown and sent in local time. The
+   contact box moved the appointment 3 hours and messaged the client on every pass through it; an
+   access window ended 3 hours late.
+5. **Client pages remount per client** (Allergies, the intervention page), so the previous client's
+   data is never shown under the next client's name.
+6. **Branch roles.** A signed-in user working across all branches counts only organisation-wide roles;
+   a role held at one branch no longer opens every branch (`context.is_user_branch_scope`). Celery and
+   management commands still count every role.
+7. **Sign-in.** A correct password takes back only its own attempt from the per-address counter, so
+   one valid account can't reset it between guesses at others.
+8. **Staff roster.** Staff other than the Org Admin, the Auditor and Super Admin see colleagues' names,
+   roles and branch only: no email, phone, account status or access window.
+9. **Closing an episode** locks the episode, so two people closing it together record one outcome.
+10. **Legacy `ipd/mar/` route** takes only the order's dose times, and each once.
+11. **Controlled stock-take.** A declined check is final: a recount and a new finalise ask the Org Admin
+    again. While a check waits, the stock-take can't be recounted, so what is approved is what was shown.
+12. **Bed-nights** re-read the stay under lock, so a discharge signed just after midnight stops the
+    next night's charge.
+13. **SHR** shares encounters from the start of the consent's facility day (a UTC date dropped visits
+    opened between midnight and 03:00).
+14. **Audit seal check.** Nightly: every seal's link and key, plus the rows of the last 7 days' seals
+    and of one in every 28 days of older ones (each seal re-read within 28 days), so the check no
+    longer grows past the task's time limit. A full check: `integrity.verify()` from a shell.
+15. **CI:** the npm vulnerability gate fails when `npm audit` itself fails, instead of passing.
+16. **Money.** Once a payer decides, a claim covers only its approved amount; the shortfall becomes the
+    client's balance (it was owed by no one). A client's own payments go first to medicines and tests
+    waiting to be handed over, so paying for today's order is not swallowed by an older debt.
+    **Owner to confirm** both rules; a shortfall can still be waived.
+17. **Removed:** `infra/docker-compose.prod.yml` (the servers run k3s).
+
+**Open — host nginx (not in the repo).** Demo's nginx serves `/media/` straight from
+`/opt/citramac/mediafiles`, where every upload goes, so a client attachment whose path is guessed may
+be fetched without sign-in. Serve only the logo folders there and deny the rest, on demo and live.
+
+FHIR: unchanged. Reversibility: cheap. No migration and no record changes.

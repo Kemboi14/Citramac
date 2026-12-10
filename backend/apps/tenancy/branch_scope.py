@@ -212,7 +212,6 @@ BRANCH_SCOPED = {
         "admission__episode__branch",
         "admission__encounter__branch",
     ),
-    "client_registry.AllergyRecord": ("branch",),
     "documents.DisclosureRecord": ("document__episode__branch",),
     "documents.DocumentEvent": ("document__episode__branch",),
     "documents.PartySignature": (

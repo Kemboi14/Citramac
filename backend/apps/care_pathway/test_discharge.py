@@ -184,6 +184,16 @@ class DischargeWorkflowTests(DischargeFixture):
         worklist = self.client.get(reverse("care-discharges"), **self.auth)
         self.assertEqual(worklist.data["current"][0]["state"], "DRAFT")
 
+    def test_a_discharge_time_in_the_future_is_refused(self):
+        response = self.client.put(
+            reverse("care-admission-discharge", args=[self.admission.id]),
+            {**self.payload(), "discharged_at": (timezone.now() + timedelta(days=1)).isoformat()},
+            format="json",
+            **self.auth,
+        )
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("discharged_at", str(response.data))
+
     def test_sign_discharges_the_client_and_records_authority(self):
         response = self.sign()
         self.assertEqual(response.status_code, 200, response.data)

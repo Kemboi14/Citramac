@@ -20,12 +20,13 @@ from apps.notifications.dispatch import queue_activation_invite
 from apps.tenancy.context import platform_admin_context
 from config.errors import error_response
 
-from .access import set_assignments
+from .access import is_org_admin, is_org_auditor, set_assignments
 from .models import ActivationInvite, OneTimePassword, Permission, Role, User
 from .serializers import (
     MyProfileSerializer,
     PermissionSerializer,
     RoleSerializer,
+    StaffDirectorySerializer,
     StaffInviteSerializer,
     StaffSerializer,
     SuperAdminInviteSerializer,
@@ -227,10 +228,17 @@ class StaffViewSet(viewsets.ModelViewSet):
     """
 
     serializer_class = StaffSerializer
-    # Reading the roster stays open to every member of the organization (the
-    # registration screen picks a care coordinator from it); changing anyone's
-    # roles, branches, access or status is the Org Admin's — or Super Admin's.
+    # Every member may read who their colleagues are; emails, phones, account
+    # status and access windows are for the Org Admin, the Auditor and Super
+    # Admin. Changing anyone's roles, branches, access or status is the Org
+    # Admin's — or Super Admin's.
     permission_classes = [IsAuthenticated, IsOrgAdminForWrites]
+
+    def get_serializer_class(self):
+        user = self.request.user
+        if user.is_superuser or is_org_admin(user) or is_org_auditor(user):
+            return StaffSerializer
+        return StaffDirectorySerializer
 
     def get_queryset(self):
         user = self.request.user

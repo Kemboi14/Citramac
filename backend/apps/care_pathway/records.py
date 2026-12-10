@@ -365,11 +365,15 @@ def save_discharge_answers(patient, user, data):
 
 
 @transaction.atomic
-@transaction.atomic
 def close_episode(patient, user, outcome, destination="", reason=""):
     if outcome not in dict(EpisodeOutcome.OUTCOME_CHOICES):
         raise ValidationError({"outcome": "Choose how the episode ended."})
     episode = services.open_episode_for(patient)
+    if episode is not None:
+        # Two people closing it together: the second sees it already finished.
+        episode = type(episode).objects.select_for_update().get(pk=episode.pk)
+        if episode.status not in type(episode).OPEN_STATUSES:
+            episode = None
     if episode is None:
         raise ValidationError({"detail": "There is no open episode to close."})
     if outcome != "PLANNED" and not reason.strip():

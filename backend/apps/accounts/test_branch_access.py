@@ -97,6 +97,14 @@ class StaffRosterWriteGuardTests(BranchAccessTestCase):
     def test_staff_member_can_still_read_the_roster(self):
         response = self.client.get(reverse("staff-list"), **self.auth(self.nurse))
         self.assertEqual(response.status_code, 200)
+        rows = response.data["results"] if isinstance(response.data, dict) else response.data
+        # Names and roles only: no email, phone or account status for colleagues.
+        self.assertTrue(rows)
+        self.assertNotIn("email", rows[0])
+        self.assertNotIn("is_locked", rows[0])
+        admin_rows = self.client.get(reverse("staff-list"), **self.auth(self.admin)).data
+        admin_rows = admin_rows["results"] if isinstance(admin_rows, dict) else admin_rows
+        self.assertIn("email", admin_rows[0])
 
     def test_platform_staff_role_cannot_be_handed_to_tenant_staff(self):
         super_admin_role = Role.objects.get(name="Super Admin", organization__isnull=True)
@@ -210,6 +218,21 @@ class BranchIsolationTests(BranchAccessTestCase):
             )
         self.assertIn(str(legacy.id), self.appointment_ids(self.nurse))
 
+    def test_an_allergy_recorded_at_one_branch_is_seen_at_another(self):
+        """Allergies follow the client: a known allergy is never hidden from a
+        prescriber at another branch (guide.md 2026-12-03)."""
+        from apps.client_registry.models import AllergyRecord
+
+        with platform_admin_context():
+            AllergyRecord.objects.create(
+                organization=self.org, patient=self.patient, branch=self.thika, substance="Drug X"
+            )
+        set_tenant_context(organization_id=self.org.id)
+        set_branch_scope({self.ruiru.id}, self.ruiru.id)
+        self.assertEqual(
+            list(self.patient.allergy_records.values_list("substance", flat=True)), ["Drug X"]
+        )
+
     def test_new_records_take_the_working_branch(self):
         set_tenant_context(organization_id=self.org.id)
         set_branch_scope({self.ruiru.id}, self.ruiru.id)
@@ -254,6 +277,20 @@ class ActiveRoleTests(BranchAccessTestCase):
         set_branch_scope({self.thika.id}, self.thika.id)
         self.assertFalse(is_finance(self.nurse))
         set_branch_scope({self.ruiru.id}, self.ruiru.id)
+        self.assertTrue(is_finance(self.nurse))
+
+    def test_a_branch_role_does_not_count_across_all_branches(self):
+        """An organisation-wide user working across every branch gets only their
+        organisation-wide roles, not a role held at one branch."""
+        from apps.billing.permissions import is_finance
+
+        with platform_admin_context():
+            set_assignments(self.nurse, [(self.nurse_role, None), (self.cashier_role, self.ruiru)])
+        set_tenant_context(organization_id=self.org.id)
+        set_branch_scope(None, None, for_user=True)
+        self.assertFalse(is_finance(self.nurse))
+        # Celery and management commands (no user request) still count every role.
+        set_branch_scope(None, None)
         self.assertTrue(is_finance(self.nurse))
 
     def test_visible_branches(self):

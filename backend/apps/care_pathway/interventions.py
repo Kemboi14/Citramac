@@ -1097,7 +1097,8 @@ def _depot_time(day):
 def slot_times(item, now=None):
     """Today's scheduled dose times for a regular order (none for PRN or stat).
     A depot has one: its due time, once the due date has come (an overdue depot
-    stays until it is recorded). Nothing at or after the end of the course."""
+    stays until it is recorded). Nothing before the order was placed, and
+    nothing at or after the end of the course."""
     if item.is_prn:
         return []
     if interval_days(item):
@@ -1108,7 +1109,10 @@ def slot_times(item, now=None):
     for hhmm in FREQUENCY_SLOTS.get((item.frequency or "").strip().lower(), []):
         hour, minute = (int(x) for x in hhmm.split(":"))
         times.append(facility_time.combine_local(day, time(hour, minute)))
-    return [t for t in times if not item.ends_at or t < item.ends_at]
+    placed = item.prescription.prescribed_at if getattr(item, "prescription_id", None) else None
+    return [
+        t for t in times if (not placed or t >= placed) and (not item.ends_at or t < item.ends_at)
+    ]
 
 
 def open_slot_times(item, now=None):

@@ -412,12 +412,15 @@ def condition_labels(branch, organization_id, code):
 
 
 def _shared_encounters(consent):
+    from apps.care_pathway import facility_time
     from apps.clinical_encounter.models import Encounter
 
-    since = consent.created_at.date() if consent.created_at else timezone.localdate()
+    # From the start of the consent's facility day (a UTC date would drop a
+    # visit opened between midnight and 03:00 Nairobi time).
+    since, _ = facility_time.day_bounds(facility_time.local_date(consent.created_at))
     return list(
         Encounter.objects.filter(
-            patient=consent.patient, episode=consent.episode, opened_at__date__gte=since
+            patient=consent.patient, episode=consent.episode, opened_at__gte=since
         )
         .filter(encounter_type__in=SHR_ENCOUNTER_TYPES)
         .exclude(status="ENTERED_IN_ERROR")

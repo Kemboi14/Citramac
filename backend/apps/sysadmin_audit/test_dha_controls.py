@@ -276,6 +276,20 @@ class AuditSealTests(TestCase):
             cursor.execute(f"ALTER TABLE {table} ENABLE TRIGGER auditlogentry_append_only")
         self.assertFalse(integrity.verify()["ok"])
 
+    def test_the_nightly_check_reads_each_seals_rows_within_the_cycle(self):
+        integrity.seal()
+        self._entry_at(self.t0 + timedelta(seconds=30))  # backdated into the seal
+        seal_day = AuditSeal.objects.order_by("period_end").first().period_end.date()
+        cycle = integrity.ROW_CYCLE_DAYS
+        # Recent seals are always re-read.
+        self.assertFalse(integrity.verify(full=False, today=seal_day)["ok"])
+        # An older one only on its day of the cycle; its link is checked every night.
+        later = seal_day + timedelta(days=cycle * 2 + 1)
+        self.assertTrue(integrity.verify(full=False, today=later)["ok"])
+        self.assertFalse(
+            integrity.verify(full=False, today=seal_day + timedelta(days=cycle * 2))["ok"]
+        )
+
     def test_a_rotated_key_still_verifies_old_seals(self):
         with override_settings(AUDIT_SEAL_KEY="old-key-0123456789abcdef0123456789"):
             integrity.seal()

@@ -6,11 +6,18 @@ import { readFileSync } from "node:fs";
 
 const BLOCKING = new Set(["high", "critical"]);
 const report = JSON.parse(readFileSync(0, "utf8"));
+// npm audit itself failed (registry down, rate-limited): fail, never pass on no data.
+if (report.error || !report.vulnerabilities) {
+  console.error(
+    `npm audit did not run: ${JSON.stringify(report.error ?? "no vulnerabilities field")}`,
+  );
+  process.exit(1);
+}
 const exceptions = JSON.parse(readFileSync("audit-exceptions.json", "utf8"));
 const today = new Date().toISOString().slice(0, 10);
 
 const found = new Map();
-for (const [name, vuln] of Object.entries(report.vulnerabilities ?? {})) {
+for (const [name, vuln] of Object.entries(report.vulnerabilities)) {
   for (const via of vuln.via) {
     if (typeof via === "object" && BLOCKING.has(via.severity)) {
       found.set(via.url, { name, title: via.title, severity: via.severity });

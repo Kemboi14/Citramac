@@ -20,7 +20,12 @@ from django.db import transaction
 from django.db.models import Q
 from rest_framework.exceptions import PermissionDenied
 
-from apps.tenancy.context import get_active_branch_id, get_branch_scope, platform_admin_context
+from apps.tenancy.context import (
+    get_active_branch_id,
+    get_branch_scope,
+    is_user_branch_scope,
+    platform_admin_context,
+)
 
 from .catalogue import ROLE_KEY_AUDITOR, ROLE_KEY_ORG_ADMIN
 
@@ -132,7 +137,7 @@ def active_roles(user):
     if (
         user.is_superuser
         or not user.organization_id
-        or (working is None and get_branch_scope() is None)
+        or (working is None and get_branch_scope() is None and not is_user_branch_scope())
     ):
         return user.roles.all()
     if not RoleAssignment.all_objects.filter(user=user).exists():

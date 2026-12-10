@@ -8,8 +8,8 @@ detectable after the fact:
 - `seal()` (every 15 minutes) hashes, in order, every row written in the period
   since the last seal, and stores HMAC-SHA256(key, previous seal, period, count,
   row hashes) as a new AuditSeal.
-- `verify()` (daily) recomputes every seal from the rows and checks each links
-  to the one before. A row edited, deleted or back-dated into a sealed period,
+- `verify()` (daily) checks each seal links to the one before, and recomputes
+  seals from their rows: the last week's, and every older seal once in 28 days. A row edited, deleted or back-dated into a sealed period,
   or a seal altered or removed, fails, and platform admins are told.
 
 The key comes from AUDIT_SEAL_KEY (else is derived from SECRET_KEY), never the
@@ -158,21 +158,41 @@ def seal(now=None):
     return new
 
 
-def verify():
-    """Recompute every seal. Returns {"ok", "checked", "problems"}; problems
-    name the seal period and what failed, never row content."""
+# The nightly check re-reads the rows of the last week, and of one in every
+# ROW_CYCLE_DAYS days of older seals, so every seal's rows are re-read within
+# that cycle while the nightly work stays a small slice of a growing trail
+# (re-reading everything would eventually outrun the task's time limit).
+RECENT_DAYS = 7
+ROW_CYCLE_DAYS = 28
+
+
+def verify(full=True, today=None):
+    """Check every seal's link to the one before and its key; recompute the seal
+    from its rows for all seals (`full`) or, nightly, the slice described above.
+    Returns {"ok", "checked", "problems"}; problems name the seal period and
+    what failed, never row content."""
     keys = _known_keys()
     problems = []
     prev = GENESIS
     checked = 0
+    today = today or timezone.now().date()
+    recent_from = today - timedelta(days=RECENT_DAYS)
     for s in AuditSeal.objects.order_by("period_end").iterator():
         checked += 1
         period = s.period_end.isoformat()
         if s.prev_seal_hash != prev:
             problems.append({"period_end": period, "problem": "chain broken"})
+        day = s.period_end.date()
+        rows_due = (
+            full
+            or day >= recent_from
+            or day.toordinal() % ROW_CYCLE_DAYS == today.toordinal() % ROW_CYCLE_DAYS
+        )
         key = keys.get(s.key_id)
         if key is None:
             problems.append({"period_end": period, "problem": "sealed under an unknown key"})
+        elif not rows_due:
+            pass
         else:
             digest, count = _compute(
                 key, s.prev_seal_hash, s.period_start, s.period_end, s.hash_version

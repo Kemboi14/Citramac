@@ -67,9 +67,16 @@ def get_active_branch_id():
     return getattr(_state, "active_branch_id", None)
 
 
-def set_branch_scope(branch_ids, active_branch_id=None):
+def set_branch_scope(branch_ids, active_branch_id=None, for_user=False):
     _state.branch_ids = frozenset(str(b) for b in branch_ids) if branch_ids is not None else None
     _state.active_branch_id = str(active_branch_id) if active_branch_id else None
+    _state.branch_scope_for_user = for_user
+
+
+def is_user_branch_scope():
+    """Whether the scope was set for a signed-in user's request (not Celery or a
+    management command, where every role counts)."""
+    return getattr(_state, "branch_scope_for_user", False)
 
 
 def clear_branch_scope():
