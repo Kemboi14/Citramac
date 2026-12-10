@@ -240,3 +240,42 @@ class DepotTests(OrderTestCase):
     def test_only_clinical_staff_see_the_list(self):
         response = self.client.get(reverse("care-depots-due"), **self.clerk_auth)
         self.assertEqual(response.status_code, 403)
+
+
+class StructuredDoseTests(OrderTestCase):
+    def test_an_amount_and_ucum_unit_write_the_dose(self):
+        row = self.order(dose="", dose_value="2.5", dose_unit="mg")
+        self.assertEqual(row["dose"], "2.5 milligram")
+        self.assertEqual((str(row["dose_value"]), row["dose_unit"]), ("2.500", "mg"))
+        # Text alone still works (units outside the set: capsules, drops, puffs).
+        self.assertEqual(self.order(dose="2 capsules")["dose_unit"], "")
+
+    def test_the_unit_and_amount_are_checked(self):
+        for body in (
+            {"dose_value": "5", "dose_unit": "capsule"},
+            {"dose_value": "5"},
+            {"dose_value": "0", "dose_unit": "mg"},
+            {"dose_value": "abc", "dose_unit": "mg"},
+            {"dose_value": "1.0005", "dose_unit": "mg"},
+        ):
+            response = self.as_(
+                self.psych_auth,
+                "care-prescribing",
+                {"drug": self.drug.code, "route": "ORAL", "frequency": "BD", **body},
+            )
+            self.assertEqual(response.status_code, 400, body)
+
+    def test_the_record_copy_carries_the_dose_quantity(self):
+        from apps.compliance.export import _fhir_bundle
+
+        row = self.order(dose="", dose_value="1", dose_unit="{tbl}")
+        with platform_admin_context():
+            bundle = _fhir_bundle(self.patient())
+        validate_bundle(bundle)
+        request = next(
+            e["resource"] for e in bundle["entry"] if e["resource"].get("id") == row["id"]
+        )
+        self.assertEqual(
+            request["dosageInstruction"][0]["doseAndRate"][0]["doseQuantity"],
+            {"value": 1, "unit": "tablets", "system": "http://unitsofmeasure.org", "code": "{tbl}"},
+        )

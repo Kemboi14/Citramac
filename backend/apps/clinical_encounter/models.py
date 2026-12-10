@@ -250,6 +250,12 @@ class PrescriptionItem(TenantScopedModel):
     prescription = models.ForeignKey(Prescription, on_delete=models.PROTECT, related_name="items")
     drug = models.ForeignKey(NationalDrugIndex, on_delete=models.PROTECT, related_name="+")
     dose = models.CharField(max_length=100)
+    # Structured dose (R4 Dosage.doseAndRate.doseQuantity): an amount and a UCUM
+    # code from the served `medication-dose-unit` value set. When set, `dose` is
+    # written from them. Blank on orders placed before 2026-12-09 and on doses
+    # with no unit in the set (capsules, drops, puffs), which keep `dose` as text.
+    dose_value = models.DecimalField(max_digits=10, decimal_places=3, null=True, blank=True)
+    dose_unit = models.CharField(max_length=20, blank=True)
     route = models.CharField(max_length=100, blank=True)
     frequency = models.CharField(max_length=100, blank=True)
     duration = models.CharField(max_length=100, blank=True)

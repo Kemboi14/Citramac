@@ -11,6 +11,7 @@ configuration (settings), not clinical advice.
 """
 
 import uuid
+from decimal import Decimal, InvalidOperation
 from datetime import time, timedelta
 
 from django.conf import settings
@@ -372,6 +373,8 @@ ORDER_TYPES = [
     ("TELEPHONE", "Telephone order (nurse, pending confirmation)"),
 ]
 ROUTE_VALUESET_TITLE = "Medication route"
+DOSE_UNIT_VALUESET_ID = "medication-dose-unit"
+MAX_DOSE_VALUE = Decimal("100000")
 # Local codes, seeded by migration 0037 and served from then on. VERIFY: mapping
 # to the SNOMED CT route codes the R4 Dosage.route binding expects.
 ROUTES = [
@@ -445,6 +448,31 @@ def _confirmation_state(item):
     return {"state": "AWAITING", "request_id": str(pending.pk) if pending else ""}
 
 
+def _structured_dose(data):
+    """(amount, unit concept) of a structured dose, or (None, None) when none is
+    given. A unit must come from the served UCUM set; an amount needs a unit."""
+    unit_code = str(data.get("dose_unit") or "").strip()
+    raw = data.get("dose_value")
+    if not unit_code and raw in (None, ""):
+        return None, None
+    from .models import LocalConcept
+
+    unit = LocalConcept.objects.filter(
+        valueset_id=DOSE_UNIT_VALUESET_ID, code=unit_code, active=True
+    ).first()
+    if unit is None:
+        raise ValidationError({"dose_unit": "Choose the dose unit."})
+    try:
+        value = Decimal(str(raw))
+    except (InvalidOperation, ValueError):
+        value = Decimal(0)
+    if not value.is_finite() or value <= 0 or value > MAX_DOSE_VALUE:
+        raise ValidationError({"dose_value": "Enter the dose amount, more than 0."})
+    if value != value.quantize(Decimal("0.001")):
+        raise ValidationError({"dose_value": "Give the amount to at most 3 decimal places."})
+    return value, unit
+
+
 def _order_row(item):
     rx = item.prescription
     return {
@@ -453,6 +481,8 @@ def _order_row(item):
         "drug": item.drug.generic_name,
         "drug_kind": item.drug.kind,
         "dose": item.dose,
+        "dose_value": item.dose_value,
+        "dose_unit": item.dose_unit,
         "route": item.route,
         "frequency": item.frequency,
         "is_prn": item.is_prn,
@@ -488,6 +518,7 @@ def prescribing_state(patient, user):
     from apps.clinical_encounter.models import PrescriptionItem
 
     from . import medication_orders, plan_extras
+    from .models import LocalConcept
 
     orders = list(
         episode_scope.in_current_episode(
@@ -524,6 +555,12 @@ def prescribing_state(patient, user):
         "frequencies": FREQUENCIES,
         "interval_frequencies": list(INTERVAL_FREQUENCIES),
         "max_course_days": MAX_COURSE_DAYS,
+        "dose_units": [
+            {"code": c.code, "display": c.display}
+            for c in LocalConcept.objects.filter(
+                valueset_id=DOSE_UNIT_VALUESET_ID, active=True
+            ).order_by("order")
+        ],
         # Medicines the pharmacy marked controlled: their orders are always controlled.
         "controlled_drugs": sorted(controlled_ids(patient.organization_id)),
         # Who can be named as giving a telephone order (not yourself).
@@ -636,7 +673,12 @@ def place_order(patient, user, data):
     drug = NationalDrugIndex.objects.filter(pk=data.get("drug") or "").first()
     if drug is None:
         raise ValidationError({"drug": "Choose the medicine from the national drug index."})
-    dose = str(data.get("dose") or "").strip()
+    dose_value, dose_unit = _structured_dose(data)
+    dose = (
+        f"{dose_value.normalize():f} {dose_unit.display}"
+        if dose_unit
+        else str(data.get("dose") or "").strip()
+    )
     if not dose:
         raise ValidationError({"dose": "Enter the dose."})
     route = LocalConcept.objects.filter(
@@ -734,6 +776,8 @@ def place_order(patient, user, data):
         prescription=rx,
         drug=drug,
         dose=dose,
+        dose_value=dose_value,
+        dose_unit=dose_unit.code if dose_unit else "",
         route=route.display,
         frequency=frequency,
         is_prn=is_prn,

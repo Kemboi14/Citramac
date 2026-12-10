@@ -32,6 +32,7 @@ describe("clinical nav by permission", () => {
     expect(labels(held)).toEqual([
       "Pharmacy & medication",
       "Medication orders & review",
+      "Ward stock requests",
       "Stock & receiving",
       "Controlled medicines",
       "Medicine ingredients",

@@ -16,7 +16,7 @@ from fhir.resources.R4B.codeableconcept import CodeableConcept
 from fhir.resources.R4B.coding import Coding
 from fhir.resources.R4B.composition import Composition, CompositionSection
 from fhir.resources.R4B.condition import Condition
-from fhir.resources.R4B.dosage import Dosage
+from fhir.resources.R4B.dosage import Dosage, DosageDoseAndRate
 from fhir.resources.R4B.encounter import Encounter
 from fhir.resources.R4B.identifier import Identifier
 from fhir.resources.R4B.medicationrequest import MedicationRequest
@@ -161,6 +161,29 @@ def _medication_status_reason(item):
 UCUM = "http://unitsofmeasure.org"
 
 
+def _dose_and_rate(item):
+    """Structured dose: an amount and a UCUM code from the served
+    `medication-dose-unit` set (hl7.fhir.r4.core 4.0.1 ucum-common)."""
+    value, code = getattr(item, "dose_value", None), getattr(item, "dose_unit", "")
+    if value is None or not code:
+        return None
+    from fhir.resources.R4B.quantity import Quantity
+
+    from apps.care_pathway.models import LocalConcept
+
+    unit = LocalConcept.objects.filter(valueset_id="medication-dose-unit", code=code).first()
+    return [
+        DosageDoseAndRate(
+            doseQuantity=Quantity(
+                value=value,
+                unit=unit.display if unit else code,
+                system="http://unitsofmeasure.org",
+                code=code,
+            )
+        )
+    ]
+
+
 def _dosage_timing(item):
     """R4 Dosage.timing for a course length and / or a depot interval: a depot
     repeats once per `period` days from its first due date (boundsPeriod), and a
@@ -222,6 +245,7 @@ def build_medication_request_resource(item, patient_ref, prior_ref=None):
                 # stored route text is a known route (terminology/kenya_core_maps.py).
                 route=_dosage_route(item.route),
                 timing=_dosage_timing(item),
+                doseAndRate=_dose_and_rate(item),
             )
         ],
         dispenseRequest=(

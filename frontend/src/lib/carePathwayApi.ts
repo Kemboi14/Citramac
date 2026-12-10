@@ -3130,6 +3130,9 @@ export interface MedicationOrder {
   status_changed_at: string | null;
   /** R4 dispenseRequest.quantity — the most the pharmacy may supply in total. */
   dispense_quantity: number | null;
+  /** Structured dose (R4 doseQuantity), or null / "" for a dose written as text. */
+  dose_value: string | null;
+  dose_unit: string;
   /** The order this one replaced (R4 priorPrescription), or "". */
   replaces: string;
   /** Course length in days (R4 timing.repeat.boundsDuration), or null: until stopped. */
@@ -3222,6 +3225,8 @@ export interface PrescribingState {
   interval_frequencies: string[];
   /** Medicines the pharmacy marked controlled: their orders are always controlled. */
   controlled_drugs: string[];
+  /** Served UCUM dose units (medication-dose-unit). */
+  dose_units: { code: string; display: string }[];
   max_course_days: number;
   /** Prescribers who can be named as giving a telephone order. */
   prescribers: { id: string; name: string }[];
@@ -3278,6 +3283,9 @@ export interface OrderPayload {
   duration_days?: number;
   /** A depot order: the date its first dose is due (YYYY-MM-DD). */
   first_due_on?: string;
+  /** Structured dose: amount and a UCUM code from `dose_units`; `dose` is then written by the server. */
+  dose_value?: string;
+  dose_unit?: string;
 }
 /** A depot injection due within a week, or overdue (care/depots/). */
 export interface DepotDue {

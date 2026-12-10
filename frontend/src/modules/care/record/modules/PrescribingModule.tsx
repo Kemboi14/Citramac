@@ -30,7 +30,11 @@ import { OrderStatusCell } from "./OrderStatusCell";
 import { errorText } from "../../triage/helpers";
 
 interface OrderForm {
+  /** The dose as text — only when the unit is not in the served UCUM list. */
   dose: string;
+  dose_value: string;
+  /** A served UCUM code, or "" to write the dose as text. */
+  dose_unit: string;
   route: string;
   frequency: string;
   is_prn: boolean;
@@ -49,6 +53,8 @@ interface OrderForm {
 }
 const EMPTY: OrderForm = {
   dose: "",
+  dose_value: "",
+  dose_unit: "mg",
   route: "",
   frequency: "",
   is_prn: false,
@@ -149,7 +155,7 @@ export function PrescribingModule({
       !form.authorised_by &&
       "the prescriber who gave the telephone order",
     !drug && "medicine",
-    !form.dose.trim() && "dose",
+    (form.dose_unit ? !(Number(form.dose_value) > 0) : !form.dose.trim()) && "dose",
     !form.route && "route",
     !isPrn && !form.frequency && "frequency (or mark PRN)",
     isPrn && !(Number(form.max) > 0) && "maximum PRN doses in 24 h",
@@ -188,7 +194,9 @@ export function PrescribingModule({
         await placeOrder(accessToken, patientId, {
           client_request_id: requestId,
           drug: drug.code,
-          dose: form.dose.trim(),
+          ...(form.dose_unit
+            ? { dose: "", dose_value: form.dose_value.trim(), dose_unit: form.dose_unit }
+            : { dose: form.dose.trim() }),
           route: form.route,
           frequency: isPrn ? "" : form.frequency,
           is_prn: isPrn,
@@ -377,13 +385,44 @@ export function PrescribingModule({
             </div>
           )}
           <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
-            <input
-              className={INPUT}
-              aria-label="Dose"
-              placeholder="Dose as prescribed (e.g. with unit)"
-              value={form.dose}
-              onChange={(e) => edit({ dose: e.target.value })}
-            />
+            <div className="flex flex-col gap-2">
+              <div className="flex gap-2">
+                {form.dose_unit && (
+                  <input
+                    className={`${INPUT} !w-24`}
+                    aria-label="Dose amount"
+                    placeholder="Amount"
+                    type="number"
+                    min={0}
+                    step="any"
+                    value={form.dose_value}
+                    onChange={(e) => edit({ dose_value: e.target.value })}
+                  />
+                )}
+                <select
+                  className={INPUT}
+                  aria-label="Dose unit"
+                  value={form.dose_unit}
+                  onChange={(e) => edit({ dose_unit: e.target.value })}
+                >
+                  {(state?.dose_units ?? []).map((u) => (
+                    <option key={u.code} value={u.code}>
+                      {u.display}
+                    </option>
+                  ))}
+                  <option value="">Other — write the dose</option>
+                </select>
+              </div>
+              {!form.dose_unit && (
+                <input
+                  className={INPUT}
+                  aria-label="Dose"
+                  placeholder="Dose as prescribed, with its unit (e.g. 2 capsules)"
+                  value={form.dose}
+                  onChange={(e) => edit({ dose: e.target.value })}
+                />
+              )}
+            </div>
             <select
               className={INPUT}
               aria-label="Route"

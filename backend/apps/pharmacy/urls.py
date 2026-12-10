@@ -6,10 +6,12 @@ from .views import (
     ControlledStockCheckViewSet,
     DispenseRecordViewSet,
     DrugStockItemViewSet,
+    MedicinePackViewSet,
     ProductIngredientViewSet,
     StockAdjustmentViewSet,
     StockMovementViewSet,
     StockReceiptViewSet,
+    StockRequestViewSet,
     StockTakeViewSet,
     StockTransferViewSet,
     StoreViewSet,
@@ -43,5 +45,7 @@ router.register(
     ControlledRegisterViewSet,
     basename="pharmacy-controlled-register",
 )
+router.register("pharmacy/medicine-packs", MedicinePackViewSet, basename="pharmacy-pack")
+router.register("pharmacy/stock-requests", StockRequestViewSet, basename="pharmacy-stock-request")
 
 urlpatterns = router.urls

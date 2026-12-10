@@ -31,6 +31,7 @@ describe("clinical nav matching", () => {
     expect(group("Pharmacy & medication").children?.map((item) => item.label)).toEqual([
       "Medication orders & review",
       "Depot injections due",
+      "Ward stock requests",
       "Stock & receiving",
       "Controlled medicines",
       "Medicine ingredients",
