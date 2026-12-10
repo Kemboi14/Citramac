@@ -465,6 +465,27 @@ class ShrTests(HieFixture):
                 verification_status="CONFIRMED",
             )
 
+    def test_a_visit_opened_just_after_midnight_is_in_the_consents_day(self):
+        """01:30 Nairobi is 22:30 UTC the day before; a UTC date cut it off."""
+        from datetime import time
+        from types import SimpleNamespace
+
+        from apps.care_pathway import facility_time
+
+        from .shr import _shared_encounters
+
+        day = facility_time.local_date()
+        with platform_admin_context():
+            Encounter.objects.filter(pk=self.encounter.pk).update(
+                opened_at=facility_time.combine_local(day, time(1, 30))
+            )
+            consent = SimpleNamespace(
+                patient=self.patient,
+                episode=self.episode,
+                created_at=facility_time.combine_local(day, time(9, 0)),
+            )
+            self.assertIn(self.encounter, _shared_encounters(consent))
+
     def consent_yes(self, *types):
         with platform_admin_context():
             for consent_type in types:

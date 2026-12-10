@@ -56,6 +56,15 @@ def count(*, stock_take, stock_item, counted, user, note=""):
     """Record (or replace) the count of one batch."""
     stock_take = StockTake.objects.select_for_update().get(pk=stock_take.pk)
     _require_open(stock_take)
+    from .controlled import stocktake_awaiting_check
+
+    # The Org Admin approves the differences they were shown, not a later recount.
+    if stocktake_awaiting_check(stock_take):
+        raise ValidationError(
+            {
+                "stock_take": "The corrections are waiting for an Org Admin. Recount after their decision."
+            }
+        )
     if stock_item.store_id != stock_take.store_id:
         raise ValidationError({"stock_item": "That batch is held in another store."})
     batch = DrugStockItem.objects.get(pk=stock_item.pk)

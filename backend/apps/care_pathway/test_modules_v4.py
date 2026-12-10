@@ -387,8 +387,12 @@ class MarOrderTests(ModulesTestCase):
                 admitted_at=timezone.now() - timedelta(days=1),
             )
             drug = NationalDrugIndex.objects.create(code="TEST-DRUG-3", generic_name="Calmazine")
+            # Placed two days ago, so today's and yesterday's dose times are all after it.
             rx = Prescription.objects.create(
-                organization=self.org, encounter=encounter, prescribed_by=self.psych
+                organization=self.org,
+                encounter=encounter,
+                prescribed_by=self.psych,
+                prescribed_at=timezone.now() - timedelta(days=2),
             )
             self.regular = PrescriptionItem.objects.create(
                 organization=self.org,
@@ -500,6 +504,23 @@ class MarOrderTests(ModulesTestCase):
         late_tonight = facility_time.combine_local(today, time(23, 0))
         self.assertNotIn(yesterday_22, iv.open_slot_times(self.regular, now=late_tonight))
 
+    def test_no_dose_time_is_offered_from_before_the_order_was_placed(self):
+        from datetime import time
+
+        from . import facility_time
+
+        today = facility_time.local_date()
+        placed = facility_time.combine_local(today, time(15, 0))
+        rx = self.regular.prescription
+        rx.prescribed_at = placed
+        with platform_admin_context():
+            rx.save(update_fields=["prescribed_at"])
+        self.regular.refresh_from_db()
+        late_tonight = facility_time.combine_local(today, time(23, 0))
+        slots = iv.open_slot_times(self.regular, now=late_tonight)
+        self.assertTrue(slots)
+        self.assertTrue(all(t >= placed for t in slots))
+
     def test_the_legacy_mar_route_cannot_skip_the_witness_or_prn_checks(self):
         made = self.client.post(
             reverse("ipd-mar-list"),
@@ -524,6 +545,25 @@ class MarOrderTests(ModulesTestCase):
         self.assertEqual(
             (entry.status, entry.controlled_drug, entry.is_prn), ("SCHEDULED", True, True)
         )
+
+    def test_the_legacy_mar_route_takes_each_dose_time_once_and_only_dose_times(self):
+        slot = iv.open_slot_times(self.regular)[0]
+
+        def post(when):
+            return self.client.post(
+                reverse("ipd-mar-list"),
+                {
+                    "admission": str(self.admission.pk),
+                    "prescription_item": str(self.regular.pk),
+                    "scheduled_time": when.isoformat(),
+                },
+                format="json",
+                **self.auth,
+            )
+
+        self.assertEqual(post(slot).status_code, 201)
+        self.assertEqual(post(slot).status_code, 400)  # a double click
+        self.assertEqual(post(slot + timedelta(minutes=7)).status_code, 400)
 
     def test_the_legacy_mar_route_refuses_another_clients_order(self):
         other_id = self.other_client()

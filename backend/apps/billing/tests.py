@@ -291,6 +291,33 @@ class ChargeOnHandoverTests(OrderPaymentFixture):
         self.assertEqual(self.collect(order_id).status_code, 201)
         self.assertEqual(len(self.charges()), 1)
 
+    def test_paying_for_an_order_clears_it_despite_an_older_debt(self):
+        from apps.care_pathway import pricing
+        from apps.care_pathway.models import ChargeItem
+        from apps.insurance_claims import workspace
+
+        with platform_admin_context():
+            Patient.objects.filter(pk=self.patient.pk).update(payer="SELF_PAY")
+            self.patient.refresh_from_db()
+            ChargeItem.objects.create(  # an older consultation, still unpaid
+                organization=self.org,
+                patient=self.patient,
+                quantity=2,
+                **pricing.charge_fields(self.glucose, self.patient),
+            )
+        order_id = self.order_lab()
+        self.client.post(
+            reverse("billing-order-add-to-bill", args=["lab", order_id]),
+            {"service": str(self.glucose.id)},
+            **self.auth(self.cashier),
+        )
+        with platform_admin_context():
+            workspace.issue_invoice(self.cashier, self.patient)
+            workspace.record_payment(
+                self.cashier, self.patient, {"method": "CASH", "amount": "500"}
+            )
+        self.assertEqual(self.collect(order_id).status_code, 201)
+
     def test_an_order_on_the_bill_is_not_charged_again_after_an_override(self):
         """Audit 2026-12-07: add to bill → emergency override → hand over → one charge."""
         with platform_admin_context():

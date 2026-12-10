@@ -134,7 +134,7 @@ class TenantAwareJWTAuthentication(JWTAuthentication):
                     scope, working = resolve_working_branch(
                         user, (request.headers.get("X-Branch-Id") or "").strip()
                     )
-                    set_branch_scope(scope, working)
+                    set_branch_scope(scope, working, for_user=True)
             set_audit_actor(user)
             set_audit_session(_token.get("sid"))
             if support_org is not None:

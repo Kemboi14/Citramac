@@ -21,6 +21,7 @@ import { BTN, BTN_GHOST, FIELD_LABEL, INPUT } from "../../shared/styles";
 import { Callout, ErrorNote, Tag } from "../../shared/ui";
 import { errorText } from "../../triage/helpers";
 import { SAFETY_KEYS, SAFETY_LABELS } from "../plan/safetyLabels";
+import { toLocalInput } from "../../../../lib/dates";
 
 const SECTION =
   "flex flex-col gap-3 border-t border-surface-border pt-4 first:border-t-0 first:pt-0";
@@ -353,10 +354,15 @@ export function SafetyPlanModule({ patientId }: { patientId: string }) {
             <input
               type="datetime-local"
               className={INPUT}
-              defaultValue={details.contact_72h_at?.slice(0, 16) ?? ""}
+              defaultValue={
+                details.contact_72h_at ? toLocalInput(new Date(details.contact_72h_at)) : ""
+              }
               onBlur={(e) => {
                 const next = e.target.value ? new Date(e.target.value).toISOString() : null;
-                if ((details.contact_72h_at ?? null) === next) return;
+                const stored = details.contact_72h_at
+                  ? new Date(details.contact_72h_at).getTime()
+                  : null;
+                if (stored === (next ? new Date(next).getTime() : null)) return;
                 void saveDetails(
                   { contact_72h_at: next },
                   next ? "72-hour contact booked as a follow-up appointment." : "Cleared.",
