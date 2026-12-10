@@ -21,10 +21,12 @@ from .models import (
     ControlledStockCheck,
     DispenseRecord,
     DrugStockItem,
+    MedicinePack,
     ProductIngredient,
     StockAdjustment,
     StockMovement,
     StockReceipt,
+    StockRequest,
     StockTake,
     StockTransfer,
     Store,
@@ -39,6 +41,8 @@ from .serializers import (
     StockAdjustmentSerializer,
     StockMovementSerializer,
     StockReceiptSerializer,
+    StockRequestInSerializer,
+    StockRequestSerializer,
     StockTakeLineSerializer,
     StockTakeSerializer,
     StockTransferSerializer,
@@ -122,6 +126,26 @@ class StoreViewSet(NoHardDeleteMixin, viewsets.ModelViewSet):
                 raise ValidationError({"drug": "Choose the medicine from the drug index."})
             stock_alerts.set_level(request.user, store, drug, request.data.get("minimum"))
         return Response(stock_alerts.summary(store))
+
+    @action(detail=True, methods=["get"])
+    def value(self, request, pk=None):
+        """GET: stock value of the store (on hand x unit cost). Finance staff or
+        the Org Admin; every opening is audited."""
+        from apps.sysadmin_audit.audit import write_event
+        from apps.sysadmin_audit.models import AuditLogEntry
+
+        from . import valuation
+
+        valuation.require_valuation_access(request.user)
+        store = self.get_object()
+        write_event(
+            request.user.organization_id,
+            AuditLogEntry.ACTION_VIEW,
+            "pharmacy.stockvalue",
+            store.pk,
+            {},
+        )
+        return Response(valuation.store_value(store))
 
 
 class StockPagination(PageNumberPagination):
@@ -786,9 +810,11 @@ class ControlledRegisterViewSet(viewsets.ViewSet):
                     ["Date", "Entry", "Batch", "In / out", "Balance", "By", "Checked by", "Client"],
                     [
                         [
-                            facility_time.local_format(r["at"], "%d %b %Y %H:%M")
-                            if r["at"]
-                            else "",
+                            (
+                                facility_time.local_format(r["at"], "%d %b %Y %H:%M")
+                                if r["at"]
+                                else ""
+                            ),
                             r["type"],
                             r["batch"],
                             r["quantity"],
@@ -817,3 +843,86 @@ class ControlledRegisterViewSet(viewsets.ViewSet):
             meta=[("Store", store.name), ("Medicine", str(drug)), ("As at", as_at)],
             end_meta=f"Balance as at {as_at}: {data['on_hand']}.",
         )
+
+
+class MedicinePackViewSet(viewsets.ViewSet):
+    """GET: every medicine's base unit and pack size in the organisation.
+    POST {drug, base_unit, pack_size}: set one (pharmacy staff or Org Admin)."""
+
+    def _rows(self):
+        return [
+            {
+                "drug": p.drug_id,
+                "drug_label": str(p.drug),
+                "base_unit": p.base_unit,
+                "base_unit_label": p.get_base_unit_display(),
+                "pack_size": p.pack_size,
+            }
+            for p in MedicinePack.objects.select_related("drug").order_by("drug__generic_name")
+        ]
+
+    def list(self, request):
+        return Response(
+            {
+                "packs": self._rows(),
+                "base_units": [
+                    {"value": v, "label": label} for v, label in MedicinePack.BASE_UNIT_CHOICES
+                ],
+            }
+        )
+
+    def create(self, request):
+        from apps.dha_interop.models import NationalDrugIndex
+
+        from . import valuation
+
+        _require_stock_manager(request.user)
+        drug = NationalDrugIndex.objects.filter(pk=request.data.get("drug") or "").first()
+        if drug is None:
+            raise ValidationError({"drug": "Choose the medicine from the drug index."})
+        valuation.set_pack(
+            request.user, drug, request.data.get("base_unit"), request.data.get("pack_size")
+        )
+        return self.list(request)
+
+
+class StockRequestViewSet(mixins.CreateModelMixin, viewsets.ReadOnlyModelViewSet):
+    """Ward stock requests (apps.pharmacy.requests). GET (?status=, ?store= either
+    end), POST to ask, POST <id>/cancel/ {reason}. Issued through POST
+    pharmacy/transfers/ with `stock_request`."""
+
+    serializer_class = StockRequestSerializer
+
+    def get_queryset(self):
+        from django.db.models import Q
+
+        qs = StockRequest.objects.select_related(
+            "requesting_store", "supplying_store", "requested_by"
+        ).prefetch_related("lines__drug")
+        status_ = self.request.query_params.get("status")
+        if status_:
+            qs = qs.filter(status__in=status_.split(","))
+        store = self.request.query_params.get("store")
+        if store:
+            qs = qs.filter(Q(requesting_store_id=store) | Q(supplying_store_id=store))
+        return qs
+
+    def create(self, request, *args, **kwargs):
+        from . import requests as stock_requests
+
+        data = StockRequestInSerializer(data=request.data)
+        if not data.is_valid():
+            raise ValidationError(_flat_line_errors(data.errors))
+        values = dict(data.validated_data)
+        made, created = stock_requests.create(request.user, **values)
+        return Response(
+            StockRequestSerializer(self.get_queryset().get(pk=made.pk)).data,
+            status=status.HTTP_201_CREATED if created else status.HTTP_200_OK,
+        )
+
+    @action(detail=True, methods=["post"])
+    def cancel(self, request, pk=None):
+        from . import requests as stock_requests
+
+        made = stock_requests.cancel(request.user, self.get_object(), request.data.get("reason"))
+        return Response(StockRequestSerializer(self.get_queryset().get(pk=made.pk)).data)

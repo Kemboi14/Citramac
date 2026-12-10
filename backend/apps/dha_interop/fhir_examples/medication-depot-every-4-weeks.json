@@ -69,7 +69,17 @@
                 }
               ],
               "text": "Intramuscular (IM)"
-            }
+            },
+            "doseAndRate": [
+              {
+                "doseQuantity": {
+                  "value": 156,
+                  "unit": "milligram",
+                  "system": "http://unitsofmeasure.org",
+                  "code": "mg"
+                }
+              }
+            ]
           }
         ]
       }

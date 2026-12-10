@@ -9,6 +9,7 @@ from .models import (
     StockAdjustment,
     StockMovement,
     StockReceipt,
+    StockRequest,
     StockTake,
     StockTakeLine,
     StockTransfer,
@@ -105,6 +106,12 @@ class ReceiptLineInSerializer(serializers.Serializer):
     batch_number = serializers.CharField(max_length=100, trim_whitespace=True)
     expiry_date = serializers.DateField()
     quantity = serializers.IntegerField(min_value=1, max_value=1_000_000)
+    # Optional: received in packs (quantity must be packs x the medicine's pack size).
+    packs = serializers.IntegerField(min_value=1, max_value=100_000, required=False)
+    # Optional: cost per unit, KES.
+    unit_cost = serializers.DecimalField(
+        max_digits=12, decimal_places=4, min_value=0, required=False, allow_null=True
+    )
 
 
 class StockReceiptInSerializer(serializers.Serializer):
@@ -138,6 +145,8 @@ class StockReceiptLineSerializer(serializers.ModelSerializer):
             "batch_number",
             "expiry_date",
             "quantity",
+            "packs",
+            "unit_cost",
         ]
 
     def get_drug_name(self, obj):
@@ -351,12 +360,17 @@ class StockTransferInSerializer(serializers.Serializer):
     note = serializers.CharField(required=False, allow_blank=True, default="", max_length=2000)
     client_request_id = serializers.UUIDField()
     lines = TransferLineInSerializer(many=True, allow_empty=False)
+    # Issuing a ward's request (apps.pharmacy.requests).
+    stock_request = serializers.PrimaryKeyRelatedField(
+        queryset=StockRequest.objects.none(), required=False, allow_null=True
+    )
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         # Branch-scoped per request: only stores the caller can open.
         self.fields["from_store"].queryset = Store.objects.all()
         self.fields["to_store"].queryset = Store.objects.all()
+        self.fields["stock_request"].queryset = StockRequest.objects.all()
 
 
 class StockTransferSerializer(serializers.ModelSerializer):
@@ -377,6 +391,7 @@ class StockTransferSerializer(serializers.ModelSerializer):
             "note",
             "transferred_by_name",
             "recorded_at",
+            "stock_request",
             "lines",
         ]
 
@@ -530,3 +545,64 @@ class ControlledStockCheckSerializer(serializers.ModelSerializer):
 
     def get_decided_by_name(self, obj):
         return _who(obj.decided_by)
+
+
+class StockRequestLineInSerializer(serializers.Serializer):
+    drug = serializers.CharField(max_length=32)
+    quantity = serializers.IntegerField(min_value=1, max_value=100_000)
+
+
+class StockRequestInSerializer(serializers.Serializer):
+    requesting_store = serializers.PrimaryKeyRelatedField(queryset=Store.objects.none())
+    supplying_store = serializers.PrimaryKeyRelatedField(queryset=Store.objects.none())
+    note = serializers.CharField(required=False, allow_blank=True, default="", max_length=2000)
+    client_request_id = serializers.UUIDField()
+    lines = StockRequestLineInSerializer(many=True, allow_empty=False)
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.fields["requesting_store"].queryset = Store.objects.all()
+        self.fields["supplying_store"].queryset = Store.objects.all()
+
+
+class StockRequestSerializer(serializers.ModelSerializer):
+    requesting_store_name = serializers.CharField(source="requesting_store.name", read_only=True)
+    supplying_store_name = serializers.CharField(source="supplying_store.name", read_only=True)
+    status_label = serializers.CharField(source="get_status_display", read_only=True)
+    requested_by_name = serializers.SerializerMethodField()
+    lines = serializers.SerializerMethodField()
+
+    class Meta:
+        model = StockRequest
+        fields = [
+            "id",
+            "requesting_store",
+            "requesting_store_name",
+            "supplying_store",
+            "supplying_store_name",
+            "note",
+            "status",
+            "status_label",
+            "requested_by",
+            "requested_by_name",
+            "requested_at",
+            "cancelled_at",
+            "cancel_reason",
+            "lines",
+        ]
+
+    def get_requested_by_name(self, obj):
+        return _who(obj.requested_by)
+
+    def get_lines(self, obj):
+        return [
+            {
+                "id": str(ln.pk),
+                "drug": ln.drug_id,
+                "drug_label": str(ln.drug),
+                "quantity": ln.quantity,
+                "issued": ln.issued,
+                "remaining": max(ln.quantity - ln.issued, 0),
+            }
+            for ln in obj.lines.all()
+        ]

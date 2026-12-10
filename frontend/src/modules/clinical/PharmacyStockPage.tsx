@@ -24,7 +24,9 @@ import {
   type StockTake,
   type StockTransfer,
   isHeld,
+  listMedicinePacks,
   type Held,
+  type MedicinePack,
 } from "../../lib/pharmacyApi";
 import { formatDate, formatDateTime, newRequestId } from "../care/shared/format";
 import { BTN, BTN_GHOST, BTN_SM, INPUT, TABLE, TD, TH } from "../care/shared/styles";
@@ -39,7 +41,7 @@ import {
   TransfersCard,
 } from "./PharmacyStockCorrections";
 import { HeldCallout } from "./PharmacyControlledPage";
-import { StockLevelsCard } from "./PharmacyStockLevels";
+import { PackSizesCard, StockLevelsCard, StockValueCard } from "./PharmacyStockLevels";
 import { StockTakeCard } from "./PharmacyStockTake";
 import { daysUntil, todayLocal } from "./pharmacyDates";
 
@@ -62,6 +64,10 @@ interface LineDraft {
   batch_number: string;
   expiry_date: string;
   quantity: string;
+  /** Packs received, when the medicine has a pack size; fills in the quantity. */
+  packs: string;
+  /** Cost per unit, KES (optional). */
+  unit_cost: string;
 }
 
 function emptyLine(): LineDraft {
@@ -73,6 +79,8 @@ function emptyLine(): LineDraft {
     batch_number: "",
     expiry_date: "",
     quantity: "",
+    packs: "",
+    unit_cost: "",
   };
 }
 
@@ -207,6 +215,8 @@ export function PharmacyStockPage() {
           version={loaded}
         />
       )}
+
+      {store && <StockValueCard key={`value-${store.id}`} store={store} version={loaded} />}
 
       {canManage && store && (
         <ReceiveStockForm
@@ -410,6 +420,8 @@ export function PharmacyStockPage() {
       {store && <ReturnsCard returns={returns} />}
       {store && <TransfersCard store={store} transfers={transfers} />}
 
+      {store && <PackSizesCard stock={stock} canManage={canManage} />}
+
       {canManage && stores !== null && <AddStoreForm onAdded={loadStores} />}
     </div>
   );
@@ -431,6 +443,18 @@ function ReceiveStockForm({ store, onReceived }: { store: Store; onReceived: () 
   const [error, setError] = useState<string | null>(null);
   const [done, setDone] = useState<StockReceipt | null>(null);
   const [held, setHeld] = useState<Held | null>(null);
+  const [packs, setPacks] = useState<Map<string, MedicinePack>>(new Map());
+
+  useEffect(() => {
+    if (!accessToken || !open) return;
+    let cancelled = false;
+    listMedicinePacks(accessToken)
+      .then((r) => !cancelled && setPacks(new Map(r.packs.map((p) => [p.drug, p]))))
+      .catch(() => undefined); // packs are optional: the form works in units without them
+    return () => {
+      cancelled = true;
+    };
+  }, [accessToken, open]);
 
   const updateLine = (key: string, patch: Partial<LineDraft>) =>
     setLines((current) => current.map((l) => (l.key === key ? { ...l, ...patch } : l)));
@@ -462,6 +486,8 @@ function ReceiveStockForm({ store, onReceived }: { store: Store; onReceived: () 
       else if (l.expiry_date < today) out.push(`line ${n}: an expiry date that has not passed`);
       if (!(Number.isInteger(Number(l.quantity)) && Number(l.quantity) > 0))
         out.push(`line ${n}: quantity (a whole number above 0)`);
+      if (l.unit_cost.trim() !== "" && !(Number(l.unit_cost) >= 0))
+        out.push(`line ${n}: a cost per unit of 0 or more (or leave it blank)`);
     });
     return out;
   }, [supplier, reference, receivedOn, lines, today]);
@@ -493,6 +519,8 @@ function ReceiveStockForm({ store, onReceived }: { store: Store; onReceived: () 
           batch_number: l.batch_number.trim(),
           expiry_date: l.expiry_date,
           quantity: Number(l.quantity),
+          ...(l.packs.trim() ? { packs: Number(l.packs) } : {}),
+          ...(l.unit_cost.trim() ? { unit_cost: l.unit_cost.trim() } : {}),
         })),
       });
       setHeld(isHeld(receipt) ? receipt : null);
@@ -678,7 +706,43 @@ function ReceiveStockForm({ store, onReceived }: { store: Store; onReceived: () 
                     inputMode="numeric"
                     className={INPUT}
                     value={line.quantity}
-                    onChange={(e) => updateLine(line.key, { quantity: e.target.value })}
+                    onChange={(e) => updateLine(line.key, { quantity: e.target.value, packs: "" })}
+                  />
+                </Field>
+                {line.drug && packs.has(line.drug.code) && (
+                  <Field
+                    label={`Packs of ${packs.get(line.drug.code)!.pack_size} (optional)`}
+                    htmlFor={`rcv-packs-${line.key}`}
+                  >
+                    <input
+                      id={`rcv-packs-${line.key}`}
+                      type="number"
+                      min={1}
+                      step={1}
+                      inputMode="numeric"
+                      className={INPUT}
+                      value={line.packs}
+                      onChange={(e) => {
+                        const size = packs.get(line.drug!.code)!.pack_size;
+                        const n = Number(e.target.value);
+                        updateLine(line.key, {
+                          packs: e.target.value,
+                          quantity: Number.isInteger(n) && n > 0 ? String(n * size) : line.quantity,
+                        });
+                      }}
+                    />
+                  </Field>
+                )}
+                <Field label="Cost per unit, KES (optional)" htmlFor={`rcv-cost-${line.key}`}>
+                  <input
+                    id={`rcv-cost-${line.key}`}
+                    type="number"
+                    min={0}
+                    step="0.01"
+                    inputMode="decimal"
+                    className={INPUT}
+                    value={line.unit_cost}
+                    onChange={(e) => updateLine(line.key, { unit_cost: e.target.value })}
                   />
                 </Field>
               </div>

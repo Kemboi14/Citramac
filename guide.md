@@ -2958,3 +2958,63 @@ Pharmacy & medication → Controlled medicines (also in the Org Admin console).
 Inventory, not patient data: no FHIR resource, no `EpisodeOfCare` hook. Reversibility: cheap.
 The tables are additive and a held change never moved stock. A confirmed change is an ordinary
 movement, corrected by an ordinary adjustment.
+
+### 2026-12-09 (cont.) — structured dose on medication orders
+
+On the owner's selection of 2026-12-09 (item 4, "structured dose"; mapping stated before building, §7).
+
+1. **Amount and unit.** A new order's dose is an amount (more than 0, up to 3 decimal places) and a
+   unit from the served `medication-dose-unit` value set (`care_pathway 0085`). That set holds UCUM
+   codes from hl7.fhir.r4.core 4.0.1 `ValueSet-ucum-common`: mg, g, ug, mL, [iU], mmol, meq, {tbl}.
+   The order's dose text is written from them (`PrescriptionItem.dose_value`, `.dose_unit`,
+   `clinical_encounter 0018`).
+2. **Text where there is no unit.** A dose in a unit outside that set (capsules, drops, puffs) is
+   written as text, as before. No UCUM annotation is invented for it (§6). Orders placed earlier
+   keep their text dose.
+3. **FHIR.** `MedicationRequest.dosageInstruction.doseAndRate.doseQuantity` (value, unit, system
+   `http://unitsofmeasure.org`, code) when structured. The depot example carries one. Not sent to
+   the SHR (2026-10-23).
+
+Reversibility: cheap. Two nullable fields; no signed order changes.
+
+### 2026-12-09 (cont.) — pack sizes, unit cost and stock value
+
+On the owner's selection of 2026-12-09 (item 4, "pack size + unit cost"). `apps/pharmacy/valuation.py`.
+
+1. **Pack size** per medicine, for the organisation (`MedicinePack`, `pharmacy 0013`, RLS). It sets
+   the unit stock is counted in (tablet, capsule, vial, ampoule, bottle, sachet, patch, mL, g,
+   unit) and how many come in a pack. Pharmacy staff or an Org Admin set it on Stock & receiving →
+   Pack sizes (GET / POST `pharmacy/medicine-packs/`). A delivery line may give `packs`, and its
+   quantity must then be packs × pack size. Stock on hand stays in base units.
+2. **Unit cost.** A delivery line may give a cost per unit (KES), kept on its RECEIPT movement. A
+   batch's cost (`DrugStockItem.unit_cost`) is the weighted average of what was received into it
+   with a cost. A batch whose earlier units had no cost takes the new cost, because no average can
+   be made. A transfer carries the source batch's cost to the destination batch the same way.
+3. **Stock value** per store (GET `pharmacy/stores/<id>/value/`): on hand × unit cost by batch,
+   with a costed total. Batches with no cost are counted and listed, never valued at zero. It is
+   open to finance staff (`finance.manage`) and the Org Admin, and every opening is audited.
+   Dispensing and charging are unchanged: the price charged is still the tariff's.
+
+Inventory, not patient data: no FHIR resource, no `EpisodeOfCare` hook. Reversibility: cheap.
+Nullable fields and an additive table; no record changes.
+
+### 2026-12-09 (cont.) — ward stock requests
+
+On the owner's decision of 2026-12-09. `apps/pharmacy/requests.py`, Pharmacy & medication → Ward
+stock requests (`/clinical/pharmacy/requests`).
+
+1. **Asking.** Clinical or pharmacy staff (or an Org Admin) name the store asking, the store asked,
+   and medicines with quantities (POST `pharmacy/stock-requests/`, idempotent on
+   `client_request_id`). Both stores come through the caller's branch-scoped queryset. Pharmacy
+   staff at the supplying store's branch are told in-app (stores and counts only).
+2. **Issuing is a transfer.** The pharmacist issues a request, whole or in parts, as an ordinary
+   transfer naming it (`stock_request` on POST `pharmacy/transfers/`), from the store asked to the
+   store asking. The screen suggests batches first-expiry-first and the pharmacist can change each.
+   Each medicine is issued only up to what is still asked for. A controlled medicine still waits
+   for its second person. The request is Part issued until every line is, then Issued, and the
+   person who asked is told in-app.
+3. **Cancelling** (the person who asked, or pharmacy staff) needs a reason and leaves what was
+   already issued in place. Requests are never edited or deleted.
+
+Inventory, not patient data: no FHIR resource, no `EpisodeOfCare` hook. Migration `pharmacy 0014`
+(models + RLS). Reversibility: cheap. Additive; stock moves only through the transfer ledger.
