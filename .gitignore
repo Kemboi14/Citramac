@@ -40,3 +40,6 @@ frontend/.vite/
 citramac-hmis-copilot-docs/
 
 .claude/worktrees/
+
+# Local pointer for Claude Code to guide.md; not part of the repository
+CLAUDE.md
