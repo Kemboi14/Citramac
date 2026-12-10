@@ -68,11 +68,15 @@ export function RestrictiveModule({ patientId }: { patientId: string }) {
   const replace = (row: RestrictiveEpisode) =>
     setRows((prev) => prev.map((r) => (r.id === row.id ? row : r)));
   async function act(work: () => Promise<RestrictiveEpisode>) {
+    if (busy) return;
     setError(null);
+    setBusy(true);
     try {
       replace(await work());
     } catch (e) {
       setError(errorText(e, "Couldn't save."));
+    } finally {
+      setBusy(false);
     }
   }
 
@@ -264,6 +268,7 @@ export function RestrictiveModule({ patientId }: { patientId: string }) {
                   <button
                     type="button"
                     className={`${BTN_GHOST} ${BTN_SM}`}
+                    disabled={busy}
                     onClick={() =>
                       accessToken && void act(() => completeRestrictiveCheck(accessToken, c.id))
                     }
@@ -279,6 +284,7 @@ export function RestrictiveModule({ patientId }: { patientId: string }) {
               <button
                 type="button"
                 className={`${BTN} ${BTN_SM}`}
+                disabled={busy}
                 onClick={() => accessToken && void act(() => debriefRestrictive(accessToken, r.id))}
               >
                 Client debrief done
@@ -296,7 +302,7 @@ export function RestrictiveModule({ patientId }: { patientId: string }) {
                 <button
                   type="button"
                   className={`${BTN_GHOST} ${BTN_SM}`}
-                  disabled={!ends[r.id]}
+                  disabled={!ends[r.id] || busy}
                   onClick={() =>
                     accessToken &&
                     void act(() =>

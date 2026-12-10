@@ -3018,3 +3018,24 @@ stock requests (`/clinical/pharmacy/requests`).
 
 Inventory, not patient data: no FHIR resource, no `EpisodeOfCare` hook. Migration `pharmacy 0014`
 (models + RLS). Reversibility: cheap. Additive; stock moves only through the transfer ledger.
+
+### 2026-12-10 — UX fixes: confirmations, double clicks, stale screens, silent errors
+
+From a read-only sweep of the frontend. Each item fixes existing behaviour; nothing new is captured.
+
+1. **Confirmation before what can't be undone:** carrying out an erasure request; closing an episode
+   from the client snapshot (it cancels the episode's open tasks and ends an unsigned triage, as the
+   Outcomes → Discharge path already warned); retiring a medication-history entry; ending a
+   care-team membership; cancelling an SHA fingerprint request; removing a line from a claim.
+2. **One click, one write:** risk-finding decisions, episode close / new episode, restrictive-practice
+   checks, debrief and end, and withdrawal "unable to score" are disabled while saving.
+3. **Nursing (MAR) page:** switching client no longer shows the previous client's admission and MAR
+   until the new one loads, and a slow earlier answer can't overwrite a newer one.
+4. **Errors shown, not swallowed:** risk findings to review, findings already on record in triage,
+   dispense history on the Pharmacy page (warns to check before dispensing again), visit consents,
+   withdrawal scales. The controlled-medicine check list shows "Loading…" rather than "Nothing
+   waiting" before it has loaded.
+5. **Labels:** inputs that had only a placeholder (consent and capacity, signatures, legal forms,
+   signed copies, LIMS) now carry an accessible name.
+
+Not clinical data capture; no FHIR change. Reversibility: cheap — presentation only.

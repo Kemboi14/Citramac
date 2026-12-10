@@ -541,6 +541,7 @@ export function TriageFormV5({
     existingAssignees(detail.tasks),
   );
   const [known, setKnown] = useState<ClinicalFinding[]>([]);
+  const [knownError, setKnownError] = useState<string | null>(null);
   const [allergyEdit, setAllergyEdit] = useState(
     () => str(answers, "a_allergy_status") !== "" && str(answers, "a_allergy_confirmed") !== "yes",
   );
@@ -560,7 +561,11 @@ export function TriageFormV5({
     // Section A: findings already on record (an earlier triage or intake).
     getClientFindings(accessToken, detail.patient_id)
       .then((r) => !cancelled && setKnown(r.results.filter((f) => f.status === "PRESENT")))
-      .catch(() => undefined);
+      .catch(
+        () =>
+          !cancelled &&
+          setKnownError("Couldn't load findings already on record. Check the client record."),
+      );
     return () => {
       cancelled = true;
     };
@@ -964,6 +969,7 @@ export function TriageFormV5({
                         : "none"}
                       {detail.priority ? ` · previous priority ${detail.priority}` : ""}
                     </p>
+                    {knownError && <ErrorNote>{knownError}</ErrorNote>}
                     {known.length > 0 && (
                       <ul className="mt-1 text-[12.5px] text-ink-700">
                         {known.map((f) => (

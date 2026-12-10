@@ -30,6 +30,7 @@ export function AttentionCard({
   const [items, setItems] = useState<AttentionItem[]>([]);
   const [proposals, setProposals] = useState<RiskProposalRow[]>([]);
   const [dismissing, setDismissing] = useState<string | null>(null);
+  const [deciding, setDeciding] = useState(false);
   const [reason, setReason] = useState("");
   const [error, setError] = useState<string | null>(null);
 
@@ -43,12 +44,13 @@ export function AttentionCard({
       .catch((e) => setError(errorText(e, "Couldn't load alerts.")));
     getProposals(accessToken, patientId)
       .then((r) => setProposals(r.results))
-      .catch(() => undefined);
+      .catch((e) => setError(errorText(e, "Couldn't load risk findings to review.")));
   }, [accessToken, patientId]);
   useEffect(load, [load]);
 
   async function decide(id: string, action: "ADD" | "DEFER" | "DISMISS") {
-    if (!accessToken) return;
+    if (!accessToken || deciding) return;
+    setDeciding(true);
     try {
       await decideProposal(accessToken, id, action, reason);
       setDismissing(null);
@@ -57,6 +59,8 @@ export function AttentionCard({
       onChanged();
     } catch (e) {
       setError(errorText(e, "Couldn't save the decision."));
+    } finally {
+      setDeciding(false);
     }
   }
 
@@ -81,13 +85,14 @@ export function AttentionCard({
                   <input
                     className={INPUT}
                     placeholder="Why dismiss?"
+                    aria-label="Why dismiss this finding?"
                     value={reason}
                     onChange={(e) => setReason(e.target.value)}
                   />
                   <button
                     type="button"
                     className={`${BTN} ${BTN_SM}`}
-                    disabled={!reason.trim()}
+                    disabled={!reason.trim() || deciding}
                     onClick={() => void decide(p.id, "DISMISS")}
                   >
                     Dismiss
@@ -105,6 +110,7 @@ export function AttentionCard({
                   <button
                     type="button"
                     className={`${BTN} ${BTN_SM}`}
+                    disabled={deciding}
                     onClick={() => void decide(p.id, "ADD")}
                   >
                     Add to risk record
@@ -112,6 +118,7 @@ export function AttentionCard({
                   <button
                     type="button"
                     className={`${BTN_GHOST} ${BTN_SM}`}
+                    disabled={deciding}
                     onClick={() => void decide(p.id, "DEFER")}
                   >
                     Not now
@@ -175,27 +182,40 @@ export function EpisodeOutcomeCard({
   const [reason, setReason] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
 
   async function close() {
-    if (!accessToken) return;
+    if (!accessToken || busy) return;
+    if (
+      !window.confirm(
+        "Close this episode? Its open tasks are cancelled and an unsigned triage is ended. This cannot be undone.",
+      )
+    )
+      return;
     setError(null);
+    setBusy(true);
     try {
       await closeEpisode(accessToken, patientId, { outcome, destination, reason });
       setMessage("Episode closed. Open a new one if the client returns.");
       onChanged();
     } catch (e) {
       setError(errorText(e, "Couldn't close the episode."));
+    } finally {
+      setBusy(false);
     }
   }
   async function reopen() {
-    if (!accessToken) return;
+    if (!accessToken || busy) return;
     setError(null);
+    setBusy(true);
     try {
       await startNewEpisode(accessToken, patientId);
       setMessage("New episode started.");
       onChanged();
     } catch (e) {
       setError(errorText(e, "Couldn't start a new episode."));
+    } finally {
+      setBusy(false);
     }
   }
 
@@ -243,6 +263,7 @@ export function EpisodeOutcomeCard({
           <input
             className={INPUT}
             placeholder="Reason (required)"
+            aria-label="Reason the episode ended"
             value={reason}
             onChange={(e) => setReason(e.target.value)}
           />
@@ -250,12 +271,17 @@ export function EpisodeOutcomeCard({
         <button
           type="button"
           className={`${BTN} ${BTN_SM}`}
-          disabled={!outcome}
+          disabled={!outcome || busy}
           onClick={() => void close()}
         >
           Close episode
         </button>
-        <button type="button" className={`${BTN_GHOST} ${BTN_SM}`} onClick={() => void reopen()}>
+        <button
+          type="button"
+          className={`${BTN_GHOST} ${BTN_SM}`}
+          disabled={busy}
+          onClick={() => void reopen()}
+        >
           Start new episode
         </button>
       </div>
