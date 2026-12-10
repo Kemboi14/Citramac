@@ -416,7 +416,7 @@ class FacilityTimeHelperTests(GroupProgrammeTestCase):
             # 23:30Z is already the next day in Nairobi.
             late = datetime(2026, 10, 14, 23, 30, tzinfo=dt_timezone.utc)
             self.assertEqual(facility_time.local_date(late), date(2026, 10, 15))
-            bd = SimpleNamespace(is_prn=False, frequency="BD")
+            bd = SimpleNamespace(is_prn=False, frequency="BD", ends_at=None)
             self.assertEqual(
                 slot_times(bd, now=datetime(2026, 10, 14, 6, 0, tzinfo=dt_timezone.utc)),
                 [
