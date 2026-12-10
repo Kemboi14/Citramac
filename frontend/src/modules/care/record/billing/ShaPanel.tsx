@@ -962,6 +962,7 @@ function BiometricCapture({
           type="button"
           className={`${BTN_GHOST} ${BTN_SM}`}
           onClick={() =>
+            window.confirm("Cancel the fingerprint consent request for this visit?") &&
             void run(
               () => cancelShaVisit(accessToken, visit.id),
               "Fingerprint consent request cancelled.",

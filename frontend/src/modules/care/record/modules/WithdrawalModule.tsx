@@ -39,6 +39,7 @@ export function WithdrawalModule({ patientId }: { patientId: string }) {
   const [unable, setUnable] = useState<string | null>(null);
   const [reason, setReason] = useState("");
   const [error, setError] = useState<string | null>(null);
+  const [savingUnable, setSavingUnable] = useState(false);
   const [management, setManagement] = useState<"open" | "completed" | "none">("none");
   const [finishing, setFinishing] = useState(false);
   const [finishNote, setFinishNote] = useState("");
@@ -61,11 +62,12 @@ export function WithdrawalModule({ patientId }: { patientId: string }) {
     if (accessToken)
       getInstruments(accessToken)
         .then((r) => setDefs(r.results.filter((d) => d.withdrawal)))
-        .catch(() => undefined);
+        .catch((e) => setError(errorText(e, "Couldn't load the withdrawal scales.")));
   }, [accessToken, load]);
 
   async function saveUnable(code: string) {
-    if (!accessToken || !reason) return;
+    if (!accessToken || !reason || savingUnable) return;
+    setSavingUnable(true);
     try {
       await recordUnableToScore(accessToken, patientId, code, reason);
       setUnable(null);
@@ -73,6 +75,8 @@ export function WithdrawalModule({ patientId }: { patientId: string }) {
       load();
     } catch (e) {
       setError(errorText(e, "Couldn't record that."));
+    } finally {
+      setSavingUnable(false);
     }
   }
 
@@ -215,7 +219,7 @@ export function WithdrawalModule({ patientId }: { patientId: string }) {
                 <button
                   type="button"
                   className={`${BTN_GHOST} ${BTN_SM}`}
-                  disabled={!reason}
+                  disabled={!reason || savingUnable}
                   onClick={() => void saveUnable(def.code)}
                 >
                   Record

@@ -53,7 +53,7 @@ export function PharmacyControlledPage() {
   const { accessToken, profile } = useAuth();
   const canManage = useCanManagePharmacy();
   const [marked, setMarked] = useState<ControlledMedicine[] | null>(null);
-  const [checks, setChecks] = useState<ControlledCheck[]>([]);
+  const [checks, setChecks] = useState<ControlledCheck[] | null>(null);
   const [stores, setStores] = useState<Store[]>([]);
   const [version, setVersion] = useState(0);
   const [error, setError] = useState<string | null>(null);
@@ -88,8 +88,10 @@ export function PharmacyControlledPage() {
         subtitle="The facility's list, stock changes waiting for a second check, and the register."
       />
       <ErrorNote>{error}</ErrorNote>
-      <Card title={`Waiting for a second check (${checks.length})`}>
-        {checks.length === 0 ? (
+      <Card title={`Waiting for a second check${checks ? ` (${checks.length})` : ""}`}>
+        {checks === null ? (
+          <p className="text-sm text-ink-500">{error ? "Couldn't load." : "Loading…"}</p>
+        ) : checks.length === 0 ? (
           <p className="text-sm text-ink-700">Nothing waiting.</p>
         ) : (
           <ul className="flex flex-col gap-3">

@@ -50,7 +50,7 @@ export function CapacityConsentCard({ patientId }: { patientId: string }) {
       .catch((e) => setError(errorText(e, "Couldn't load capacity.")));
     getVisitConsents(accessToken, patientId)
       .then((r) => setConsents(r.results))
-      .catch(() => undefined);
+      .catch((e) => setError(errorText(e, "Couldn't load consents.")));
   }, [accessToken, patientId]);
   useEffect(load, [load]);
 
@@ -117,6 +117,7 @@ export function CapacityConsentCard({ patientId }: { patientId: string }) {
           <input
             className={INPUT}
             placeholder="Specify"
+            aria-label="Describe the other decision"
             value={cap.other_decision ?? ""}
             onChange={(e) => setCap({ ...cap, other_decision: e.target.value })}
           />
@@ -311,6 +312,7 @@ function ConsentForm({
           <input
             className={INPUT}
             placeholder="Which decision?"
+            aria-label="Which decision?"
             value={detail}
             onChange={(e) => setDetail(e.target.value)}
           />
@@ -336,12 +338,14 @@ function ConsentForm({
             <input
               className={INPUT}
               placeholder="Name of person consenting"
+              aria-label="Name of person consenting"
               value={name}
               onChange={(e) => setName(e.target.value)}
             />
             <input
               className={INPUT}
               placeholder="Relationship to the client"
+              aria-label="Relationship to the client"
               value={relationship}
               onChange={(e) => setRelationship(e.target.value)}
             />

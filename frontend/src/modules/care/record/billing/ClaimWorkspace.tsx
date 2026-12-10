@@ -239,6 +239,7 @@ function ClaimLines({
                         type="button"
                         className={`${BTN_GHOST} ${BTN_SM}`}
                         onClick={() =>
+                          window.confirm(`Remove ${line.service} from this claim?`) &&
                           void run(
                             () => removeClaimLine(accessToken, claim.id, line.id),
                             `${line.service} removed from the claim — it stays billable to the client.`,

@@ -89,6 +89,7 @@ export function SignedCopies({
               <input
                 className={INPUT}
                 placeholder="Why is this copy being removed?"
+                aria-label="Why is this copy being removed?"
                 value={reason}
                 onChange={(e) => setReason(e.target.value)}
               />

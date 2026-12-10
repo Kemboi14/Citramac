@@ -237,6 +237,7 @@ export function ChangeApplicationType({
             <input
               className={INPUT}
               placeholder="Why is the admission type being changed?"
+              aria-label="Why is the admission type being changed?"
               value={reason}
               onChange={(e) => setReason(e.target.value)}
             />

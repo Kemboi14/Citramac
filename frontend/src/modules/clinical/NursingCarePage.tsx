@@ -18,7 +18,7 @@ import {
   type NursingNote,
   type PsychiatricReviewRequest,
 } from "../../lib/ipdApi";
-import { PageHeader } from "../care/shared/ui";
+import { ErrorNote, PageHeader } from "../care/shared/ui";
 import { getPlanWorkspace, type PlanWorkspace } from "../../lib/carePathwayApi";
 import { NursingCarePlan } from "../care/record/plan/NursingCarePlan";
 import { formErrorSummary } from "../../lib/formErrors";
@@ -57,6 +57,7 @@ export function NursingCarePage() {
   const { selected } = usePatientContext();
 
   const [admission, setAdmission] = useState<Admission | null>(null);
+  const [loadedFor, setLoadedFor] = useState<string | null>(null);
   const [marEntries, setMarEntries] = useState<MedicationAdministration[]>([]);
   // The MAR entry whose dose is being recorded: one request per entry, so a
   // double-tap can't send Administered twice, or Administered then Refused.
@@ -118,16 +119,20 @@ export function NursingCarePage() {
 
   useEffect(() => {
     if (!accessToken || !selected) return;
+    // A slower answer for a client no longer selected must never land on screen.
+    let stale = false;
     listAdmissions(accessToken, { patient: selected.patientId })
       .then(async (admissions) => {
+        if (stale) return;
         const active = admissions.results.find(
           (a) => a.patient === selected.patientId && ["ADMITTED", "TRANSFERRED"].includes(a.status),
         );
-        setAdmission(active ?? null);
         if (!active) {
+          setAdmission(null);
           setMarEntries([]);
           setNotes([]);
           setReviewRequest(null);
+          setLoadedFor(selected.patientId);
           return;
         }
         const [mar, noteRes, review] = await Promise.all([
@@ -135,17 +140,31 @@ export function NursingCarePage() {
           listNursingNotes(accessToken, active.id, pageFor(notesPaging, active.id)),
           getPsychiatricReviewRequest(accessToken, active.id),
         ]);
+        if (stale) return;
+        setAdmission(active);
         setMarEntries(mar.results);
         setMarCount(mar.count);
         setNotes(noteRes.results);
         setNotesCount(noteRes.count);
         setReviewRequest(review);
+        setLoadedFor(selected.patientId);
       })
-      .catch(() => setError("Couldn't load nursing records."));
+      .catch(() => {
+        if (stale) return;
+        setError("Couldn't load nursing records.");
+        setLoadedFor(null);
+      });
+    return () => {
+      stale = true;
+    };
   }, [accessToken, selected, marPaging, notesPaging]);
 
   if (!selected) {
     return <ClientPicker action="record medication administration for" />;
+  }
+
+  if (loadedFor !== selected.patientId) {
+    return error ? <ErrorNote>{error}</ErrorNote> : <p className="text-ink-500">Loading…</p>;
   }
 
   if (!admission) {

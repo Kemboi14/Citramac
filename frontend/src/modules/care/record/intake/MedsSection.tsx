@@ -140,8 +140,9 @@ export function MedsSection({
     }
   }
 
-  async function retire(id: string) {
-    if (!accessToken) return;
+  async function retire(id: string, name: string) {
+    if (!accessToken || busy) return;
+    if (!window.confirm(`Remove ${name} from the client's medication history?`)) return;
     setError(null);
     try {
       await retireMedicationHistory(accessToken, id);
@@ -225,7 +226,9 @@ export function MedsSection({
                   <button
                     type="button"
                     className={`${BTN_GHOST} ${BTN_SM}`}
-                    onClick={() => void retire(row.id)}
+                    disabled={busy}
+                    aria-label={`Retire ${row.name}`}
+                    onClick={() => void retire(row.id, row.name)}
                   >
                     Retire
                   </button>

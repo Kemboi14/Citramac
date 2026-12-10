@@ -104,6 +104,7 @@ export function ErasureRequestsPage() {
 
   const execute = async (requestId: string) => {
     if (!accessToken) return;
+    if (!window.confirm("Carry out this erasure now? It cannot be undone.")) return;
     setError(null);
     setBusy(true);
     try {

@@ -164,12 +164,14 @@ export function ConsentSignatures({
                 <input
                   className={INPUT}
                   placeholder="Name of the person signing"
+                  aria-label="Name of the person signing"
                   value={name}
                   onChange={(e) => setName(e.target.value)}
                 />
                 <input
                   className={INPUT}
                   placeholder="Relationship to the client"
+                  aria-label="Relationship to the client"
                   value={relationship}
                   onChange={(e) => setRelationship(e.target.value)}
                 />
