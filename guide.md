@@ -3101,8 +3101,13 @@ From a whole-repo audit the same day ("fix all"). Each item fixes existing behav
     **Owner to confirm** both rules; a shortfall can still be waived.
 17. **Removed:** `infra/docker-compose.prod.yml` (the servers run k3s).
 
-**Open — host nginx (not in the repo).** Demo's nginx serves `/media/` straight from
-`/opt/citramac/mediafiles`, where every upload goes, so a client attachment whose path is guessed may
-be fetched without sign-in. Serve only the logo folders there and deny the rest, on demo and live.
+**Host nginx (not in the repo).** Each server's nginx served all of `/media/` straight from
+`/opt/citramac/mediafiles`, where every upload goes: a client attachment, credential document or ODPC
+evidence file whose path was known could be fetched without signing in. It now serves only
+`/media/platform/`, `/media/organizations/` and `/media/avatars/users/` (branding and staff photos)
+and returns 404 for the rest of `/media/`; everything else is served by the app, signed in and
+audited. Done on both servers 2026-12-10 (backups `/root/demo.citramac.com.conf.bak-media-20261210`
+and `/root/app.citramac.com.conf.bak-media-20261210`). Demo had 5 client attachments, 5 credential
+documents and 1 ODPC evidence file reachable that way; live had only platform branding.
 
 FHIR: unchanged. Reversibility: cheap. No migration and no record changes.
