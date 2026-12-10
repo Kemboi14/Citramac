@@ -353,6 +353,7 @@ export function LimsPage() {
                   <input
                     className={`${FIELD_CLASS} flex-1`}
                     placeholder="Search LOINC, e.g. glucose, toxicology"
+                    aria-label="Search LOINC, e.g. glucose, toxicology"
                     value={query}
                     onChange={(e) => setQuery(e.target.value)}
                     onKeyDown={(e) => e.key === "Enter" && runSearch()}
@@ -447,6 +448,7 @@ export function LimsPage() {
                   </div>
                   <div className="flex gap-2">
                     <input
+                      aria-label="Specimen type"
                       className={`${FIELD_CLASS} flex-1`}
                       value={specimenType}
                       onChange={(e) => setSpecimenType(e.target.value)}

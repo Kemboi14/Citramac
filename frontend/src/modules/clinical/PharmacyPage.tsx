@@ -73,7 +73,12 @@ export function PharmacyPage() {
     if (!accessToken || !orderId) return;
     listOrderDispenses(accessToken, orderId)
       .then(setHistory)
-      .catch(() => setHistory([]));
+      .catch(() => {
+        setHistory([]);
+        setError(
+          "Couldn't load what was already dispensed against this order. Check before dispensing again.",
+        );
+      });
   }, [accessToken, orderId, dispensed]);
 
   if (!selected) return <ClientPicker action="prescribe or dispense for" />;

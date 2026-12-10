@@ -151,6 +151,7 @@ function SignatureFields({
         <input
           className={INPUT}
           placeholder="Attachment ID of the uploaded scan"
+          aria-label="Attachment ID of the uploaded scan"
           value={(value.attachment_id as string) ?? ""}
           onChange={(e) => onChange({ ...value, method, attachment_id: e.target.value })}
         />
@@ -901,6 +902,7 @@ function InvoluntaryForm({ doc, data, busy, run }: PanelProps & { doc: LegalDocu
           <input
             className={INPUT}
             placeholder="Add to the client's central identity record"
+            aria-label="Add to the client's central identity record"
             value={clientId.client_id_number}
             onChange={(e) => setClientId({ ...clientId, client_id_number: e.target.value })}
           />
@@ -995,6 +997,7 @@ function InvoluntaryForm({ doc, data, busy, run }: PanelProps & { doc: LegalDocu
             <input
               className={`${INPUT} mt-1`}
               placeholder="Record / replace ID number"
+              aria-label="Record / replace ID number"
               value={applicant.applicant_id_number}
               onChange={(e) => setApplicant({ ...applicant, applicant_id_number: e.target.value })}
             />
@@ -1017,6 +1020,7 @@ function InvoluntaryForm({ doc, data, busy, run }: PanelProps & { doc: LegalDocu
           className={INPUT}
           disabled={!draft}
           placeholder="Relationship detail"
+          aria-label="Relationship detail"
           value={applicant.applicant_relationship_detail}
           onChange={(e) =>
             setApplicant({ ...applicant, applicant_relationship_detail: e.target.value })
@@ -1212,6 +1216,7 @@ function OfficialUse({ data, busy, run }: PanelProps) {
         <>
           <AutoResizeTextarea
             placeholder="Reason (required to reject)"
+            aria-label="Reason (required to reject)"
             value={reason}
             onChange={(e) => setReason(e.target.value)}
           />
@@ -1262,6 +1267,7 @@ function EndStatus({ data, busy, run }: PanelProps) {
     <Section title="Review outcome">
       <AutoResizeTextarea
         placeholder="Reason for ending the involuntary status"
+        aria-label="Reason for ending the involuntary status"
         value={reason}
         onChange={(e) => setReason(e.target.value)}
       />
@@ -1291,6 +1297,7 @@ function GiveNotice({ data, busy, run }: PanelProps) {
     <Section title="Written notice of intention to leave">
       <AutoResizeTextarea
         placeholder="The client's written notice, in their words"
+        aria-label="The client's written notice, in their words"
         value={statement}
         onChange={(e) => setStatement(e.target.value)}
       />
@@ -1469,6 +1476,7 @@ function DocumentsPanel({ data, busy, run }: PanelProps) {
                 <input
                   className={INPUT}
                   placeholder="Reason for the amendment"
+                  aria-label="Reason for the amendment"
                   value={reason}
                   onChange={(e) => setReason(e.target.value)}
                 />

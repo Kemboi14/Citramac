@@ -125,6 +125,9 @@ export function CareTeamField({
                     disabled={saving}
                     className="text-[12px] font-semibold text-brand-green hover:underline disabled:opacity-60"
                     onClick={() =>
+                      window.confirm(
+                        "End this person's place on the care team? They lose access to the client's care-team content.",
+                      ) &&
                       run(
                         () => endCareTeamMember(accessToken, patientId, m.id),
                         "This member could not be removed.",
