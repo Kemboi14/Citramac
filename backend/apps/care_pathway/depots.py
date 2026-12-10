@@ -59,9 +59,11 @@ def due_list(within_days=DUE_WITHIN_DAYS):
                 "confirmation": iv._confirmation_state(item),
                 "admitted": services.current_admission(patient) is not None,
                 "prescribed_by": iv._name(item.prescription.prescribed_by),
-                "witnesses": iv.witness_choices(None, None, item.prescription.encounter)
-                if item.controlled_drug
-                else [],
+                "witnesses": (
+                    iv.witness_choices(None, None, item.prescription.encounter)
+                    if item.controlled_drug
+                    else []
+                ),
             }
         )
     rows.sort(key=lambda r: (r["due_on"], r["patient"]))
