@@ -252,6 +252,15 @@ def charge_nights(now=None):
                 continue
             try:
                 with transaction.atomic():
+                    # Re-read under the lock close_stay takes: a discharge signed
+                    # since this run started may already have ended the stay.
+                    ended_at = (
+                        BedStay.all_objects.select_for_update()
+                        .values_list("ended_at", flat=True)
+                        .get(pk=stay.pk)
+                    )
+                    if ended_at is not None and census_instant(night) > ended_at:
+                        continue
                     if BedNight.all_objects.filter(admission=stay.admission, night=night).exists():
                         continue
                     # The bed's type when the night is counted. A night missed and

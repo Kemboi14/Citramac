@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "react-router-dom";
+import { toLocalInput } from "../../lib/dates";
 import { InviteEmailPill } from "../../components/InviteEmailPill";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
 import PhoneInput, { phoneProblem } from "../../components/PhoneInput";
@@ -108,8 +109,12 @@ interface AccessEditState {
 }
 
 function toDatetimeLocalInput(value: string | null) {
-  if (!value) return "";
-  return value.slice(0, 16);
+  return value ? toLocalInput(new Date(value)) : "";
+}
+
+/** A datetime-local value (browser time) as an ISO instant the server reads correctly. */
+function toInstant(value: string) {
+  return value ? new Date(value).toISOString() : "";
 }
 
 /**
@@ -222,8 +227,12 @@ export function StaffTeamPage() {
         assignments,
         primary_branch: inviteForm.primary_branch || undefined,
         department: inviteForm.department || undefined,
-        access_starts_at: inviteForm.limited ? inviteForm.access_starts_at || undefined : undefined,
-        access_ends_at: inviteForm.limited ? inviteForm.access_ends_at || undefined : undefined,
+        access_starts_at: inviteForm.limited
+          ? toInstant(inviteForm.access_starts_at) || undefined
+          : undefined,
+        access_ends_at: inviteForm.limited
+          ? toInstant(inviteForm.access_ends_at) || undefined
+          : undefined,
       });
       setInviteForm(EMPTY_INVITE);
       setInviteRows([{ role: "", branch: "" }]);
@@ -261,8 +270,10 @@ export function StaffTeamPage() {
         assignments: assignmentsFromRows(accessRows),
         primary_branch: accessForm.primary_branch || null,
         department: accessForm.department || null,
-        access_starts_at: accessForm.limited ? accessForm.access_starts_at || null : null,
-        access_ends_at: accessForm.limited ? accessForm.access_ends_at || null : null,
+        access_starts_at: accessForm.limited
+          ? toInstant(accessForm.access_starts_at) || null
+          : null,
+        access_ends_at: accessForm.limited ? toInstant(accessForm.access_ends_at) || null : null,
       });
       setStaff((prev) => prev.map((row) => (row.id === updated.id ? updated : row)));
       setAccessDrawer({ open: false, staff: null });

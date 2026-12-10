@@ -774,7 +774,13 @@ class LoginView(APIView):
             )
 
         cache.delete(lockout_key)
-        cache.delete(ip_lockout_key)
+        # Take back only this attempt's count: clearing the per-IP counter on any
+        # correct password would let one valid account reset it between guesses
+        # at others, and keeping it would lock out a clinic behind one address.
+        try:
+            cache.decr(ip_lockout_key)
+        except ValueError:
+            pass
 
         # Only reached after a *correct* password, so telling a deactivated
         # account apart from a wrong password here doesn't let a stranger

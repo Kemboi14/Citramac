@@ -1686,11 +1686,18 @@ def billing_overview(patient=None):
         claim_budget = Decimal("0")
         for c in claims_of.get(patient_id, []):
             lines = list(c.lines.all())
+            # Once the payer has decided, the claim covers only what it approved;
+            # the rest of its lines becomes the client's to pay, line by line.
+            cover = c.approved_amount
             if not lines:
-                claim_budget += c.total_claimed_amount
-            for line in lines:
+                total = c.total_claimed_amount
+                claim_budget += total if cover is None else min(total, cover)
+            for line in sorted(lines, key=lambda ln: ln.pk):
+                amount = line.amount if cover is None else min(line.amount, cover)
+                if cover is not None:
+                    cover -= amount
                 line_claimed[line.charge_item_id] = (
-                    line_claimed.get(line.charge_item_id, Decimal("0")) + line.amount
+                    line_claimed.get(line.charge_item_id, Decimal("0")) + amount
                 )
         # An insurer's remittance pays the claimed share first, and the client's
         # own payments the unbilled share first (audit 2026-12-07: one pool let
@@ -1718,7 +1725,15 @@ def billing_overview(patient=None):
         for row in rows:
             row["paid_claimed"] = min(row["claimed"], insurer_budget)
             insurer_budget -= row["paid_claimed"]
-        for row in rows:
+
+        # The client's own payments go first to medicines and tests waiting to be
+        # handed over, so paying for today's order isn't swallowed by an older
+        # debt; then oldest first, as before.
+        def waiting_order(row):
+            charge = row["charge"]
+            return not (charge.prescription_item_id or charge.lab_order_id)
+
+        for row in sorted(rows, key=waiting_order):
             row["paid_unbilled"] = min(row["unbilled"], client_budget)
             client_budget -= row["paid_unbilled"]
         # Whatever is left over pays the other share.
@@ -2681,6 +2696,9 @@ def _apply_discharge_fields(summary, admission, data):
         moment = facility_time.make_local_aware(moment)
         if moment < admission.admitted_at:
             raise ValidationError({"discharged_at": "Discharge cannot be before admission."})
+        # A future time would free the bed now but keep charging bed-nights until then.
+        if moment > timezone.now():
+            raise ValidationError({"discharged_at": "Discharge cannot be in the future."})
         summary.discharged_at = moment
     summary.draft_saved_at = timezone.now()
     summary.save()

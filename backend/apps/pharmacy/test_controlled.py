@@ -190,6 +190,40 @@ class ControlledTests(PharmacyFixture, APITestCase):
         with platform_admin_context():
             self.assertEqual(StockTake.objects.get(pk=take).status, StockTake.STATUS_FINALISED)
 
+    def test_a_declined_stock_take_is_recounted_and_asked_again(self):
+        self.mark()
+        take = self.client.post(
+            reverse("pharmacy-stock-take-start"),
+            {"store": str(self.store.id)},
+            format="json",
+            **self.auth,
+        ).data["id"]
+
+        def count(n):
+            return self.client.post(
+                reverse("pharmacy-stock-take-count", args=[take]),
+                {"stock_item": str(self.batch_expiring_later.id), "counted": n},
+                format="json",
+                **self.auth,
+            )
+
+        def finalise():
+            return self.client.post(
+                reverse("pharmacy-stock-take-finalise", args=[take]), {}, format="json", **self.auth
+            )
+
+        count(7)
+        first = finalise().data["check"]["id"]
+        # No recount while the Org Admin is deciding on what they were shown.
+        self.assertEqual(count(1).status_code, 400)
+        declined = self.act(first, "decline", self.admin_auth, reason="Recount please")
+        self.assertEqual(declined.status_code, 200, declined.data)
+        self.assertEqual(count(8).status_code, 200)
+        second = finalise()
+        self.assertEqual(second.status_code, 202, second.data)
+        self.assertNotEqual(second.data["check"]["id"], first)
+        self.assertEqual(second.data["check"]["status"], "PENDING")
+
     def test_orders_for_a_marked_medicine_are_controlled(self):
         from apps.care_pathway import interventions as iv
 

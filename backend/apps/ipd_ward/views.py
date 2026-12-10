@@ -432,9 +432,32 @@ class MedicationAdministrationViewSet(AuditedReadMixin, NoHardDeleteMixin, views
 
     def perform_create(self, serializer):
         from apps.care_pathway.access import require
+        from apps.care_pathway.interventions import open_slot_times
 
         require(self.request.user)
-        serializer.save(organization=self.request.user.organization)
+        item = serializer.validated_data.get("prescription_item")
+        if item is None:
+            serializer.save(organization=self.request.user.organization)
+            return
+        with transaction.atomic():
+            # Locked so a double click can't create the same dose time twice.
+            item = type(item).objects.select_for_update().get(pk=item.pk)
+            when = serializer.validated_data.get("scheduled_time")
+            slots = open_slot_times(item)
+            if slots and when not in slots:
+                raise ValidationError(
+                    {"scheduled_time": "This is not one of the order's dose times."}
+                )
+            if (
+                not item.is_prn
+                and MedicationAdministration.objects.filter(
+                    prescription_item=item,
+                    admission=serializer.validated_data["admission"],
+                    scheduled_time=when,
+                ).exists()
+            ):
+                raise ValidationError({"scheduled_time": "This dose time is already on the MAR."})
+            serializer.save(organization=self.request.user.organization)
 
     @action(detail=True, methods=["post"])
     def administer(self, request, pk=None):

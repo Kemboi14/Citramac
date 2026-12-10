@@ -249,6 +249,24 @@ def _covers_branch(pairs, branch):
     return any(b is None or b.id == branch.id or is_org_admin_role(r) for r, b in pairs)
 
 
+class StaffDirectorySerializer(serializers.ModelSerializer):
+    """The roster as other staff see it: who someone is, not how to reach them
+    or the state of their account (those are the Org Admin's)."""
+
+    role_names = serializers.SerializerMethodField()
+    primary_branch_name = serializers.CharField(
+        source="primary_branch.name", read_only=True, default=""
+    )
+
+    class Meta:
+        model = User
+        fields = ["id", "first_name", "last_name", "role_names", "primary_branch_name"]
+        read_only_fields = fields
+
+    def get_role_names(self, obj):
+        return sorted({role.name for role in obj.roles.all()})
+
+
 class StaffSerializer(serializers.ModelSerializer):
     # Roles and branches are changed only through `assignments` — the union
     # fields are read-only so no PATCH can grant a role around its checks.
