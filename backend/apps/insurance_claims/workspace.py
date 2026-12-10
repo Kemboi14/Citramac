@@ -33,6 +33,7 @@ import io
 import uuid
 from decimal import Decimal, InvalidOperation
 
+from django.core.cache import cache
 from django.db import transaction
 from django.utils import timezone
 
@@ -503,6 +504,27 @@ def submit_claim(user, claim, lines_checked, dispatch=None):
             )
         return claim
 
+    # The HIE calls below run outside any transaction, so a row lock cannot stop
+    # a second click sending the same claim while the first is still in flight.
+    # A shared (Redis) lock does; it expires on its own if a worker dies.
+    lock_key = f"sha-claim-submit:{claim.pk}"
+    if not cache.add(lock_key, 1, timeout=SHA_SUBMIT_LOCK_SECONDS):
+        raise BillingError(
+            "This claim is already being sent to SHA. Wait for that to finish.",
+            field="gateway",
+        )
+    try:
+        return _submit_sha_claim(user, claim, lines_checked, dispatch)
+    finally:
+        cache.delete(lock_key)
+
+
+# Longer than the slowest HIE round trip (sync + dispatch) so the lock never
+# lapses mid-send.
+SHA_SUBMIT_LOCK_SECONDS = 600
+
+
+def _submit_sha_claim(user, claim, lines_checked, dispatch):
     with transaction.atomic():
         claim = InsuranceClaim.objects.select_for_update().get(pk=claim.pk)
         _review(user, claim, lines_checked)

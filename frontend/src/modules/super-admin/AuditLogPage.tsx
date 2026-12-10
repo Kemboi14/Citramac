@@ -30,6 +30,9 @@ const ACTION_OPTIONS: { value: AuditAction | ""; label: string }[] = [
   { value: "LEGAL_HOLD", label: "Legal Hold" },
   { value: "SUPPORT_ACCESS", label: "Support Access" },
   { value: "EXPORT", label: "Export" },
+  { value: "MFA_FAILED", label: "Sign-in Code Failed" },
+  { value: "ACCOUNT_LOCKED", label: "Account Locked" },
+  { value: "ACCESS_DENIED", label: "Access Denied" },
 ];
 
 const ACTION_TINT: Record<AuditAction, string> = {
@@ -47,6 +50,9 @@ const ACTION_TINT: Record<AuditAction, string> = {
   LEGAL_HOLD: "bg-status-amber-tint text-status-amber",
   SUPPORT_ACCESS: "bg-status-red-tint text-status-red",
   EXPORT: "bg-status-amber-tint text-status-amber",
+  MFA_FAILED: "bg-status-red-tint text-status-red",
+  ACCOUNT_LOCKED: "bg-status-red-tint text-status-red",
+  ACCESS_DENIED: "bg-status-amber-tint text-status-amber",
 };
 
 function ActionBadge({ action }: { action: AuditAction }) {
