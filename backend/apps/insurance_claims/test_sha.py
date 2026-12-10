@@ -326,6 +326,26 @@ class ShaClaimTests(ShaFixture):
             },
         )
 
+    def test_a_claim_already_being_sent_is_not_sent_again(self):
+        from django.core.cache import cache
+
+        with FakeHie() as hie:
+            claim = self.ready_claim(hie)
+            key = f"sha-claim-submit:{claim['id']}"
+            cache.add(key, 1)  # a first submission still in flight
+            calls_before = len(hie.calls)
+            try:
+                second = self.post("billing-claim-submit", [claim["id"]], {"lines_checked": True})
+            finally:
+                cache.delete(key)
+            self.assertEqual(second.status_code, 400)
+            self.assertIn("already being sent", second.data["error"]["message"])
+            self.assertEqual(len(hie.calls), calls_before)  # nothing went to the HIE
+            # The lock is released whatever the outcome, so a retry is not stuck.
+            refused = self.post("billing-claim-submit", [claim["id"]], {"lines_checked": True})
+            self.assertNotIn("already being sent", refused.data["error"]["message"])
+            self.assertIsNone(cache.get(key))
+
     def test_dispatch_pushes_lines_diagnoses_documents_then_discharges(self):
         with FakeHie() as hie:
             claim = self.ready_claim(hie)

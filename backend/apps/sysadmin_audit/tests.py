@@ -303,7 +303,26 @@ class AuditLogApiTests(APITestCase):
     def test_security_category_filters_to_security_relevant_actions(self):
         response = self._get(self.org_admin, "?category=security")
         actions = {row["action"] for row in response.data["results"]}
-        self.assertTrue(actions.issubset({"LOGIN", "LOGIN_FAILED", "ERASURE"}))
+        self.assertTrue(
+            actions.issubset(
+                {
+                    "LOGIN",
+                    "LOGIN_FAILED",
+                    "DISCOVERY_FAILED",
+                    "MFA_FAILED",
+                    "ACCOUNT_LOCKED",
+                    "ACCESS_DENIED",
+                    "SUPPORT_ACCESS",
+                    "ERASURE",
+                }
+            )
+        )
+
+    def test_security_category_includes_lockouts_failed_codes_and_refusals(self):
+        from apps.sysadmin_audit.views import SECURITY_ACTIONS
+
+        for action in ("MFA_FAILED", "ACCOUNT_LOCKED", "ACCESS_DENIED", "DISCOVERY_FAILED"):
+            self.assertIn(action, SECURITY_ACTIONS)
 
 
 class AppendOnlyAndCoverageTests(TestCase):

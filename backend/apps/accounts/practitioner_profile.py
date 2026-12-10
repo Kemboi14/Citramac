@@ -495,16 +495,22 @@ def check_upload(upload):
         raise ValidationError({"file": "Choose the document to upload."})
     if upload.size > DOCUMENT_MAX_BYTES:
         raise ValidationError({"file": "The document must be 10 MB or smaller."})
+    problem = file_type_problem(upload)
+    if problem:
+        raise ValidationError({"file": problem})
+
+
+def file_type_problem(upload):
+    """Why `upload` is not a PDF, PNG or JPEG whose content matches its name, else None."""
     name = upload.name.lower()
     extension = next((ext for ext in _SIGNATURES if name.endswith(ext)), None)
     if extension is None:
-        raise ValidationError({"file": "Upload a PDF, PNG or JPEG."})
+        return "Upload a PDF, PNG or JPEG."
     head = upload.read(16)
     upload.seek(0)
     if not head.startswith(_SIGNATURES[extension]):
-        raise ValidationError(
-            {"file": "The file's content is not a valid " + extension.lstrip(".").upper() + "."}
-        )
+        return "The file's content is not a valid " + extension.lstrip(".").upper() + "."
+    return None
 
 
 def check_uploads(uploads):

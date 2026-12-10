@@ -523,6 +523,7 @@ export function DocumentLibrary({
               File
               <input
                 type="file"
+                accept=".pdf,.png,.jpg,.jpeg,application/pdf,image/png,image/jpeg"
                 className="text-[12px]"
                 onChange={(e) => setUploadFile(e.target.files?.[0] ?? null)}
               />

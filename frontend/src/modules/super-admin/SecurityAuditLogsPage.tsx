@@ -9,6 +9,11 @@ const ACTION_TINT: Record<string, string> = {
   LOGIN: "bg-brand-green-tint text-brand-green-dark",
   LOGIN_FAILED: "bg-status-red-tint text-status-red",
   ERASURE: "bg-status-red-tint text-status-red",
+  DISCOVERY_FAILED: "bg-status-amber-tint text-status-amber",
+  MFA_FAILED: "bg-status-red-tint text-status-red",
+  ACCOUNT_LOCKED: "bg-status-red-tint text-status-red",
+  ACCESS_DENIED: "bg-status-amber-tint text-status-amber",
+  SUPPORT_ACCESS: "bg-status-red-tint text-status-red",
 };
 
 export function SecurityAuditLogsPage() {

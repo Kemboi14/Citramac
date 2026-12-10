@@ -236,6 +236,13 @@ class AttachmentSerializer(serializers.ModelSerializer):
         if value.size > settings.UPLOAD_MAX_SIZE_BYTES:
             max_mb = settings.UPLOAD_MAX_SIZE_BYTES // (1024 * 1024)
             raise serializers.ValidationError(f"File must be {max_mb}MB or smaller.")
+        # Previews are served inline, so only types the viewer renders safely
+        # (never HTML or SVG) are taken.
+        from apps.accounts.practitioner_profile import file_type_problem
+
+        problem = file_type_problem(value)
+        if problem:
+            raise serializers.ValidationError(problem)
         return value
 
     def get_patient_name(self, obj):

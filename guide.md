@@ -3039,3 +3039,24 @@ From a read-only sweep of the frontend. Each item fixes existing behaviour; noth
    signed copies, LIMS) now carry an accessible name.
 
 Not clinical data capture; no FHIR change. Reversibility: cheap — presentation only.
+
+### 2026-12-10 (cont.) — verification fixes: SHA claim lock, security log, discovery, attachment types
+
+From a read-through of the code against the CITRAMAC backlog. Each item fixes existing behaviour.
+
+1. **An SHA claim is sent once at a time.** `insurance_claims.workspace.submit_claim` takes a
+   per-claim lock (`sha-claim-submit:<id>`, the shared cache, 10 minutes) before calling the HIE, so a
+   double click or two cashiers can't send the same claim twice. A second send while the first is
+   running is refused with "already being sent". The lock is released when the send ends.
+2. **The security log shows every security event.** Audit log → category Security now includes
+   failed sign-in codes (`MFA_FAILED`), lockouts (`ACCOUNT_LOCKED`), refused requests
+   (`ACCESS_DENIED`), failed tenant discovery and support access, besides sign-ins and erasures. They
+   can be filtered by action in both audit log screens.
+3. **An unregistered email at sign-in is logged** as `DISCOVERY_FAILED` (domain only, never the
+   address), as an unclaimed domain and a rate-limited attempt already were.
+4. **Client attachments are PDF, PNG or JPEG only**, and their content must match their name
+   (`practitioner_profile.file_type_problem`, the check signed copies and credential documents
+   already use). Previews are served inline, so an HTML or SVG file is now refused at upload, not
+   only at preview. Files uploaded earlier are unchanged.
+
+Not clinical data capture; no FHIR change. Reversibility: cheap. No record changes.

@@ -17,7 +17,10 @@ export type AuditAction =
   | "RESTORE"
   | "LEGAL_HOLD"
   | "SUPPORT_ACCESS"
-  | "EXPORT";
+  | "EXPORT"
+  | "MFA_FAILED"
+  | "ACCOUNT_LOCKED"
+  | "ACCESS_DENIED";
 
 export interface AuditLogEntry {
   id: string;
