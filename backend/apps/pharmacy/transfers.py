@@ -24,6 +24,7 @@ user can only move stock between stores they can open.
 from django.db import IntegrityError, transaction
 from rest_framework.exceptions import ValidationError
 
+from . import requests, valuation
 from .models import DrugStockItem, StockMovement, StockTransfer
 
 MAX_TRANSFER_LINES = 100
@@ -85,6 +86,9 @@ def transfer_stock(*, from_store, to_store, user, organization, header, lines):
             ]
             if short:
                 raise ValidationError({"lines": short})
+            stock_request = header.get("stock_request")
+            if stock_request is not None:
+                requests.issue(stock_request, lines, to_store, from_store)
             transfer = StockTransfer.objects.create(
                 organization=organization,
                 from_store=from_store,
@@ -93,6 +97,7 @@ def transfer_stock(*, from_store, to_store, user, organization, header, lines):
                 note=header.get("note", ""),
                 transferred_by=user,
                 client_request_id=request_id,
+                stock_request=stock_request,
             )
             for i, line in enumerate(lines):
                 _move_line(transfer, sources[line["stock_item"].pk], line["quantity"], i, user)
@@ -134,6 +139,8 @@ def _move_line(transfer, source, quantity, index, user):
                 ]
             }
         )
+    # The destination batch takes the source's cost, averaged with its own.
+    valuation.add_cost(target, quantity, source.unit_cost)
     source.quantity_on_hand -= quantity
     source.save(update_fields=["quantity_on_hand", "updated_at"])
     target.quantity_on_hand += quantity

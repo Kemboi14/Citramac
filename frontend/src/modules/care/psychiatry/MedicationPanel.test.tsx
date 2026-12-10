@@ -38,6 +38,8 @@ const base = {
   status_changed_by: "",
   status_changed_at: null,
   dispense_quantity: null,
+  dose_value: null,
+  dose_unit: "",
   replaces: "",
   duration_days: null,
   ends_at: null,
@@ -60,6 +62,7 @@ const state: PrescribingState = {
   interval_frequencies: [],
   controlled_drugs: [],
   max_course_days: 365,
+  dose_units: [],
   prescribers: [],
   payment: { cleared: true, basis: "SHA", label: "SHA cover verified", detail: "" },
   orders: [

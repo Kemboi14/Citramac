@@ -253,6 +253,12 @@ export const CLINICAL_NAV: NavGroup[] = [
             permission: CLINICAL,
           },
           {
+            label: "Ward stock requests",
+            to: "/clinical/pharmacy/requests",
+            icon: PackagePlus,
+            permission: [CLINICAL, PHARMACY],
+          },
+          {
             label: "Stock & receiving",
             to: "/clinical/pharmacy/stock",
             icon: PackagePlus,

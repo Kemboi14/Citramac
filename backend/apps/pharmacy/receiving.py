@@ -21,6 +21,7 @@ from rest_framework.exceptions import ValidationError
 
 from apps.dha_interop.models import NationalDrugIndex
 
+from . import valuation
 from .models import DrugStockItem, StockMovement, StockReceipt
 
 MAX_LINES = 100
@@ -49,7 +50,9 @@ def receive_stock(*, store, user, organization, header, lines):
     drugs = {
         d.pk: d for d in NationalDrugIndex.objects.filter(pk__in=[line["drug"] for line in lines])
     }
+    packs = valuation.packs_for(drugs)
     for i, line in enumerate(lines):
+        errors.extend(valuation.check_packs(line, packs.get(line["drug"]), i))
         problems = []
         if line["drug"] not in drugs:
             problems.append("Choose a medicine from the drug index.")
@@ -99,7 +102,7 @@ def _receive_line(receipt, drug, line, index, user, organization):
             drug=drug,
             batch_number=line["batch_number"],
             expiry_date=line["expiry_date"],
-            quantity_on_hand=line["quantity"],
+            quantity_on_hand=0,
         )
     else:
         if batch.expiry_date != line["expiry_date"]:
@@ -112,8 +115,9 @@ def _receive_line(receipt, drug, line, index, user, organization):
                     ]
                 }
             )
-        batch.quantity_on_hand += line["quantity"]
-        batch.save(update_fields=["quantity_on_hand", "updated_at"])
+    valuation.add_cost(batch, line["quantity"], line.get("unit_cost"))
+    batch.quantity_on_hand += line["quantity"]
+    batch.save(update_fields=["quantity_on_hand", "updated_at"])
     StockMovement.objects.create(
         organization=organization,
         stock_item=batch,
@@ -121,4 +125,6 @@ def _receive_line(receipt, drug, line, index, user, organization):
         quantity=line["quantity"],
         moved_by=user,
         receipt=receipt,
+        unit_cost=line.get("unit_cost"),
+        packs=line.get("packs"),
     )

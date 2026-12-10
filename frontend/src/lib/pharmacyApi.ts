@@ -127,6 +127,10 @@ export interface ReceiptLineInput {
   batch_number: string;
   expiry_date: string;
   quantity: number;
+  /** Received in packs: quantity must be packs x the medicine's pack size. */
+  packs?: number;
+  /** Cost per unit, KES. */
+  unit_cost?: string;
 }
 
 export interface StockReceipt {
@@ -147,6 +151,8 @@ export interface StockReceipt {
     batch_number: string;
     expiry_date: string;
     quantity: number;
+    packs: number | null;
+    unit_cost: string | null;
   }[];
 }
 
@@ -327,6 +333,8 @@ export function transferStock(
     transferred_on: string;
     note: string;
     client_request_id: string;
+    /** Issuing a ward's request. */
+    stock_request?: string;
     lines: { stock_item: string; quantity: number }[];
   },
 ) {
@@ -616,4 +624,109 @@ export function getControlledRegister(accessToken: string, store: string, drug: 
     `/pharmacy/controlled-register/?store=${encodeURIComponent(store)}&drug=${encodeURIComponent(drug)}`,
     { accessToken },
   );
+}
+
+// --- Pack sizes and stock value (apps/pharmacy/valuation.py) ---
+
+export interface MedicinePack {
+  drug: string;
+  drug_label: string;
+  base_unit: string;
+  base_unit_label: string;
+  pack_size: number;
+}
+
+export interface MedicinePacks {
+  packs: MedicinePack[];
+  base_units: { value: string; label: string }[];
+}
+
+export function listMedicinePacks(accessToken: string) {
+  return apiRequest<MedicinePacks>("/pharmacy/medicine-packs/", { accessToken });
+}
+
+export function setMedicinePack(
+  accessToken: string,
+  body: { drug: string; base_unit: string; pack_size: number },
+) {
+  return apiRequest<MedicinePacks>("/pharmacy/medicine-packs/", {
+    method: "POST",
+    body,
+    accessToken,
+  });
+}
+
+export interface StoreValue {
+  rows: {
+    id: string;
+    drug_label: string;
+    batch_number: string;
+    expiry_date: string;
+    quantity_on_hand: number;
+    unit_cost: string | null;
+    value: string | null;
+  }[];
+  total: string;
+  uncosted: number;
+  currency: string;
+}
+
+/** Finance staff and the Org Admin only (403 otherwise). */
+export function getStoreValue(accessToken: string, storeId: string) {
+  return apiRequest<StoreValue>(`/pharmacy/stores/${storeId}/value/`, { accessToken });
+}
+
+export interface StockRequest {
+  id: string;
+  requesting_store: string;
+  requesting_store_name: string;
+  supplying_store: string;
+  supplying_store_name: string;
+  note: string;
+  status: "OPEN" | "PART_ISSUED" | "ISSUED" | "CANCELLED";
+  status_label: string;
+  requested_by_name: string;
+  requested_at: string;
+  cancelled_at: string | null;
+  cancel_reason: string;
+  lines: {
+    id: string;
+    drug: string;
+    drug_label: string;
+    quantity: number;
+    issued: number;
+    remaining: number;
+  }[];
+}
+
+/** Ward stock requests at stores the user can open (apps/pharmacy/requests.py). */
+export function listStockRequests(accessToken: string, status?: string) {
+  const q = status ? `?status=${encodeURIComponent(status)}` : "";
+  return apiRequest<Paginated<StockRequest>>(`/pharmacy/stock-requests/${q}`, { accessToken });
+}
+
+/** Ask a store for stock. Idempotent on `client_request_id`. */
+export function createStockRequest(
+  accessToken: string,
+  body: {
+    requesting_store: string;
+    supplying_store: string;
+    note: string;
+    client_request_id: string;
+    lines: { drug: string; quantity: number }[];
+  },
+) {
+  return apiRequest<StockRequest>("/pharmacy/stock-requests/", {
+    method: "POST",
+    body,
+    accessToken,
+  });
+}
+
+export function cancelStockRequest(accessToken: string, id: string, reason: string) {
+  return apiRequest<StockRequest>(`/pharmacy/stock-requests/${id}/cancel/`, {
+    method: "POST",
+    body: { reason },
+    accessToken,
+  });
 }

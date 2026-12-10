@@ -32,6 +32,9 @@ class DrugStockItem(TenantScopedModel):
     batch_number = models.CharField(max_length=100)
     expiry_date = models.DateField()
     quantity_on_hand = models.PositiveIntegerField(default=0)
+    # Cost per unit (KES), the weighted average of what was received into this
+    # batch with a cost (apps.pharmacy.valuation). Null until a cost is given.
+    unit_cost = models.DecimalField(max_digits=12, decimal_places=4, null=True, blank=True)
 
     class Meta(TenantScopedModel.Meta):
         constraints = [
@@ -308,6 +311,10 @@ class StockTransfer(TenantScopedModel):
     )
     recorded_at = models.DateTimeField(default=timezone.now)
     client_request_id = models.UUIDField()
+    # A transfer that issues (part of) a ward's request (apps.pharmacy.requests).
+    stock_request = models.ForeignKey(
+        "StockRequest", on_delete=models.PROTECT, null=True, blank=True, related_name="issues"
+    )
 
     class Meta(TenantScopedModel.Meta):
         constraints = [
@@ -339,6 +346,9 @@ class StockMovement(TenantScopedModel):
     )
     movement_type = models.CharField(max_length=20, choices=MOVEMENT_TYPE_CHOICES)
     quantity = models.IntegerField(help_text="Positive for inbound, negative for outbound.")
+    # A receipt line: the cost per unit (KES) and, when received in packs, how many.
+    unit_cost = models.DecimalField(max_digits=12, decimal_places=4, null=True, blank=True)
+    packs = models.PositiveIntegerField(null=True, blank=True)
     moved_by = models.ForeignKey(
         "accounts.User", on_delete=models.SET_NULL, null=True, blank=True, related_name="+"
     )
@@ -543,3 +553,100 @@ class ControlledStockCheck(TenantScopedModel):
 
     class Meta(TenantScopedModel.Meta):
         ordering = ["-requested_at"]
+
+
+class MedicinePack(TenantScopedModel):
+    """
+    How a medicine is counted and packed in this organisation: stock is held in
+    `base_unit`s and a delivery may be received in packs of `pack_size`
+    (apps.pharmacy.valuation). Set by the pharmacist or the Org Admin; changed in
+    place, every change audited. Inventory, not patient data: no FHIR resource.
+    """
+
+    BASE_UNIT_CHOICES = [
+        ("TABLET", "Tablet"),
+        ("CAPSULE", "Capsule"),
+        ("VIAL", "Vial"),
+        ("AMPOULE", "Ampoule"),
+        ("BOTTLE", "Bottle"),
+        ("SACHET", "Sachet"),
+        ("PATCH", "Patch"),
+        ("ML", "mL"),
+        ("G", "g"),
+        ("UNIT", "Unit"),
+    ]
+
+    drug = models.ForeignKey(NationalDrugIndex, on_delete=models.PROTECT, related_name="+")
+    base_unit = models.CharField(max_length=10, choices=BASE_UNIT_CHOICES)
+    pack_size = models.PositiveIntegerField()
+    set_by = models.ForeignKey(
+        "accounts.User", on_delete=models.SET_NULL, null=True, blank=True, related_name="+"
+    )
+    set_at = models.DateTimeField(default=timezone.now)
+
+    class Meta(TenantScopedModel.Meta):
+        constraints = [
+            models.UniqueConstraint(fields=["organization", "drug"], name="one_pack_per_drug")
+        ]
+
+
+class StockRequest(TenantScopedModel):
+    """
+    A ward or sub-store asking a pharmacy store for stock (apps.pharmacy.requests).
+    The pharmacy issues it, whole or in parts, as ordinary transfers linked here,
+    so stock on hand is still explained by the ledger and a controlled medicine
+    still needs its second person. Cancelled with a reason, never deleted.
+    Inventory, not patient data: no FHIR resource.
+    """
+
+    STATUS_OPEN = "OPEN"
+    STATUS_PART_ISSUED = "PART_ISSUED"
+    STATUS_ISSUED = "ISSUED"
+    STATUS_CANCELLED = "CANCELLED"
+    STATUS_CHOICES = [
+        (STATUS_OPEN, "Waiting"),
+        (STATUS_PART_ISSUED, "Part issued"),
+        (STATUS_ISSUED, "Issued"),
+        (STATUS_CANCELLED, "Cancelled"),
+    ]
+
+    requesting_store = models.ForeignKey(
+        Store, on_delete=models.PROTECT, related_name="requests_made"
+    )
+    supplying_store = models.ForeignKey(
+        Store, on_delete=models.PROTECT, related_name="requests_received"
+    )
+    note = models.TextField(blank=True)
+    status = models.CharField(max_length=12, choices=STATUS_CHOICES, default=STATUS_OPEN)
+    requested_by = models.ForeignKey(
+        "accounts.User", on_delete=models.SET_NULL, null=True, related_name="+"
+    )
+    requested_at = models.DateTimeField(default=timezone.now)
+    cancelled_by = models.ForeignKey(
+        "accounts.User", on_delete=models.SET_NULL, null=True, blank=True, related_name="+"
+    )
+    cancelled_at = models.DateTimeField(null=True, blank=True)
+    cancel_reason = models.CharField(max_length=500, blank=True)
+    client_request_id = models.UUIDField()
+
+    class Meta(TenantScopedModel.Meta):
+        ordering = ["-requested_at"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["organization", "client_request_id"], name="one_stock_request_per_id"
+            )
+        ]
+
+
+class StockRequestLine(TenantScopedModel):
+    request = models.ForeignKey(StockRequest, on_delete=models.PROTECT, related_name="lines")
+    drug = models.ForeignKey(NationalDrugIndex, on_delete=models.PROTECT, related_name="+")
+    quantity = models.PositiveIntegerField()
+    issued = models.PositiveIntegerField(default=0)
+
+    class Meta(TenantScopedModel.Meta):
+        constraints = [
+            models.UniqueConstraint(
+                fields=["request", "drug"], name="one_line_per_drug_per_request"
+            )
+        ]
