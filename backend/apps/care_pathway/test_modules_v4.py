@@ -384,7 +384,7 @@ class MarOrderTests(ModulesTestCase):
                 bed=bed,
                 admitted_by=self.nurse,
                 encounter=encounter,
-                admitted_at=timezone.now() - timedelta(days=1),
+                admitted_at=timezone.now() - timedelta(days=3),
             )
             drug = NationalDrugIndex.objects.create(code="TEST-DRUG-3", generic_name="Calmazine")
             # Placed two days ago, so today's and yesterday's dose times are all after it.
@@ -515,7 +515,6 @@ class MarOrderTests(ModulesTestCase):
         rx.prescribed_at = placed
         with platform_admin_context():
             rx.save(update_fields=["prescribed_at"])
-        self.regular.refresh_from_db()
         late_tonight = facility_time.combine_local(today, time(23, 0))
         slots = iv.open_slot_times(self.regular, now=late_tonight)
         self.assertTrue(slots)
