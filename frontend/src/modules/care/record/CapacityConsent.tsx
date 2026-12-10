@@ -38,6 +38,7 @@ export function CapacityConsentCard({ patientId }: { patientId: string }) {
   const { accessToken } = useAuth();
   const vs = useValueSets();
   const [current, setCurrent] = useState<CapacityRow[]>([]);
+  const [history, setHistory] = useState<CapacityRow[]>([]);
   const [consents, setConsents] = useState<VisitConsentRow[]>([]);
   const [cap, setCap] = useState<Record<string, string>>({});
   const [completing, setCompleting] = useState<string | null>(null);
@@ -46,7 +47,10 @@ export function CapacityConsentCard({ patientId }: { patientId: string }) {
   const load = useCallback(() => {
     if (!accessToken) return;
     getCapacity(accessToken, patientId)
-      .then((r) => setCurrent(r.current))
+      .then((r) => {
+        setCurrent(r.current);
+        setHistory(r.history);
+      })
       .catch((e) => setError(errorText(e, "Couldn't load capacity.")));
     getVisitConsents(accessToken, patientId)
       .then((r) => setConsents(r.results))
@@ -94,6 +98,11 @@ export function CapacityConsentCard({ patientId }: { patientId: string }) {
                 {c.assessed_by}, {formatDateTime(c.assessed_at)}
                 {c.reassess_by ? ` · reassess by ${c.reassess_by}` : ""}
               </span>
+              <PreviousAssessments
+                rows={history
+                  .filter((h) => h.decision === c.decision && h.id !== c.id)
+                  .sort((a, b) => b.assessed_at.localeCompare(a.assessed_at))}
+              />
             </li>
           ))}
         </ul>
@@ -210,6 +219,26 @@ export function CapacityConsentCard({ patientId }: { patientId: string }) {
         }
       />
     </Card>
+  );
+}
+
+/** Earlier assessments for the same decision, superseded but kept (never
+ * overwritten), newest first. */
+function PreviousAssessments({ rows }: { rows: CapacityRow[] }) {
+  if (!rows.length) return null;
+  return (
+    <details className="w-full pl-2 text-ink-500">
+      <summary className="cursor-pointer">Previous assessments ({rows.length})</summary>
+      <ul className="mt-1 flex flex-col gap-0.5">
+        {rows.map((h) => (
+          <li key={h.id}>
+            {formatDateTime(h.assessed_at)} · {h.outcome}
+            {h.other_decision ? ` — ${h.other_decision}` : ""} · {h.assessed_by}
+            {h.reassess_by ? ` · reassess by ${h.reassess_by}` : ""}
+          </li>
+        ))}
+      </ul>
+    </details>
   );
 }
 
