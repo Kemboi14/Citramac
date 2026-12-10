@@ -15,6 +15,11 @@ from .serializers import AuditLogEntrySerializer
 SECURITY_ACTIONS = [
     AuditLogEntry.ACTION_LOGIN,
     AuditLogEntry.ACTION_LOGIN_FAILED,
+    AuditLogEntry.ACTION_DISCOVERY_FAILED,
+    AuditLogEntry.ACTION_MFA_FAILED,
+    AuditLogEntry.ACTION_ACCOUNT_LOCKED,
+    AuditLogEntry.ACTION_ACCESS_DENIED,
+    AuditLogEntry.ACTION_SUPPORT_ACCESS,
     AuditLogEntry.ACTION_ERASURE,
 ]
 

@@ -329,8 +329,12 @@ class TenantDiscoveryView(APIView):
             # its organisation doesn't claim (a public mail address, say) is
             # never linked to it: that would tell anyone where a person works.
             existing_user = User.all_objects.filter(email__iexact=email).first()
-            if existing_user is None:
-                return _email_not_registered()
+        if existing_user is None:
+            _log_auth_event(
+                None, AuditLogEntry.ACTION_DISCOVERY_FAILED, request, extra_object_id=domain
+            )
+            return _email_not_registered()
+        with platform_admin_context():
             if existing_user.organization_id is None:
                 return Response({"tenant": None}, status=status.HTTP_200_OK)
             own = existing_user.organization

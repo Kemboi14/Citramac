@@ -989,6 +989,12 @@ class TenantDiscoveryTests(APITestCase):
             self.assertEqual(response.status_code, 404, email)
             self.assertEqual(response.data["error"]["code"], "EMAIL_NOT_REGISTERED")
             self.assertNotIn("tenant", response.data)
+        with platform_admin_context():
+            logged = AuditLogEntry.objects.filter(
+                action=AuditLogEntry.ACTION_DISCOVERY_FAILED,
+                object_id__in=["unknown-domain.test", "cafric.org"],
+            ).count()
+        self.assertEqual(logged, 2)
 
     def test_an_account_is_not_linked_to_its_org_by_an_unclaimed_domain(self):
         """Discovery must not tell anyone which facility a person works at."""
