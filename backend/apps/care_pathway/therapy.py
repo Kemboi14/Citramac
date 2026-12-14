@@ -11,13 +11,20 @@ a single store for it.
 """
 
 from django.db import transaction
+from django.db.models import Prefetch
 from django.utils import timezone
 from rest_framework.exceptions import PermissionDenied, ValidationError
 
 from apps.mhp_program.models import PsychotherapySession
 
 from . import episode_scope, instruments, intake, tools
-from .models import CarePlanActivity, LocalConcept, OutcomeScore, TherapyEpisode
+from .models import (
+    CarePlanActivity,
+    CarePlanGoal,
+    LocalConcept,
+    OutcomeScore,
+    TherapyEpisode,
+)
 
 # Who may deliver psychotherapy (2026-11-24): start a course of therapy, write,
 # sign and amend individual and family session notes, and record or correct a
@@ -54,9 +61,62 @@ def link_options(patient):
     rows = (
         CarePlanActivity.objects.filter(care_plan__patient=patient)
         .exclude(decision="DECLINED")
+        .prefetch_related(
+            Prefetch(
+                "goals",
+                queryset=CarePlanGoal.objects.filter(ended_at__isnull=True).order_by("created_at"),
+                to_attr="live_goals",
+            )
+        )
         .order_by("created_at")
     )
-    return [{"id": str(a.pk), "title": a.title, "goal": a.goal} for a in rows]
+    return [
+        {
+            "id": str(a.pk),
+            "title": a.title,
+            "goal": a.goal,
+            "action_key": a.action_key,
+            "status": a.status,
+            "planned_sessions": a.planned_sessions,
+            # The care plan's open goals for this action: a new session's goals
+            # start from these (Prepare session), and stay the session's own.
+            "goals": [g.description for g in a.live_goals],
+        }
+        for a in rows
+    ]
+
+
+def plan_action_for(patient, modality):
+    """The client's live care-plan action a new course of therapy belongs to:
+    the family-intervention action for family therapy, else psychological
+    therapy. None when the plan has no such action (or more than one)."""
+    key = "family" if modality == "FAMILY" else "therapy"
+    rows = list(
+        CarePlanActivity.objects.filter(care_plan__patient=patient, action_key=key)
+        .exclude(decision="DECLINED")
+        .exclude(status="COMPLETED")[:2]
+    )
+    return rows[0] if len(rows) == 1 else None
+
+
+def _clean_planned(value):
+    if value in (None, ""):
+        return None
+    try:
+        planned = int(value)
+    except (TypeError, ValueError):
+        planned = 0
+    if not 1 <= planned <= 100:
+        raise ValidationError({"planned_sessions": "Sessions planned is a number from 1 to 100."})
+    return planned
+
+
+def sync_planned_from_activity(activity):
+    """The care plan's session count is the one number: an open course of therapy
+    delivering this action follows it (care_plan_delivery calls this)."""
+    TherapyEpisode.objects.filter(activity=activity, ended_at__isnull=True).exclude(
+        planned_sessions=activity.planned_sessions
+    ).update(planned_sessions=activity.planned_sessions, updated_at=timezone.now())
 
 
 def _by(user):
@@ -165,6 +225,7 @@ def overview(patient, user):
     }
 
 
+@transaction.atomic
 def start_therapy(patient, user, data):
     require_deliver(user)
     modality = data.get("modality")
@@ -173,12 +234,19 @@ def start_therapy(patient, user, data):
     phase = data.get("trauma_phase")
     if phase not in (None, "", 1, 2, 3):
         raise ValidationError({"trauma_phase": "Trauma-therapy phase is 1, 2 or 3."})
-    activity = _activity(patient, data.get("activity"))
+    activity = _activity(patient, data.get("activity")) or plan_action_for(patient, modality)
+    planned = _clean_planned(data.get("planned_sessions"))
+    if activity is not None:
+        if planned is None:
+            planned = activity.planned_sessions
+        elif planned != activity.planned_sessions:
+            activity.planned_sessions = planned
+            activity.save(update_fields=["planned_sessions", "updated_at"])
     return TherapyEpisode.objects.create(
         organization_id=patient.organization_id,
         patient=patient,
         modality=modality,
-        planned_sessions=data.get("planned_sessions") or None,
+        planned_sessions=planned,
         frequency=str(data.get("frequency", ""))[:60],
         trauma_phase=phase or None,
         consent_to_record=bool(data.get("consent_to_record")),
@@ -188,23 +256,20 @@ def start_therapy(patient, user, data):
     )
 
 
+@transaction.atomic
 def set_planned_sessions(episode, value):
     """The number of sessions planned for a course of therapy; blank clears it."""
-    if value in (None, ""):
-        planned = None
-    else:
-        try:
-            planned = int(value)
-        except (TypeError, ValueError):
-            planned = 0
-        if not 1 <= planned <= 100:
-            raise ValidationError(
-                {"planned_sessions": "Sessions planned is a number from 1 to 100."}
-            )
+    planned = _clean_planned(value)
     if episode.ended_at:
         raise ValidationError({"detail": "This course of therapy has ended."})
     episode.planned_sessions = planned
     episode.save(update_fields=["planned_sessions", "updated_at"])
+    # One number: the care-plan action this course delivers changes with it.
+    activity = episode.activity
+    if activity is not None and activity.planned_sessions != planned:
+        activity.planned_sessions = planned
+        activity.save(update_fields=["planned_sessions", "updated_at"])
+        sync_planned_from_activity(activity)
     return episode
 
 

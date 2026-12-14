@@ -379,6 +379,10 @@ def assign(plan, user, activity, data):
 
     if changes:
         activity.save()
+        if "planned_sessions" in changes:
+            from . import therapy
+
+            therapy.sync_planned_from_activity(activity)
         _audit(
             plan.patient,
             "CARE_PLAN_ACTION_ASSIGNED",

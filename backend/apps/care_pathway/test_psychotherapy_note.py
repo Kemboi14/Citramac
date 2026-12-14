@@ -4,6 +4,7 @@ import uuid
 
 from django.test import SimpleTestCase
 from django.urls import reverse
+from django.utils import timezone
 
 from apps.accounts.models import Role, User
 from apps.accounts.tokens import issue_tokens
@@ -104,6 +105,57 @@ class DraftAndResumeTests(PsyNoteTestCase):
         self.assertEqual((resumed.status_code, resumed.data["id"]), (200, first.data["id"]))
         self.assertEqual(
             resumed.data["session"]["session_objective"], "Process the accident memory"
+        )
+
+    def test_the_unsigned_session_lists_its_focus_for_prepare_session(self):
+        nid = self.client.post(
+            reverse("care-client-psy-notes", args=[self.pid]),
+            {"episode": self.eid, "session_objective": "Sleep plan", "primary_goal": "Sleep 6h"},
+            format="json",
+            **self.auth,
+        ).data["id"]
+        row = self.get("care-client-psy-notes").data["results"][0]
+        self.assertEqual(
+            (row["is_author"], row["session_objective"], row["primary_goal"]),
+            (True, "Sleep plan", "Sleep 6h"),
+        )
+        # Adjusted (and cleared) before continuing, as Prepare session saves it.
+        saved = self.patch(nid, {"session_objective": "Worry time", "primary_goal": ""})
+        self.assertEqual(saved.status_code, 200, saved.data)
+        row = self.get("care-client-psy-notes").data["results"][0]
+        self.assertEqual((row["session_objective"], row["primary_goal"]), ("Worry time", ""))
+
+    def test_duration_is_taken_from_begin_session_to_the_safety_question(self):
+        from datetime import timedelta
+
+        from apps.mhp_program.models import PsychotherapySession
+
+        nid = self.start().data["id"]
+        self.patch(nid, {"begin_session": True})
+        with platform_admin_context():
+            session = PsychotherapySession.objects.get(psy_note__id=nid)
+            began = timezone.now() - timedelta(minutes=50)
+            session.extra = {**session.extra, "began_at": began.isoformat()}
+            session.save(update_fields=["extra"])
+        self.patch(nid, self.answers(q1="Talked about sleep."))
+        self.assertIsNone(self.get("care-client-psy-notes").data["results"][0]["duration_minutes"])
+        self.patch(nid, {"safety_answer": "NO"})
+        self.assertEqual(
+            self.get("care-client-psy-notes").data["results"][0]["duration_minutes"], 50
+        )
+        # Stamped once: a later safety change or a correction is the clinician's.
+        self.patch(nid, {"duration_minutes": 45})
+        self.patch(nid, {"safety_answer": "NOT_ASSESSED"})
+        self.assertEqual(
+            self.get("care-client-psy-notes").data["results"][0]["duration_minutes"], 45
+        )
+
+    def test_a_duration_entered_by_hand_is_never_replaced(self):
+        nid = self.start().data["id"]
+        self.patch(nid, {"begin_session": True, "duration_minutes": 30})
+        self.patch(nid, {"safety_answer": "NO"})
+        self.assertEqual(
+            self.get("care-client-psy-notes").data["results"][0]["duration_minutes"], 30
         )
 
     def test_draft_resumes_server_side_and_stays_out_of_session_lists_until_signed(self):
