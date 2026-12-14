@@ -584,3 +584,27 @@ class SystemEventTests(TestCase):
             self.assertIsNone(row.organization_id)
             self.assertEqual(row.object_id, socket.gethostname())
             self.assertEqual(row.field_diff, {"pid": os.getpid()})
+
+    def test_gunicorns_own_hooks_write_them(self):
+        """The hooks in backend/gunicorn.conf.py, as Gunicorn calls them."""
+        import runpy
+        from pathlib import Path
+        from unittest import mock
+
+        from django.db import connections
+
+        hooks = runpy.run_path(str(Path(__file__).resolve().parents[2] / "gunicorn.conf.py"))
+        server = mock.Mock()
+        # The hook closes the master's connection before workers fork; here that
+        # would end the test's transaction.
+        with mock.patch.object(connections, "close_all"):
+            hooks["when_ready"](server)
+            hooks["on_exit"](server)
+        server.log.exception.assert_not_called()
+        with platform_admin_context():
+            actions = sorted(
+                AuditLogEntry.objects.filter(model="system.api").values_list("action", flat=True)
+            )
+        self.assertEqual(
+            actions, [AuditLogEntry.ACTION_SYSTEM_START, AuditLogEntry.ACTION_SYSTEM_STOP]
+        )

@@ -454,16 +454,24 @@ def update_draft(user, claim, guarantor):
 
 def remove_line(user, claim, line):
     _draft(claim)
-    if line.sha_line_guid:
+    if not claim.sha_visit_id:
+        return _remove_line(user, claim, line)
+    # Under the send lock, so a sync can't post the line while it is removed.
+    with sha_claims.sending(claim, error=BillingError):
+        claim = InsuranceClaim.objects.select_related("sha_visit__branch").get(pk=claim.pk)
+        _draft(claim)
+        line = ClaimLine.objects.filter(pk=line.pk, claim=claim).first()
+        if line is None:
+            raise BillingError("That line is no longer on the claim.", field="lines")
+        if not line.sha_line_guid:
+            return _remove_line(user, claim, line)
         # Already on SHA's claim (a submission that failed after pushing lines):
         # taken off there first, outside the transaction, or SHA bills it anyway.
-        with sha_claims.sending(claim, error=BillingError):
-            try:
-                sha_claims.remove_line(claim, line)
-            except ShaError as exc:
-                raise BillingError(exc.message, field=exc.field or "lines") from None
-            return _remove_line(user, claim, line, "removed from SHA's claim too")
-    return _remove_line(user, claim, line)
+        try:
+            sha_claims.remove_line(claim, line)
+        except ShaError as exc:
+            raise BillingError(exc.message, field=exc.field or "lines") from None
+        return _remove_line(user, claim, line, "removed from SHA's claim too")
 
 
 @transaction.atomic
@@ -499,16 +507,16 @@ def _review(user, claim, lines_checked):
     if not claim.claim_number:
         claim.claim_number = f"CLM-{timezone.now():%Y%m%d}-{uuid.uuid4().hex[:8].upper()}"
     # Codes only — no diagnosis narrative leaves the record on a claim.
-    visit_codes = _sha_visit_codes(claim)
-    rows = (
-        DiagnosisCode.objects.filter(encounter__patient=claim.patient, status="ACTIVE")
-        .exclude(verification_status__in=DiagnosisCode.NOT_ASSERTED)
-        .filter(code_review_reason="")  # flagged for re-coding: never billed
-        .order_by("-is_primary", "-noted_at")
-    )
-    if visit_codes is not None:
-        # What SHA is sent, so the snapshot says what the claim carried.
-        rows = rows.filter(icd11_code_id__in=visit_codes)
+    if is_sha(claim) and claim.sha_visit_id:
+        # The visit's own diagnoses, as SHA is sent: the snapshot says what the claim carried.
+        rows = sha_claims.visit_diagnoses(claim, claim.sha_visit)
+    else:
+        rows = (
+            DiagnosisCode.objects.filter(encounter__patient=claim.patient, status="ACTIVE")
+            .exclude(verification_status__in=DiagnosisCode.NOT_ASSERTED)
+            .filter(code_review_reason="")  # flagged for re-coding: never billed
+            .order_by("-is_primary", "-noted_at")
+        )
     snapshot = {}
     for d in rows:
         snapshot.setdefault(d.icd11_code_id, d.is_primary)  # once per code, primary first
@@ -768,15 +776,23 @@ def add_attachment(user, claim, category, file_id=None, sha_document_type="", in
 
 def remove_attachment(user, claim, attachment):
     _editable_for_documents(claim)
-    if attachment.sha_attachment_id and claim.sha_visit_id:
-        with sha_claims.sending(claim, error=BillingError):
+    if not claim.sha_visit_id:
+        attachment.delete()
+        return
+    # Under the send lock, re-read: a sync may have sent it, or a submission
+    # finished, while this waited.
+    with sha_claims.sending(claim, error=BillingError):
+        claim = InsuranceClaim.objects.select_related("sha_visit__branch").get(pk=claim.pk)
+        _editable_for_documents(claim)
+        attachment = ClaimAttachment.objects.filter(pk=attachment.pk, claim=claim).first()
+        if attachment is None:
+            return
+        if attachment.sha_attachment_id:
             try:
                 sha_claims.remove_attachment(claim, attachment)
             except ShaError as exc:
                 raise BillingError(exc.message, field="file") from None
-            attachment.delete()
-        return
-    attachment.delete()
+        attachment.delete()
 
 
 # ── Invoice and payments ──

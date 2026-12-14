@@ -527,7 +527,10 @@ class BillingClaimShaView(_FinanceView):
 
         def attach():
             visit = get_object_or_404(ShaVisit, pk=request.data.get("visit"))
-            sha_claims.attach_visit(claim, visit, request.user)
+            # Not while a sync is sending items under the current visit's consent.
+            with sha_claims.sending(claim):
+                fresh = InsuranceClaim.objects.select_related("sha_visit").get(pk=claim.pk)
+                sha_claims.attach_visit(fresh, visit, request.user)
 
         actions = {
             "visit": attach,
