@@ -3,6 +3,8 @@ error, replace (apps.care_pathway.medication_orders), its effect on the MAR and
 confirmation, and the R4 MedicationRequest / Provenance it maps to."""
 
 import json
+from datetime import time, timedelta
+from unittest import mock
 from pathlib import Path
 
 from django.urls import reverse
@@ -15,6 +17,7 @@ from apps.ipd_ward.models import Admission, Bed, Ward
 from apps.sysadmin_audit.models import AuditLogEntry
 from apps.tenancy.context import platform_admin_context
 
+from . import facility_time
 from .models import CosignRequest
 from .test_modules_v4 import ModulesTestCase
 
@@ -192,6 +195,14 @@ class MedicationOrderStatusTests(ModulesTestCase):
         self.assertEqual(bad.status_code, 400)
 
     def test_a_held_order_has_no_doses_due_and_cannot_be_given(self):
+        # Read the MAR at 05:00 tomorrow, before that day's first TDS dose: an
+        # order placed after today's last slot has none today, which is not a hold.
+        tomorrow = facility_time.local_date() + timedelta(days=1)
+        early = facility_time.combine_local(tomorrow, time(5, 0))
+        with mock.patch("django.utils.timezone.now", return_value=early):
+            self._held_order_has_no_doses_due()
+
+    def _held_order_has_no_doses_due(self):
         with platform_admin_context():
             ward = Ward.objects.create(organization=self.org, name="Ward")
             bed = Bed.objects.create(organization=self.org, ward=ward, bed_number="1")
