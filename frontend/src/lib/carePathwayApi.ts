@@ -3635,7 +3635,16 @@ export interface TherapyEpisodeRow {
 }
 export interface TherapyState {
   results: TherapyEpisodeRow[];
-  link_options: { id: string; title: string; goal: string }[];
+  link_options: {
+    id: string;
+    title: string;
+    goal: string;
+    action_key?: string;
+    status?: string;
+    planned_sessions?: number | null;
+    /** The care plan's open goals for this action. */
+    goals?: string[];
+  }[];
   can_view_process_notes: boolean;
 }
 export interface OatState {

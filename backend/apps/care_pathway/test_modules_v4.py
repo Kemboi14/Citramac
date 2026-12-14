@@ -801,6 +801,104 @@ class TherapyV4Tests(ModulesTestCase):
         self.assertEqual(self.start(activity=str(uuid.uuid4())).status_code, 400)
 
 
+class TherapyPlannedSessionsSyncTests(ModulesTestCase):
+    """The care plan's session count is the one number: a course of therapy
+    takes it when it starts, and changing it in either place changes both."""
+
+    def setUp(self):
+        super().setUp()
+        self.make_therapist()
+        from . import services
+        from .models import CarePlan
+
+        with platform_admin_context():
+            patient = self.patient()
+            episode = services.get_or_open_episode(patient, self.nurse)
+            plan, _ = CarePlan.objects.get_or_create(
+                episode=episode, defaults={"organization": self.org, "patient": patient}
+            )
+            self.activity = plan.activities.create(
+                organization=self.org,
+                action_key="therapy",
+                module="THERAPY",
+                title="Psychological therapy",
+                decision="ACCEPTED",
+                status="ACTIVE",
+                planned_sessions=8,
+            )
+
+    def start(self, **over):
+        return self.as_(self.auth, "care-client-therapy", {"modality": "CBT", **over})
+
+    def refresh(self):
+        with platform_admin_context():
+            self.activity.refresh_from_db()
+        return self.activity
+
+    def test_a_new_course_takes_the_care_plan_count_and_links_the_action(self):
+        response = self.start()
+        self.assertEqual(response.status_code, 201, response.data)
+        episode = self.get("care-client-therapy").data["results"][0]
+        self.assertEqual(episode["planned_sessions"], 8)
+        self.assertEqual(episode["activity"], str(self.activity.pk))
+        option = next(
+            o
+            for o in self.get("care-client-therapy").data["link_options"]
+            if o["id"] == str(self.activity.pk)
+        )
+        self.assertEqual(option["planned_sessions"], 8)
+
+    def test_the_actions_open_care_plan_goals_are_served_for_a_new_session(self):
+        from .models import CarePlanGoal
+
+        with platform_admin_context():
+            plan = self.activity.care_plan
+            kept, ended = (
+                CarePlanGoal.objects.create(
+                    organization=self.org,
+                    care_plan=plan,
+                    patient=plan.patient,
+                    category="SYMPTOMS",
+                    description=text,
+                )
+                for text in ("Sleep 6 hours", "Old goal")
+            )
+            CarePlanGoal.objects.filter(pk=ended.pk).update(ended_at=timezone.now())
+            self.activity.goals.add(kept, ended)
+        option = next(
+            o
+            for o in self.get("care-client-therapy").data["link_options"]
+            if o["id"] == str(self.activity.pk)
+        )
+        self.assertEqual(option["goals"], ["Sleep 6 hours"])
+
+    def test_a_count_given_at_the_start_updates_the_care_plan(self):
+        self.start(planned_sessions=10)
+        self.assertEqual(self.refresh().planned_sessions, 10)
+
+    def test_changing_the_course_count_changes_the_care_plan(self):
+        eid = self.start().data["id"]
+        response = self.client.patch(
+            reverse("care-therapy-plan", args=[eid]),
+            {"planned_sessions": 12},
+            format="json",
+            **self.auth,
+        )
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertEqual(self.refresh().planned_sessions, 12)
+
+    def test_changing_the_care_plan_count_changes_the_open_course(self):
+        from . import care_plan_delivery
+
+        self.start()
+        with platform_admin_context():
+            care_plan_delivery.assign(
+                self.activity.care_plan, self.nurse, self.activity, {"planned_sessions": 6}
+            )
+        episode = self.get("care-client-therapy").data["results"][0]
+        self.assertEqual(episode["planned_sessions"], 6)
+
+
 class LabResultEntryTests(ModulesTestCase):
     def setUp(self):
         super().setUp()

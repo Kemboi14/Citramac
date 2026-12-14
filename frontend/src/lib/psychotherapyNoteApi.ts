@@ -260,6 +260,12 @@ export interface PsyNoteSummary {
   safety_answer?: SafetyAnswer;
   amendments?: number;
   draft_saved_at?: string;
+  /** Readable sessions: the session's own focus and length. */
+  session_objective?: string;
+  primary_goal?: string;
+  duration_minutes?: number | null;
+  /** Unsigned sessions only: whether the user wrote it (only the author edits its focus). */
+  is_author?: boolean;
 }
 
 export interface PsyNote extends Omit<PsyNoteSummary, "amendments"> {

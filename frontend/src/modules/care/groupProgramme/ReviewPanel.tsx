@@ -1,3 +1,4 @@
+import { durationBetween } from "./SessionDetailsFields";
 import { AutoResizeTextarea } from "../shared/AutoResizeTextarea";
 import type { GroupClient, RiskFlag } from "../../../lib/groupProgrammeApi";
 import { BTN, BTN_GHOST, TABLE, TD, TH } from "../shared/styles";
@@ -77,7 +78,10 @@ export function ReviewPanel({
           {summary.category} · {summary.topic}
         </strong>
         <br />
-        {summary.sessionDate} · {summary.startTime}–{summary.endTime} · {summary.location}
+        {summary.sessionDate} · {summary.startTime}–{summary.endTime}
+        {durationBetween(summary.startTime, summary.endTime) &&
+          ` (${durationBetween(summary.startTime, summary.endTime)} min)`}{" "}
+        · {summary.location}
         <br />
         Facilitator: {summary.facilitator} · Documenting staff: {summary.documentedBy}
       </div>
