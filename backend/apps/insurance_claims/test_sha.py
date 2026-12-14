@@ -848,3 +848,61 @@ class ShaClaimCorrectionTests(ShaFixture):
         again = self.post("client-billing-claims", [self.patient.id])
         self.assertEqual(again.status_code, 400)
         self.assertEqual(again.data["error"]["field"], "lines")
+
+    def two_intervention_claim(self, hie):
+        self.eligibility(hie)
+        opened = self.open_visit(hie, codes=(REHAB, OTHER))
+        visit_id = opened.data["sha"]["visits"][0]["id"]
+        claim = self.post("client-billing-claims", [self.patient.id]).data["claims"][0]
+        attached = self.post("billing-claim-sha", [claim["id"], "visit"], {"visit": visit_id})
+        self.assertEqual(attached.status_code, 200, attached.data)
+        return claim
+
+    def test_a_diagnosis_sha_holds_under_one_intervention_is_not_sent_again(self):
+        with FakeHie() as hie:
+            claim = self.two_intervention_claim(hie)
+            hie.on("POST", "/claims/lines", {"id": "line-1"})
+            hie.sequence(
+                "POST",
+                "/claims/diagnoses",
+                (200, {}),
+                (400, {"error": "Bad Request", "message": "HIE refused"}),
+            )
+            self.assertEqual(self.post("billing-claim-sha", [claim["id"], "sync"]).status_code, 400)
+            self.assertEqual(self.claim_row(claim).sha_diagnoses, [f"TEST-DX@{REHAB}"])
+            hie.on("POST", "/claims/diagnoses", {})
+            self.sync(hie, claim)
+        sent = [c[2]["json"]["intervention_code"] for c in hie.call("POST", "/claims/diagnoses")]
+        self.assertEqual(sent, [REHAB, OTHER, OTHER])
+        self.assertEqual(self.claim_row(claim).sha_diagnoses, ["TEST-DX"])
+
+    def test_the_visit_cant_change_once_sha_holds_items(self):
+        with FakeHie() as hie:
+            claim = self.ready_claim(hie)
+            self.sync(hie, claim)
+            hie.on(
+                "POST",
+                "/claims/visit",
+                {
+                    "authorization_code": "TOKEN2",
+                    "edi_claim_guid": "g-2",
+                    "workflow_state": "DRAFT",
+                },
+            )
+            second = self.post(
+                "client-sha-visits",
+                [self.patient.id],
+                {
+                    "branch": str(self.branch.id),
+                    "service_type": "INPATIENT",
+                    "intervention_codes": [REHAB],
+                    "consent_method": "OTP",
+                    "otp": "123456",
+                },
+            )
+            new_visit = next(
+                v["id"] for v in second.data["sha"]["visits"] if v["consent_token"] == "TOKEN2"
+            )
+            moved = self.post("billing-claim-sha", [claim["id"], "visit"], {"visit": new_visit})
+        self.assertEqual(moved.status_code, 400)
+        self.assertIn("already on SHA's claim", moved.data["error"]["message"])
