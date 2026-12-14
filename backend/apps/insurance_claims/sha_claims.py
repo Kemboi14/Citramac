@@ -589,13 +589,27 @@ def sending(claim, error=ShaError):
     removal run outside any transaction, so a row lock can't stop a second click
     posting the same lines twice. A shared (Redis) lock does; it expires on its
     own if a worker dies."""
-    key = f"sha-claim-submit:{claim.pk}"
-    if not cache.add(key, 1, timeout=SEND_LOCK_SECONDS):
-        raise error("This claim is already being sent to SHA. Wait for that to finish.", "gateway")
+    with _claim_lock(
+        f"sha-claim-submit:{claim.pk}",
+        error("This claim is already being sent to SHA. Wait for that to finish.", "gateway"),
+    ):
+        yield
+
+
+@contextmanager
+def _claim_lock(key, refusal):
+    import secrets
+
+    token = secrets.token_hex(8)
+    if not cache.add(key, token, timeout=SEND_LOCK_SECONDS):
+        raise refusal
     try:
         yield
     finally:
-        cache.delete(key)
+        # Only our own lock: one that lapsed may already be another sender's.
+        # shortcut: get-then-delete is not atomic; a Redis compare-and-delete closes the gap.
+        if cache.get(key) == token:
+            cache.delete(key)
 
 
 def attach_visit(claim, visit, user):
@@ -611,10 +625,24 @@ def attach_visit(claim, visit, user):
         )
     if InsuranceClaim.objects.filter(sha_visit=visit).exclude(pk=claim.pk).exists():
         raise ShaError("Another claim is already billed against this visit.", field="visit")
+    if claim.sha_visit_id and claim.sha_visit_id != visit.pk and _anything_sent(claim):
+        raise ShaError(
+            "Lines, diagnoses or documents are already on SHA's claim for the current visit — "
+            "close that visit with SHA before billing another.",
+            field="visit",
+        )
     claim.sha_visit = visit
     _claim_history(claim, claim.status, user, f"Billed against SHA visit {visit.consent_token}")
     claim.save(update_fields=["sha_visit", "status_history", "updated_at"])
     return claim
+
+
+def _anything_sent(claim):
+    return bool(
+        claim.sha_diagnoses
+        or claim.lines.exclude(sha_line_guid="").exists()
+        or claim.attachments.exclude(sha_attachment_id="").exists()
+    )
 
 
 def _primary_intervention(visit):
@@ -649,10 +677,10 @@ def _visit_window(visit):
     return timezone.localdate(visit.opened_at or visit.created_at)
 
 
-def visit_diagnosis_codes(claim, visit, any_status=False):
-    """ICD-11 codes for THIS visit only — the diagnoses on its episode's encounters
-    (or, for a visit with no episode, encounters opened since it opened). Never
-    every diagnosis the client has had: SHA is told what this claim is for.
+def visit_diagnoses(claim, visit, any_status=False):
+    """The diagnoses of THIS visit only — on its episode's encounters (or, for a
+    visit with no episode, encounters opened since it opened), primary first.
+    Never every diagnosis the client has had: SHA is told what this claim is for.
     `any_status`: also a diagnosis since resolved or made historical — still true
     of the visit, so it is never taken back off a claim for that."""
     from apps.clinical_encounter.models import DiagnosisCode
@@ -669,11 +697,41 @@ def visit_diagnosis_codes(claim, visit, any_status=False):
         rows = rows.filter(encounter__episode_id=visit.episode_id)
     else:
         rows = rows.filter(encounter__opened_at__date__gte=_visit_window(visit))
+    return rows.order_by("-is_primary", "-noted_at")
+
+
+def visit_diagnosis_codes(claim, visit, any_status=False):
+    """ICD-11 codes of visit_diagnoses(), each once."""
     codes = []
-    for code in rows.order_by("-is_primary", "-noted_at").values_list("icd11_code_id", flat=True):
+    for code in visit_diagnoses(claim, visit, any_status).values_list("icd11_code_id", flat=True):
         if code not in codes:
             codes.append(code)
     return codes
+
+
+def _held_diagnoses(claim, visit):
+    """{(icd, intervention)} on SHA's claim. `sha_diagnoses` keeps a bare code
+    for one held under every intervention of the visit, `code@intervention`
+    for one held under only some."""
+    held = set()
+    for entry in claim.sha_diagnoses or []:
+        icd, _, intervention = str(entry).partition("@")
+        if intervention:
+            held.add((icd, intervention))
+        else:
+            held.update((icd, i) for i in visit.intervention_codes)
+    return held
+
+
+def _stored_diagnoses(held, visit):
+    stored = []
+    for icd in sorted({icd for icd, _ in held}):
+        under = [i for i in visit.intervention_codes if (icd, i) in held]
+        if len(under) == len(visit.intervention_codes):
+            stored.append(icd)
+        else:
+            stored.extend(f"{icd}@{i}" for i in under)
+    return stored
 
 
 def _charge_outside_visit(charge, visit):
@@ -739,16 +797,21 @@ def sync_claim(claim, user):
         line.save(update_fields=["sha_line_guid", "updated_at"])
         sent["lines"] += 1
 
-    already = set(claim.sha_diagnoses or [])
+    # Every (diagnosis, intervention) pair SHA holds is recorded the moment SHA
+    # accepts it, so a retry after a failure part-way never sends one twice.
+    held = _held_diagnoses(claim, visit)
 
     def record_diagnoses():
-        claim.sha_diagnoses = sorted(already)
+        claim.sha_diagnoses = _stored_diagnoses(held, visit)
         claim.save(update_fields=["sha_diagnoses", "updated_at"])
 
     # A diagnosis since entered in error, ruled out or flagged for re-coding is
     # taken off the HIE claim: SHA must not be paid on what the record withdrew.
-    for icd in sorted(already - set(visit_diagnosis_codes(claim, visit, any_status=True))):
+    still_true = set(visit_diagnosis_codes(claim, visit, any_status=True))
+    for icd in sorted({icd for icd, _ in held} - still_true):
         for intervention in visit.intervention_codes:
+            if (icd, intervention) not in held:
+                continue
             _call(
                 "PATCH",
                 "/claims/diagnoses",
@@ -761,16 +824,17 @@ def sync_claim(claim, user):
                     "intervention_code": intervention,
                 },
             )
-        already.discard(icd)
-        record_diagnoses()
+            held.discard((icd, intervention))
+            record_diagnoses()
         sent["diagnoses_removed"] = sent.get("diagnoses_removed", 0) + 1
 
     for icd in visit_diagnosis_codes(claim, visit):
-        if icd in already:
+        missing = [i for i in visit.intervention_codes if (icd, i) not in held]
+        if not missing:
             continue
         posted = False
         try:
-            for intervention in visit.intervention_codes:
+            for intervention in missing:
                 _call(
                     "POST",
                     "/claims/diagnoses",
@@ -785,12 +849,12 @@ def sync_claim(claim, user):
                     },
                 )
                 posted = True
+                held.add((icd, intervention))
+                record_diagnoses()
         finally:
             # Audited as soon as SHA holds it, even when a later call fails.
             if posted:
                 _audit_diagnosis_disclosure(claim, visit, [icd], "/claims/diagnoses")
-        already.add(icd)
-        record_diagnoses()
         sent["diagnoses"] += 1
 
     for attachment in claim.attachments.filter(sha_attachment_id="").select_related("file"):
@@ -1063,6 +1127,18 @@ def apply_payer_state(claim, state, user=None, note=""):
 
 
 def refresh_payer_status(claim, user=None):
+    """Read the payer's state and apply it. One at a time per claim, so two
+    refreshes (or a refresh and a callback) can't apply an older reading over a
+    newer one. Not in a transaction: the HIE call log must survive a failure."""
+    with _claim_lock(
+        f"sha-claim-refresh:{claim.pk}",
+        ShaError("SHA's status for this claim is already being read. Try again shortly."),
+    ):
+        return _refresh_payer_status(claim, user)
+
+
+def _refresh_payer_status(claim, user):
+    claim = InsuranceClaim.objects.select_related("sha_visit__branch").get(pk=claim.pk)
     visit = claim.sha_visit
     if visit is None:
         raise ShaError("This claim has no SHA visit.")
