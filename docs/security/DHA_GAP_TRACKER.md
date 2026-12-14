@@ -1,7 +1,7 @@
 # CITRAMAC — DHA gap register tracker
 
 Source: *CITRAMAC — DHA Gap Register & Remediation Plan*, v1.1, 8 December 2026.
-Updated 2026-12-09. Statuses: NOT_STARTED, IN_PROGRESS, IMPLEMENTED, TESTED,
+Updated 2026-12-14. Statuses: NOT_STARTED, IN_PROGRESS, IMPLEMENTED, TESTED,
 DEPLOYED, VERIFIED_EXTERNALLY, BLOCKED, MANAGEMENT_APPROVAL_REQUIRED.
 
 A status says only what has been shown. **TESTED** means automated tests ran and
@@ -28,6 +28,19 @@ outcome as PENDING. Nothing from it is counted below.
 | G09 | IN_PROGRESS | Demo: k3s state (Postgres, Redis, Secrets, images), pod volumes and logs, uploaded files and every database dump moved into a LUKS2 container (AES-256-XTS, Argon2id), unlocked by a passphrase held off the server (`infra/vps/vault/`). k3s and auto-deploy can't start while it is locked. Live: not started. Plain copies on demo not yet purged. | On demo, 2026-12-09: record counts and `/healthz` matched before and after; a lock / unlock cycle with the passphrase; k3s refused to start while locked. |
 | G43 | IMPLEMENTED | Redis pinned to `7.4.12@sha256:6b645a37…b738` (digest read from the Docker registry) in CI, Compose and the VPS manifest. | `kustomize build` of every overlay. Proven when deployed. |
 
+## Done 2026-12-14
+
+IMPLEMENTED, not yet TESTED as defined above: the database tests were not run
+against PostgreSQL in this pass (DB-free tests, lint, bandit and
+`makemigrations --check` were).
+
+| Gap | Status | What | Evidence |
+|---|---|---|---|
+| G19 | IMPLEMENTED | Every API view is throttled by default: 600/min per signed-in user, 120/min per address before sign-in (`THROTTLE_USER`, `THROTTLE_ANON`). Views with their own throttle keep it. Throttles now key on the address our proxies saw (`NUM_PROXIES` = `TRUSTED_PROXY_COUNT`); before, DRF keyed on the whole client-supplied `X-Forwarded-For`, so the HIE callback limit could be dodged by changing the header. | `test_client_ip.py::ApiThrottleTests` (passed, no DB needed) |
+| G20 | IMPLEMENTED | `script-src 'self'` on every response except the Django Admin and `/api/v1/docs/` (Swagger UI), which keep `'unsafe-inline'`. Inline styles stay: the document previews carry a `<style>` block. | `SecurityHeadersExtraTests`; checked per path with the middleware directly |
+| G31 | IMPLEMENTED | `backend/gunicorn.conf.py`: the master writes `SYSTEM_START` when ready and `SYSTEM_STOP` on exit (no organisation; host and pid). A failed write is logged and never blocks start or stop. `sysadmin_audit 0015`. Super Admin audit log can filter them. | `SystemEventTests`; hook run with the database down |
+| G33 | IMPLEMENTED | Every CSV / Excel download (`documents.tabular.respond`) writes an `EXPORT` row with its format and row count per sheet. The client billing CSV export now records its row count. | `test_tabular.py::RespondTests` |
+
 ## Not started: leave backups alone (owner, 2026-12-09)
 
 G01, G02, G03, G04, G05, G06, G07, and the backup-heartbeat part of G08.
@@ -45,4 +58,4 @@ G01, G02, G03, G04, G05, G06, G07, and the backup-heartbeat part of G08.
 
 ## Not started
 
-G08 (other than backups), G11, G13, G14, G16, G19, G20, G29–G42, G44.
+G08 (other than backups), G11, G13, G14, G16, G29, G30, G32, G34–G42, G44.

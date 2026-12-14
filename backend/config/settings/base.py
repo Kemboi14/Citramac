@@ -266,8 +266,19 @@ REST_FRAMEWORK = {
     "DEFAULT_SCHEMA_CLASS": "drf_spectacular.openapi.AutoSchema",
     "DEFAULT_PAGINATION_CLASS": "rest_framework.pagination.PageNumberPagination",
     "PAGE_SIZE": 25,
-    # Only the views that name a throttle class use these (apps.dha_interop.throttles).
+    # Every API view is rate-limited (DHA gap G19): per user once signed in,
+    # per address before. Views naming their own throttle (apps.dha_interop.throttles)
+    # use that instead.
+    "DEFAULT_THROTTLE_CLASSES": (
+        "rest_framework.throttling.AnonRateThrottle",
+        "rest_framework.throttling.UserRateThrottle",
+    ),
+    # Throttles key on the address our own proxies saw, as get_client_ip does;
+    # unset, DRF keys on the whole X-Forwarded-For, which the client chooses.
+    "NUM_PROXIES": TRUSTED_PROXY_COUNT,
     "DEFAULT_THROTTLE_RATES": {
+        "anon": env("THROTTLE_ANON", default="120/min"),
+        "user": env("THROTTLE_USER", default="600/min"),
         "hie_lookup": env("THROTTLE_HIE_LOOKUP", default="60/min"),
         "hie_otp": env("THROTTLE_HIE_OTP", default="10/min"),
         "hie_callback": env("THROTTLE_HIE_CALLBACK", default="300/min"),

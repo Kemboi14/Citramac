@@ -21,7 +21,8 @@ Safety:
   never as a formula (CSV / formula injection).
 - Nothing is computed here: a count withheld under the small-number rule stays
   the text the report holds ("<5"), in every format.
-- The caller audits the download, as for a PDF.
+- The caller audits the opening, as for a PDF; every spreadsheet download is
+  also logged here as an EXPORT with its row count per sheet (DHA gap G33).
 """
 
 import csv
@@ -160,7 +161,20 @@ def render_xlsx(report):
 
 def respond(report, output):
     """The report as a CSV or Excel download."""
+    from apps.sysadmin_audit.audit import write_event
+    from apps.sysadmin_audit.models import AuditLogEntry
+    from apps.tenancy.context import get_current_organization_id
+
     body = render_csv(report) if output == "csv" else render_xlsx(report)
+    # CSV carries only the first sheet.
+    sheets = report.sheets[:1] if output == "csv" else report.sheets
+    write_event(
+        get_current_organization_id(),
+        AuditLogEntry.ACTION_EXPORT,
+        "documents.spreadsheet",
+        report.filename,
+        {"format": output, "rows": {sheet.title: len(sheet.rows) for sheet in sheets}},
+    )
     response = HttpResponse(body, content_type=CONTENT_TYPES[output])
     response["Content-Disposition"] = (
         f'attachment; filename="{safe_filename(report.filename)}.{output}"'

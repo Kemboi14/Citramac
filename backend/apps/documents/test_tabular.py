@@ -2,7 +2,7 @@
 
 import io
 
-from django.test import SimpleTestCase
+from django.test import SimpleTestCase, TestCase
 from openpyxl import load_workbook
 
 from . import tabular
@@ -113,6 +113,10 @@ class RenderTests(SimpleTestCase):
         self.assertEqual(about["B4"].data_type, "s")
         self.assertIn("A note.", [c.value for c in about["A"]])
 
+
+class RespondTests(TestCase):
+    report = RenderTests.report
+
     def test_respond_names_the_file_and_never_caches(self):
         response = tabular.respond(self.report(), "xlsx")
         self.assertEqual(response["Content-Type"], tabular.CONTENT_TYPES["xlsx"])
@@ -120,3 +124,25 @@ class RenderTests(SimpleTestCase):
             response["Content-Disposition"], 'attachment; filename="test-report-x.xlsx"'
         )
         self.assertEqual(response["Cache-Control"], "no-store")
+
+    def test_every_download_is_an_export_with_its_row_counts(self):
+        """DHA gap G33: what left the system, and how much of it."""
+        from apps.sysadmin_audit.models import AuditLogEntry
+        from apps.tenancy.context import platform_admin_context
+
+        tabular.respond(self.report(), "xlsx")
+        tabular.respond(self.report(), "csv")
+        with platform_admin_context():
+            diffs = [
+                e.field_diff
+                for e in AuditLogEntry.objects.filter(
+                    action=AuditLogEntry.ACTION_EXPORT, model="documents.spreadsheet"
+                )
+            ]
+        self.assertCountEqual(
+            diffs,
+            [
+                {"format": "xlsx", "rows": {"Main": 3, "Second: [x]": 1}},
+                {"format": "csv", "rows": {"Main": 3}},
+            ],
+        )

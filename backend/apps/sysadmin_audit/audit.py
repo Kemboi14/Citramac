@@ -49,6 +49,14 @@ def write_event(
     )
 
 
+def write_system_event(action):
+    """SYSTEM_START / SYSTEM_STOP for this process: no organisation, host and pid."""
+    import os
+    import socket
+
+    return write_event(None, action, "system.api", socket.gethostname(), {"pid": os.getpid()})
+
+
 def _organization_id_of(instance):
     # An Organization row is its own tenant: without this its changes (the
     # NACADA reporting email, SMTP settings, theme…) were logged with no

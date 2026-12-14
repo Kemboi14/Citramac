@@ -33,6 +33,8 @@ const ACTION_OPTIONS: { value: AuditAction | ""; label: string }[] = [
   { value: "MFA_FAILED", label: "Sign-in Code Failed" },
   { value: "ACCOUNT_LOCKED", label: "Account Locked" },
   { value: "ACCESS_DENIED", label: "Access Denied" },
+  { value: "SYSTEM_START", label: "Application Started" },
+  { value: "SYSTEM_STOP", label: "Application Stopped" },
 ];
 
 const ACTION_TINT: Record<AuditAction, string> = {
@@ -53,6 +55,8 @@ const ACTION_TINT: Record<AuditAction, string> = {
   MFA_FAILED: "bg-status-red-tint text-status-red",
   ACCOUNT_LOCKED: "bg-status-red-tint text-status-red",
   ACCESS_DENIED: "bg-status-amber-tint text-status-amber",
+  SYSTEM_START: "bg-surface-bg text-ink-500",
+  SYSTEM_STOP: "bg-surface-bg text-ink-500",
 };
 
 function ActionBadge({ action }: { action: AuditAction }) {
