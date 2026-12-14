@@ -174,8 +174,15 @@ class ClientBillingExportView(APIView):
     def get(self, request, patient_id):
         _require_finance(request.user)
         patient = get_object_or_404(Patient, pk=patient_id)
-        _audit_billing(patient, AuditLogEntry.ACTION_EXPORT, "billing_csv")
-        response = HttpResponse(workspace.export_csv(patient), content_type="text/csv")
+        import csv
+        import io
+
+        from apps.sysadmin_audit.audit import write_entry
+
+        body = workspace.export_csv(patient)
+        rows = sum(1 for _ in csv.reader(io.StringIO(body))) - 1  # less the header (G33)
+        write_entry(patient, AuditLogEntry.ACTION_EXPORT, {"view": "billing_csv", "rows": rows})
+        response = HttpResponse(body, content_type="text/csv")
         stem = patient.citramac_number or str(patient.id).split("-")[0]
         response["Content-Disposition"] = f'attachment; filename="billing-{stem}.csv"'
         return response
@@ -488,6 +495,11 @@ class ShaVisitActionView(_FinanceView):
         return self._run(visit.patient, actions[action_name])
 
 
+def _while_sending(claim, fn, user):
+    with sha_claims.sending(claim):
+        return fn(claim, user)
+
+
 class BillingClaimShaView(_FinanceView):
     """visit (bill against a visit) · sync (push lines, diagnoses, documents) ·
     discharge-otp · refresh (payer status + preauths) · resubmit · preview."""
@@ -519,9 +531,9 @@ class BillingClaimShaView(_FinanceView):
 
         actions = {
             "visit": attach,
-            "sync": lambda: sha_claims.sync_claim(claim, request.user),
+            "sync": lambda: _while_sending(claim, sha_claims.sync_claim, request.user),
             "refresh": refresh,
-            "resubmit": lambda: sha_claims.resubmit(claim, request.user),
+            "resubmit": lambda: _while_sending(claim, sha_claims.resubmit, request.user),
         }
         if action_name not in actions:
             return Response(status=status.HTTP_404_NOT_FOUND)

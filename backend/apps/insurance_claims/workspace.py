@@ -33,7 +33,6 @@ import io
 import uuid
 from decimal import Decimal, InvalidOperation
 
-from django.core.cache import cache
 from django.db import transaction
 from django.utils import timezone
 
@@ -128,10 +127,16 @@ def billable_charges(patient):
 
 
 def _claimed_charge_ids(patient):
-    """Charges already on a claim that still stands (rejected claims release theirs)."""
+    """Charges already on a claim that still stands. A rejected claim releases
+    its charges, except an SHA visit's: SHA can still approve it on appeal, and a
+    second claim would then cover the same services. They stay the client's to
+    pay meanwhile (a rejected claim covers nothing)."""
+    from django.db.models import Q
+
+    released = Q(claim__status="REJECTED") & ~Q(claim__payer="SHA", claim__sha_visit__isnull=False)
     return set(
         ClaimLine.objects.filter(claim__patient=patient)
-        .exclude(claim__status="REJECTED")
+        .exclude(released)
         .values_list("charge_item_id", flat=True)
     )
 
@@ -247,10 +252,32 @@ def balance_after_claim(patient, claim):
     return max(ZERO, unbilled - on_claim)
 
 
+def _sha_visit_codes(claim):
+    """The ICD-11 codes an SHA claim carries: its visit's own (sha_claims scopes
+    them), or None when the claim is not billed against an SHA visit."""
+    if is_sha(claim) and claim.sha_visit_id:
+        return sha_claims.visit_diagnosis_codes(claim, claim.sha_visit)
+    return None
+
+
 def checklist(claim):
     patient = claim.patient
     lines = list(claim.lines.select_related("pre_authorization", "charge_item"))
-    dx = _primary_diagnosis(patient)
+    visit_codes = _sha_visit_codes(claim)
+    if visit_codes is None:
+        dx = _primary_diagnosis(patient)
+        dx_ok, dx_detail = dx is not None, (
+            f"ICD-11 {dx.icd11_code_id}"
+            if dx
+            else "None recorded — a clinician records it at intake"
+        )
+    else:
+        # SHA is sent this visit's diagnoses only: one from another episode can't carry it.
+        dx_ok, dx_detail = bool(visit_codes), (
+            "ICD-11 " + ", ".join(visit_codes)
+            if visit_codes
+            else "None recorded in this SHA visit — a clinician codes it on the visit's episode"
+        )
     held = [
         line.service_name
         for line in lines
@@ -302,12 +329,8 @@ def checklist(claim):
         {
             "key": "diagnosis",
             "label": "Diagnosis coded (ICD-11)",
-            "ok": dx is not None,
-            "detail": (
-                f"ICD-11 {dx.icd11_code_id}"
-                if dx
-                else "None recorded — a clinician records it at intake"
-            ),
+            "ok": dx_ok,
+            "detail": dx_detail,
         },
         {
             "key": "preauth",
@@ -429,13 +452,28 @@ def update_draft(user, claim, guarantor):
     return claim
 
 
-@transaction.atomic
 def remove_line(user, claim, line):
+    _draft(claim)
+    if line.sha_line_guid:
+        # Already on SHA's claim (a submission that failed after pushing lines):
+        # taken off there first, outside the transaction, or SHA bills it anyway.
+        with sha_claims.sending(claim, error=BillingError):
+            try:
+                sha_claims.remove_line(claim, line)
+            except ShaError as exc:
+                raise BillingError(exc.message, field=exc.field or "lines") from None
+            return _remove_line(user, claim, line, "removed from SHA's claim too")
+    return _remove_line(user, claim, line)
+
+
+@transaction.atomic
+def _remove_line(user, claim, line, note=""):
+    claim = InsuranceClaim.objects.select_for_update().get(pk=claim.pk)
     _draft(claim)
     name = line.service_name
     line.delete()
     _recalculate(claim)
-    _history(claim, "DRAFT", user, f"Line removed: {name}")
+    _history(claim, "DRAFT", user, f"Line removed: {name}" + (f" — {note}" if note else ""))
     claim.save(update_fields=["status_history"])
     return claim
 
@@ -461,12 +499,22 @@ def _review(user, claim, lines_checked):
     if not claim.claim_number:
         claim.claim_number = f"CLM-{timezone.now():%Y%m%d}-{uuid.uuid4().hex[:8].upper()}"
     # Codes only — no diagnosis narrative leaves the record on a claim.
-    claim.diagnoses_snapshot = [
-        {"system": "ICD-11", "code": d.icd11_code_id, "is_primary": d.is_primary}
-        for d in DiagnosisCode.objects.filter(encounter__patient=claim.patient, status="ACTIVE")
+    visit_codes = _sha_visit_codes(claim)
+    rows = (
+        DiagnosisCode.objects.filter(encounter__patient=claim.patient, status="ACTIVE")
         .exclude(verification_status__in=DiagnosisCode.NOT_ASSERTED)
         .filter(code_review_reason="")  # flagged for re-coding: never billed
         .order_by("-is_primary", "-noted_at")
+    )
+    if visit_codes is not None:
+        # What SHA is sent, so the snapshot says what the claim carried.
+        rows = rows.filter(icd11_code_id__in=visit_codes)
+    snapshot = {}
+    for d in rows:
+        snapshot.setdefault(d.icd11_code_id, d.is_primary)  # once per code, primary first
+    claim.diagnoses_snapshot = [
+        {"system": "ICD-11", "code": code, "is_primary": primary}
+        for code, primary in snapshot.items()
     ]
     claim.checklist_snapshot = items
     claim.lines_checked_by = user
@@ -504,24 +552,8 @@ def submit_claim(user, claim, lines_checked, dispatch=None):
             )
         return claim
 
-    # The HIE calls below run outside any transaction, so a row lock cannot stop
-    # a second click sending the same claim while the first is still in flight.
-    # A shared (Redis) lock does; it expires on its own if a worker dies.
-    lock_key = f"sha-claim-submit:{claim.pk}"
-    if not cache.add(lock_key, 1, timeout=SHA_SUBMIT_LOCK_SECONDS):
-        raise BillingError(
-            "This claim is already being sent to SHA. Wait for that to finish.",
-            field="gateway",
-        )
-    try:
+    with sha_claims.sending(claim, error=BillingError):
         return _submit_sha_claim(user, claim, lines_checked, dispatch)
-    finally:
-        cache.delete(lock_key)
-
-
-# Longer than the slowest HIE round trip (sync + dispatch) so the lock never
-# lapses mid-send.
-SHA_SUBMIT_LOCK_SECONDS = 600
 
 
 def _submit_sha_claim(user, claim, lines_checked, dispatch):
@@ -556,7 +588,10 @@ def _submit_sha_claim(user, claim, lines_checked, dispatch):
     return claim
 
 
+@transaction.atomic
 def record_payer_status(user, claim, status, approved_amount=None, note=""):
+    # Two clerks at once both saw "not yet adjudicated" and both recorded one.
+    claim = InsuranceClaim.objects.select_for_update().get(pk=claim.pk)
     if is_sha(claim) and claim.sha_visit_id:
         raise BillingError(
             "SHA posts its own decision on this claim — use “Refresh from SHA”; it is never "
@@ -599,9 +634,18 @@ def record_payer_status(user, claim, status, approved_amount=None, note=""):
 # ── Pre-authorisation ──
 
 
-@transaction.atomic
 def request_preauth(user, claim, line, data=None):
+    if is_sha(claim):
+        # One request to SHA at a time: a double click raised two preauths there.
+        with sha_claims.sending(claim, error=BillingError):
+            return _request_preauth(user, claim, line, data)
+    return _request_preauth(user, claim, line, data)
+
+
+@transaction.atomic
+def _request_preauth(user, claim, line, data=None):
     _draft(claim)
+    line = ClaimLine.objects.select_for_update().select_related("pre_authorization").get(pk=line.pk)
     if is_sha(claim):
         data = data or {}
         if line.requires_preauth is not True:
@@ -646,7 +690,9 @@ def request_preauth(user, claim, line, data=None):
     return pre_auth
 
 
+@transaction.atomic
 def record_preauth_decision(user, pre_auth, status, approval_reference="", note=""):
+    pre_auth = PreAuthorization.objects.select_for_update().get(pk=pre_auth.pk)
     if pre_auth.intervention_code:
         # Even a manual-approval (POMSF) SHA preauth is decided by SHA's
         # reviewers and arrives as a status callback.
@@ -723,10 +769,13 @@ def add_attachment(user, claim, category, file_id=None, sha_document_type="", in
 def remove_attachment(user, claim, attachment):
     _editable_for_documents(claim)
     if attachment.sha_attachment_id and claim.sha_visit_id:
-        try:
-            sha_claims.remove_attachment(claim, attachment)
-        except ShaError as exc:
-            raise BillingError(exc.message, field="file") from None
+        with sha_claims.sending(claim, error=BillingError):
+            try:
+                sha_claims.remove_attachment(claim, attachment)
+            except ShaError as exc:
+                raise BillingError(exc.message, field="file") from None
+            attachment.delete()
+        return
     attachment.delete()
 
 
@@ -912,6 +961,10 @@ def record_payment(user, patient, data):
             raise BillingError("Choose the submitted claim this remittance pays.", field="claim")
         if not reference:
             raise BillingError("Enter the payer's remittance reference.", field="reference")
+        if claim.remittances.filter(reference__iexact=reference).exists():
+            raise BillingError(
+                f"Remittance {reference} is already posted to this claim.", field="reference"
+            )
         # A remittance pays its own claim, never more than the claim still owes.
         owed = (
             claim.approved_amount
@@ -944,9 +997,13 @@ def record_payment(user, patient, data):
         idempotency_key=key,
     )
     if claim is not None:
+        from apps.care_pathway import facility_time
+
         Remittance.objects.create(
             organization=patient.organization,
             claim=claim,
+            # The facility's date: the model default is UTC's, a day behind before 03:00.
+            remittance_date=facility_time.local_date(),
             amount_paid=amount,
             reference=reference,
             payment=payment,

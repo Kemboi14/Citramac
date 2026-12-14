@@ -670,3 +670,181 @@ class ShaRemittanceTests(ShaFixture):
         self.assertEqual(response.status_code, 400)
         self.assertIn("not configured", response.data["error"]["message"])
         self.assertEqual(hie.calls, [])
+
+
+class ShaClaimCorrectionTests(ShaFixture):
+    """What SHA holds follows what the claim and the record say (2026-12-14)."""
+
+    ready_claim = ShaClaimTests.ready_claim
+
+    def sync(self, hie, claim):
+        hie.on("POST", "/claims/lines", {"id": "line-1"})
+        hie.on("POST", "/claims/diagnoses", {})
+        synced = self.post("billing-claim-sha", [claim["id"], "sync"])
+        self.assertEqual(synced.status_code, 200, synced.data)
+
+    def claim_row(self, claim):
+        with platform_admin_context():
+            return InsuranceClaim.objects.get(pk=claim["id"])
+
+    def test_a_line_already_on_shas_claim_is_removed_there_first(self):
+        from .models import ClaimLine
+
+        with FakeHie() as hie:
+            claim = self.ready_claim(hie)
+            self.sync(hie, claim)
+            with platform_admin_context():
+                line = ClaimLine.objects.get(claim_id=claim["id"])
+            hie.on("PATCH", "/claims/lines", {"message": "removed"})
+            removed = self.client.delete(
+                reverse("billing-claim-line", args=[claim["id"], line.id]), **self.auth
+            )
+        self.assertEqual(removed.status_code, 200, removed.data)
+        sent = hie.call("PATCH", "/claims/lines")[0][2]["json"]
+        self.assertEqual(sent, {"consent_token": "TOKEN1", "line_guid": "line-1"})
+        with platform_admin_context():
+            self.assertFalse(ClaimLine.objects.filter(pk=line.pk).exists())
+
+    def test_a_line_sha_refuses_to_remove_stays_on_the_claim(self):
+        from .models import ClaimLine
+
+        with FakeHie() as hie:
+            claim = self.ready_claim(hie)
+            self.sync(hie, claim)
+            with platform_admin_context():
+                line = ClaimLine.objects.get(claim_id=claim["id"])
+            hie.on(
+                "PATCH",
+                "/claims/lines",
+                {"error": "Bad Request", "message": "Per diem line"},
+                status=400,
+            )
+            refused = self.client.delete(
+                reverse("billing-claim-line", args=[claim["id"], line.id]), **self.auth
+            )
+        self.assertEqual(refused.status_code, 400)
+        self.assertIn("Per diem line", refused.data["error"]["message"])
+        with platform_admin_context():
+            self.assertTrue(ClaimLine.objects.filter(pk=line.pk).exists())
+
+    def test_a_withdrawn_diagnosis_is_taken_off_shas_claim_a_resolved_one_is_not(self):
+        with FakeHie() as hie:
+            claim = self.ready_claim(hie)
+            self.sync(hie, claim)
+            with platform_admin_context():
+                DiagnosisCode.objects.filter(encounter__patient=self.patient).update(
+                    status="RESOLVED"
+                )
+            self.sync(hie, claim)
+            self.assertEqual(hie.call("PATCH", "/claims/diagnoses"), [])
+            self.assertEqual(self.claim_row(claim).sha_diagnoses, ["TEST-DX"])
+
+            with platform_admin_context():
+                DiagnosisCode.objects.filter(encounter__patient=self.patient).update(
+                    verification_status="ENTERED_IN_ERROR"
+                )
+            hie.on("PATCH", "/claims/diagnoses", {"message": "removed"})
+            self.sync(hie, claim)
+        removed = hie.call("PATCH", "/claims/diagnoses")[0][2]["json"]
+        self.assertEqual(
+            removed, {"consent_token": "TOKEN1", "icd_code": "TEST-DX", "intervention_code": REHAB}
+        )
+        self.assertEqual(self.claim_row(claim).sha_diagnoses, [])
+
+    def test_diagnoses_sha_accepted_before_a_failure_are_kept_and_audited(self):
+        from apps.sysadmin_audit.models import AuditLogEntry
+
+        with platform_admin_context():
+            second, _ = IcdCodeIndex.objects.get_or_create(
+                code="TEST-DX2", defaults={"description": "Second"}
+            )
+            encounter = Encounter.objects.create(organization=self.org, patient=self.patient)
+            DiagnosisCode.objects.create(
+                organization=self.org, encounter=encounter, icd11_code=second
+            )
+        with FakeHie() as hie:
+            claim = self.ready_claim(hie)
+            hie.on("POST", "/claims/lines", {"id": "line-1"})
+            hie.sequence(
+                "POST",
+                "/claims/diagnoses",
+                (200, {}),
+                (400, {"error": "Bad Request", "message": "HIE refused"}),
+            )
+            failed = self.post("billing-claim-sha", [claim["id"], "sync"])
+            self.assertEqual(failed.status_code, 400)
+            self.assertEqual(self.claim_row(claim).sha_diagnoses, ["TEST-DX"])
+            hie.on("POST", "/claims/diagnoses", {})
+            self.post("billing-claim-sha", [claim["id"], "sync"])
+        sent = [c[2]["json"]["icd_code"] for c in hie.call("POST", "/claims/diagnoses")]
+        # TEST-DX was sent once; the retry sends only the one SHA refused.
+        self.assertEqual(sent, ["TEST-DX", "TEST-DX2", "TEST-DX2"])
+        with platform_admin_context():
+            audited = [
+                e.field_diff["icd11_codes"]
+                for e in AuditLogEntry.objects.filter(
+                    action=AuditLogEntry.ACTION_HIE_DISCLOSURE, object_id=str(self.patient.id)
+                )
+            ]
+        self.assertCountEqual(audited, [["TEST-DX"], ["TEST-DX2"]])
+
+    def test_sync_waits_for_a_send_in_flight(self):
+        from django.core.cache import cache
+
+        with FakeHie() as hie:
+            claim = self.ready_claim(hie)
+            calls_before = len(hie.calls)
+            key = f"sha-claim-submit:{claim['id']}"
+            cache.add(key, 1)
+            try:
+                busy = self.post("billing-claim-sha", [claim["id"], "sync"])
+            finally:
+                cache.delete(key)
+        self.assertEqual(busy.status_code, 400)
+        self.assertIn("already being sent", busy.data["error"]["message"])
+        self.assertEqual(len(hie.calls), calls_before)
+
+    def test_the_diagnosis_check_needs_one_from_this_visit(self):
+        with platform_admin_context():
+            Encounter.objects.filter(patient=self.patient).update(
+                opened_at=timezone.now() - timezone.timedelta(days=30)
+            )
+        with FakeHie() as hie:
+            self.ready_claim(hie)
+        workspace = self.client.get(
+            reverse("client-billing-workspace", args=[self.patient.id]), **self.auth
+        )
+        dx = next(i for i in workspace.data["claims"][0]["checklist"] if i["key"] == "diagnosis")
+        self.assertFalse(dx["ok"])
+        self.assertIn("this SHA visit", dx["detail"])
+
+    def test_an_appealed_rejection_is_owed_by_sha_again(self):
+        from . import sha_claims
+
+        with FakeHie() as hie:
+            claim = self.ready_claim(hie)
+        with platform_admin_context():
+            InsuranceClaim.objects.filter(pk=claim["id"]).update(status="SUBMITTED")
+            row = InsuranceClaim.objects.select_related("sha_visit").get(pk=claim["id"])
+            sha_claims.apply_payer_state(row, "REJECTED")
+            self.assertEqual(row.approved_amount, 0)
+            sha_claims.apply_payer_state(row, "APPEALED")
+            row.refresh_from_db()
+            self.assertEqual(row.status, "UNDER_REVIEW")
+            self.assertIsNone(row.approved_amount)
+            self.assertIsNone(row.adjudicated_at)
+            sha_claims.apply_payer_state(row, "APPROVED")
+            row.refresh_from_db()
+        self.assertEqual(row.status, "APPROVED")
+        self.assertIsNone(row.approved_amount)  # the claimed amount, not the client's to pay
+        self.assertIsNotNone(row.adjudicated_at)
+
+    def test_a_rejected_sha_claims_charges_are_not_claimed_again(self):
+        """SHA can approve it on appeal: a second claim would cover the same services."""
+        with FakeHie() as hie:
+            claim = self.ready_claim(hie)
+        with platform_admin_context():
+            InsuranceClaim.objects.filter(pk=claim["id"]).update(status="REJECTED")
+        again = self.post("client-billing-claims", [self.patient.id])
+        self.assertEqual(again.status_code, 400)
+        self.assertEqual(again.data["error"]["field"], "lines")

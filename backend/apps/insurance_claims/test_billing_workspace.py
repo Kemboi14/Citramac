@@ -447,6 +447,13 @@ class BillingWorkspaceTests(APITestCase):
             {"amount": "500", "method": "INSURANCE", "claim": claim["id"], "reference": "REM-1"},
         )
         self.assertEqual(remit.status_code, 201, remit.data)
+        again = self._post(
+            "client-billing-payments",
+            [self.patient.id],
+            {"amount": "1", "method": "INSURANCE", "claim": claim["id"], "reference": "rem-1"},
+        )
+        self.assertEqual(again.status_code, 400)
+        self.assertEqual(again.data["error"]["field"], "reference")
         too_much = self._post(
             "client-billing-payments", [self.patient.id], {"amount": "701", "method": "CASH"}
         )
@@ -455,6 +462,9 @@ class BillingWorkspaceTests(APITestCase):
         with platform_admin_context():
             self.assertEqual(Payment.objects.filter(invoice__patient=self.patient).count(), 2)
             self.assertEqual(Remittance.objects.get().payment.amount, Decimal("500.00"))
+            from apps.care_pathway import facility_time
+
+            self.assertEqual(Remittance.objects.get().remittance_date, facility_time.local_date())
             overview = billing_overview(self.patient)
         events = {e["service"]: e for e in overview["events"]}
         # Claimed balances are settled first: B (claimed) fully paid, then A.
