@@ -20,7 +20,9 @@ export type AuditAction =
   | "EXPORT"
   | "MFA_FAILED"
   | "ACCOUNT_LOCKED"
-  | "ACCESS_DENIED";
+  | "ACCESS_DENIED"
+  | "SYSTEM_START"
+  | "SYSTEM_STOP";
 
 export interface AuditLogEntry {
   id: string;
