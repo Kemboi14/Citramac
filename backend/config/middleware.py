@@ -6,11 +6,10 @@ Django's own XFrameOptionsMiddleware; HSTS/nosniff come from the SECURE_*
 settings below/in config/settings/{staging,production}.py — this version of
 Django has no native CSP middleware.)
 
-The policy here is deliberately permissive on 'unsafe-inline' for
-script/style: Django Admin and drf-spectacular's Swagger UI both rely on
-inline scripts/styles with no nonce support wired up. A stricter
-nonce-based CSP is a further hardening step once those two callers are
-audited, not something to fake as "done" here.
+Scripts run only from our own origin (DHA gap G20). Inline scripts are
+allowed only on the Django Admin and drf-spectacular's Swagger UI, which
+rely on them with no nonce support wired up. Inline styles stay allowed:
+the HTML document previews carry their layout in a <style> block.
 """
 
 import ipaddress
@@ -20,7 +19,7 @@ from django.http import HttpResponseNotFound
 
 CONTENT_SECURITY_POLICY = (
     "default-src 'self'; "
-    "script-src 'self' 'unsafe-inline'; "
+    "script-src 'self'; "
     "style-src 'self' 'unsafe-inline'; "
     "img-src 'self' data:; "
     "font-src 'self' data:; "
@@ -29,6 +28,11 @@ CONTENT_SECURITY_POLICY = (
     "form-action 'self'; "
     "object-src 'none'; "
     "base-uri 'self'"
+)
+
+# Admin and Swagger UI only.
+INLINE_SCRIPT_CSP = CONTENT_SECURITY_POLICY.replace(
+    "script-src 'self'; ", "script-src 'self' 'unsafe-inline'; "
 )
 
 # Browser features this app never uses are switched off for every page.
@@ -46,7 +50,10 @@ class SecurityHeadersMiddleware:
 
     def __call__(self, request):
         response = self.get_response(request)
-        response.setdefault("Content-Security-Policy", CONTENT_SECURITY_POLICY)
+        inline = _is_admin_path(request.path) or request.path.startswith("/api/v1/docs/")
+        response.setdefault(
+            "Content-Security-Policy", INLINE_SCRIPT_CSP if inline else CONTENT_SECURITY_POLICY
+        )
         response.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
         response.setdefault("Permissions-Policy", PERMISSIONS_POLICY)
         response.setdefault("X-Permitted-Cross-Domain-Policies", "none")

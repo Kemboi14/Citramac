@@ -36,6 +36,10 @@ class SecurityHeadersExtraTests(TestCase):
         self.assertIn("payment=()", response["Permissions-Policy"])
         self.assertEqual(response["Cross-Origin-Resource-Policy"], "same-site")
         self.assertIn("form-action 'self'", response["Content-Security-Policy"])
+        # G20: no inline script anywhere but the admin and the Swagger UI.
+        self.assertIn("script-src 'self'; ", response["Content-Security-Policy"])
+        docs = Client().get("/api/v1/docs/")["Content-Security-Policy"]
+        self.assertIn("script-src 'self' 'unsafe-inline'", docs)
 
     def test_non_api_responses_keep_their_own_caching(self):
         self.assertNotIn("Cache-Control", Client().get("/healthz"))
@@ -557,3 +561,26 @@ class FhirR4ConformanceAuditEventExamplesTests(SimpleTestCase):
         bundle = self._load("auditevent-omission-changed-values-withheld")
         self.assertEqual(bundle["entry"][0]["resource"]["action"], "U")
         self.assertNotIn("wording", str(bundle))
+
+
+class SystemEventTests(TestCase):
+    """DHA gap G31: the API's start and stop are in the trail (gunicorn.conf.py)."""
+
+    def test_start_and_stop_are_logged_without_an_organisation(self):
+        import os
+        import socket
+
+        from .audit import write_system_event
+
+        write_system_event(AuditLogEntry.ACTION_SYSTEM_START)
+        write_system_event(AuditLogEntry.ACTION_SYSTEM_STOP)
+        with platform_admin_context():
+            rows = list(AuditLogEntry.objects.filter(model="system.api"))
+        self.assertCountEqual(
+            [r.action for r in rows],
+            [AuditLogEntry.ACTION_SYSTEM_START, AuditLogEntry.ACTION_SYSTEM_STOP],
+        )
+        for row in rows:
+            self.assertIsNone(row.organization_id)
+            self.assertEqual(row.object_id, socket.gethostname())
+            self.assertEqual(row.field_diff, {"pid": os.getpid()})

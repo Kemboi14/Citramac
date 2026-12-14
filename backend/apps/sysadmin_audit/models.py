@@ -69,6 +69,9 @@ class AuditLogEntry(models.Model):
     ACTION_ACCOUNT_LOCKED = "ACCOUNT_LOCKED"
     ACTION_MFA_FAILED = "MFA_FAILED"
     ACTION_ACCESS_DENIED = "ACCESS_DENIED"
+    # The API process started or stopped (gunicorn.conf.py).
+    ACTION_SYSTEM_START = "SYSTEM_START"
+    ACTION_SYSTEM_STOP = "SYSTEM_STOP"
     ACTION_CHOICES = [
         (ACTION_CREATE, "Create"),
         (ACTION_UPDATE, "Update"),
@@ -94,6 +97,8 @@ class AuditLogEntry(models.Model):
         (ACTION_ACCOUNT_LOCKED, "Account locked"),
         (ACTION_MFA_FAILED, "Sign-in code rejected"),
         (ACTION_ACCESS_DENIED, "Access denied"),
+        (ACTION_SYSTEM_START, "Application started"),
+        (ACTION_SYSTEM_STOP, "Application stopped"),
     ]
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
