@@ -505,6 +505,9 @@ def start_or_resume(patient, user, data):
     A retried request resumes that draft rather than creating a second session."""
     therapy.require_deliver(user)
     ep = therapy._open_episode(patient, data.get("episode"))
+    # One start at a time per course: a second, simultaneous request (a double
+    # click, a re-run effect) waits here and then resumes the first one's draft.
+    TherapyEpisode.objects.select_for_update().only("pk").get(pk=ep.pk)
     session_type = data.get("session_type") or "INDIVIDUAL"
     if session_type not in SESSION_TYPES:
         raise ValidationError(
@@ -847,6 +850,27 @@ def _set_session_info(note, user, data):
     return bool(fields)
 
 
+def _stamp_duration(note, begin=False):
+    """The session's length, taken automatically: from Begin session to the
+    safety question (asked once the guided questions are done). Each moment is
+    stamped once; a duration the clinician entered or corrects is never replaced."""
+    session = note.session
+    extra = dict(session.extra or {})
+    now = timezone.now()
+    if begin and not extra.get("began_at"):
+        extra["began_at"] = now.isoformat()
+    elif note.safety_answer and extra.get("began_at") and not extra.get("finished_at"):
+        extra["finished_at"] = now.isoformat()
+        if session.duration_minutes is None:
+            began = datetime.fromisoformat(extra["began_at"])
+            minutes = round((now - began).total_seconds() / 60)
+            session.duration_minutes = min(max(minutes, 1), 600)
+    else:
+        return
+    session.extra = extra
+    session.save(update_fields=["extra", "duration_minutes", "updated_at"])
+
+
 def _raise_alert(note, user, code):
     return ClinicalAlert.objects.create(
         organization_id=note.organization_id,
@@ -1174,6 +1198,7 @@ def save_draft(note, user, data):
         _change_link(note, user, data["change_link"])
         inputs_changed = True
     inputs_changed |= _set_session_info(note, user, data)
+    _stamp_duration(note, begin=bool(data.get("begin_session")))
     if "sections" in data:
         _edit_sections(note, user, data["sections"])
     if data.get("revert_section"):
@@ -2258,6 +2283,18 @@ def summary(note, user):
                 "draft_saved_at": note.draft_saved_at.isoformat(),
             }
         )
+        # Every session lists its own focus and times; an unsigned one's focus is
+        # also what Prepare session adjusts before continuing (author only).
+        extra = note.session.extra or {}
+        row.update(
+            {
+                "duration_minutes": note.session.duration_minutes,
+                "session_objective": extra.get("session_objective", ""),
+                "primary_goal": extra.get("primary_goal", ""),
+            }
+        )
+        if note.status == "DRAFT":
+            row["is_author"] = note.author_id == user.pk
     else:
         row["restricted"] = True
     return row

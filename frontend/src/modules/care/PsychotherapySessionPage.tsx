@@ -24,14 +24,18 @@ import { Breadcrumbs } from "./shared/Breadcrumbs";
 // so leaving and returning resumes the same session.
 
 export function PsychotherapySessionPage({ kind = "individual" }: { kind?: PsychotherapyKind }) {
-  const backLabel = kind === "family" ? "Family Psychotherapy" : "Individual Psychotherapy";
   const { patientId = "", episodeId, noteId } = useParams();
   const { state } = useLocation();
   const navigate = useNavigate();
   const { banner, error } = useClientBanner(patientId || undefined);
   // Opened from the client record → return there, not the list.
-  const backTo = (state as { from?: string } | null)?.from ?? psychotherapyListPath(kind);
+  const from = (state as { from?: string } | null)?.from;
+  const backTo = from ?? psychotherapyListPath(kind);
   const close = () => navigate(backTo);
+  // Back from a note: an unsigned one returns to Prepare session to adjust its
+  // focus, a signed one to the session list; where the page came from is kept.
+  const backToSessions = (panel: "start" | "sessions") =>
+    navigate(psychotherapySessionPath(kind, patientId), { state: { from, panel } });
   // The open session's number, for the breadcrumb (reported once the note loads).
   const [sessionNumber, setSessionNumber] = useState<number | null>(null);
 
@@ -48,7 +52,7 @@ export function PsychotherapySessionPage({ kind = "individual" }: { kind?: Psych
             noteId
               ? {
                   label: banner ? banner.name.trim() || "Temporary client (unnamed)" : "Client",
-                  to: psychotherapySessionPath(kind, patientId),
+                  onClick: () => backToSessions("sessions"),
                 }
               : { label: banner ? banner.name.trim() || "Temporary client (unnamed)" : "Session" },
             ...(noteId ? [{ label: sessionNumber ? `Session ${sessionNumber}` : "Session" }] : []),
@@ -69,9 +73,8 @@ export function PsychotherapySessionPage({ kind = "individual" }: { kind?: Psych
             key={noteId}
             patientId={patientId}
             noteId={noteId}
-            backLabel="Sessions"
             onLoaded={setSessionNumber}
-            onClose={() => navigate(psychotherapySessionPath(kind, patientId))}
+            onClose={backToSessions}
           />
         ) : (
           <PsychotherapyRecord
@@ -80,7 +83,6 @@ export function PsychotherapySessionPage({ kind = "individual" }: { kind?: Psych
             patientId={patientId}
             kind={kind}
             initialEpisodeId={episodeId}
-            backLabel={backLabel}
             onClose={close}
           />
         )}
@@ -94,14 +96,12 @@ export function PsychotherapySessionPage({ kind = "individual" }: { kind?: Psych
 function SavedNote({
   patientId,
   noteId,
-  backLabel,
   onClose,
   onLoaded,
 }: {
   patientId: string;
   noteId: string;
-  backLabel: string;
-  onClose: () => void;
+  onClose: (panel: "start" | "sessions") => void;
   onLoaded: (sessionNumber: number | null) => void;
 }) {
   const { accessToken } = useAuth();
@@ -131,8 +131,8 @@ function SavedNote({
           noteId={noteId}
           initialNote={note}
           sessionNumber={note.session_number ?? 1}
-          backLabel={backLabel}
-          onBack={onClose}
+          backLabel="Sessions"
+          onBack={() => onClose("sessions")}
           onOpenNote={() => setFull(true)}
         />
       </div>
@@ -144,8 +144,8 @@ function SavedNote({
       inline
       patientId={patientId}
       noteId={noteId}
-      backLabel={backLabel}
-      onClose={full ? () => setFull(false) : onClose}
+      backLabel={full ? "Summary" : "Prepare session"}
+      onClose={full ? () => setFull(false) : () => onClose("start")}
     />
   );
 }

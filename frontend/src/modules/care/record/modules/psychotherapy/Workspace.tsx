@@ -69,6 +69,7 @@ import { SafetyModal } from "./SafetyModal";
 import { SelfAssessmentPage, SelfAssessmentPrompt, SupervisionRequestPage } from "./SelfAssessment";
 import { safetyFromSpeech, speak, stopSpeaking, synthesisAvailable, useDictation } from "./speech";
 import { ExampleThread, Thread, type Ack } from "./Thread";
+import { sessionFacts } from "../../interventions/sessionFacts";
 
 // Psychotherapy session workspace — the chat layout from the client's mockup:
 // icon rail | guided conversation | therapy note. Every rule (detection, goal
@@ -1001,7 +1002,8 @@ function WorkspaceBody({
 
   async function beginSession() {
     if (note.session.session_type !== "FAMILY") {
-      begin();
+      // The session's length is taken from here to the safety question.
+      if (begin()) void save({ begin_session: true });
       return;
     }
     const start = new Date(startAtText);
@@ -1014,7 +1016,7 @@ function WorkspaceBody({
       return;
     }
     setDateError("");
-    if (!(await save({ session_date: startAtText }))) return;
+    if (!(await save({ session_date: startAtText, begin_session: true }))) return;
     setDateText(ddmmyyyy(start.toISOString()));
     setBegun(true);
     setStep(0);
@@ -1902,6 +1904,24 @@ function WorkspaceBody({
       {!(wide && panel === "expanded") && (
         <section className="flex min-w-0 flex-1 flex-col" aria-label="Session">
           {header}
+          {view === "chat" && (
+            // The session's own focus, always in sight while it is written.
+            <dl className="grid gap-x-3 gap-y-0.5 border-b border-surface-border px-4 pb-2 text-[12.5px] sm:grid-cols-[auto_1fr] sm:px-5">
+              {sessionFacts(note.session)
+                .slice(3)
+                .map((fact) => (
+                  <div key={fact.label} className="contents">
+                    <dt className="text-ink-500">{fact.label}</dt>
+                    <dd
+                      title={fact.value}
+                      className={`line-clamp-2 whitespace-pre-line ${fact.value === "Not recorded" ? "text-ink-400" : "text-ink-900"}`}
+                    >
+                      {fact.value}
+                    </dd>
+                  </div>
+                ))}
+            </dl>
+          )}
           {error && (
             <div className="px-4 pt-2">
               <ErrorNote>{error}</ErrorNote>
