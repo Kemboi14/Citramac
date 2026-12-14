@@ -15,6 +15,8 @@ import {
   type PsyNoteSummary,
 } from "../../../../lib/psychotherapyNoteApi";
 import { PsySessionSummary } from "./PsySessionSummary";
+import { FamilyAttendancePicker, attendanceReady } from "./FamilyAttendance";
+import type { FamilyAttendance } from "../../../../lib/psychotherapyNoteApi";
 import { psychotherapyNotePath } from "../../shared/recordRoutes";
 import { errorText } from "../../triage/helpers";
 import { BTN, BTN_GHOST, BTN_SM, INPUT } from "../../shared/styles";
@@ -23,7 +25,6 @@ import { PsychotherapyWorkspace } from "../modules/psychotherapy/Workspace";
 import { PsychotherapyPlanCard } from "../modules/psychotherapy/NotePanel";
 import { AutoResizeTextarea } from "../../shared/AutoResizeTextarea";
 import { useModule } from "../modules/useModule";
-import { useValueSets } from "../../shared/useValueSets";
 import { formatDateTime } from "../../shared/format";
 import type { PsychotherapyKind } from "../../shared/recordRoutes";
 
@@ -77,9 +78,19 @@ export function PsychotherapyRecord({
   } | null;
   const carry = routeState?.from ? { from: routeState.from } : undefined;
   const { data, error, act } = useModule<TherapyState>(patientId, getTherapy);
-  const ready = (data?.results ?? []).filter((e) => !e.ended && e.confidentiality_agreed);
+  // Only courses of this kind: a family session never counts against an
+  // individual course, nor the reverse.
+  const courseType = kind === "family" ? "FAMILY" : "INDIVIDUAL";
+  const courses = (data?.results ?? []).filter((e) => e.modality === courseType);
+  const ready = courses.filter((e) => !e.ended && e.confidentiality_agreed);
   const [chosen, setChosen] = useState<string | null>(initialEpisodeId ?? null);
   const [launched, setLaunched] = useState(false);
+  // Family sessions: who is attending, settled here before the session begins.
+  const [attendance, setAttendance] = useState<FamilyAttendance>({
+    clinician_ids: [],
+    family_ids: [],
+    none_present: false,
+  });
   const [scheduleMode, setScheduleMode] = useState(false);
   const [panel, setPanel] = useState<"start" | "sessions">(routeState?.panel ?? "start");
   const [notes, setNotes] = useState<PsyNoteSummary[] | null>(null);
@@ -109,12 +120,11 @@ export function PsychotherapyRecord({
   }, [openDraft]);
   const episodeId = chosen ?? (ready.length === 1 ? ready[0].id : null);
   // First session only: the course of therapy is set up here, in two answers.
-  // The approach is a coded, required field and no note may be written until
-  // the limits of confidentiality are agreed — both stay, nothing else is asked.
-  const vs = useValueSets();
-  const pending = (data?.results ?? []).find((e) => !e.ended && !e.confidentiality_agreed);
+  // The course type comes from where therapy is delivered (individual or
+  // family), never chosen; no note may be written until the limits of
+  // confidentiality are agreed.
+  const pending = courses.find((e) => !e.ended && !e.confidentiality_agreed);
   const needsSetup = !episodeId && ready.length === 0;
-  const [approach, setApproach] = useState(kind === "family" ? "FAMILY" : "");
   const [agreed, setAgreed] = useState(false);
   const [planned, setPlanned] = useState("");
   // The care-plan action this course delivers; its session count is the one number.
@@ -127,7 +137,7 @@ export function PsychotherapyRecord({
   const plannedValue = plannedTouched ? planned : planPlanned ? String(planPlanned) : planned;
   const [setupBusy, setSetupBusy] = useState(false);
   const [setupError, setSetupError] = useState<string | null>(null);
-  const canBegin = !needsSetup || (agreed && (Boolean(pending) || Boolean(approach)));
+  const canBegin = !needsSetup || agreed;
   const begin = async () => {
     if (!needsSetup) return setLaunched(true);
     if (!accessToken || !canBegin) return;
@@ -138,7 +148,7 @@ export function PsychotherapyRecord({
         pending?.id ??
         (
           (await startTherapy(accessToken, patientId, {
-            modality: approach,
+            modality: kind === "family" ? "FAMILY" : "INDIVIDUAL",
             planned_sessions: plannedValue ? Number(plannedValue) : null,
             ...(planAction ? { activity: planAction.id } : {}),
           })) as { id: string }
@@ -234,6 +244,7 @@ export function PsychotherapyRecord({
         sessionType={copy.type}
         sessionObjective={sessionObjective}
         primaryGoal={primaryGoal}
+        attendance={kind === "family" ? attendance : undefined}
         // Back returns to Prepare session, refilled from the saved draft.
         onClose={() => {
           setLaunched(false);
@@ -405,23 +416,6 @@ export function PsychotherapyRecord({
             <div className="mt-3 grid gap-3 sm:grid-cols-2">
               {!pending && (
                 <label className="block text-[13px] font-medium text-ink-700">
-                  Therapy approach *
-                  <select
-                    className={`${INPUT} mt-1.5`}
-                    value={approach}
-                    onChange={(e) => setApproach(e.target.value)}
-                  >
-                    <option value="">Choose…</option>
-                    {vs.options("therapy-modality").map((o) => (
-                      <option key={o.code} value={o.code}>
-                        {o.display}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-              )}
-              {!pending && (
-                <label className="block text-[13px] font-medium text-ink-700">
                   Number of sessions
                   <input
                     className={`${INPUT} mt-1.5`}
@@ -458,6 +452,13 @@ export function PsychotherapyRecord({
             </div>
             <ErrorNote>{setupError}</ErrorNote>
           </section>
+        )}
+        {kind === "family" && !draft && (
+          <FamilyAttendancePicker
+            patientId={patientId}
+            value={attendance}
+            onChange={setAttendance}
+          />
         )}
         <div className="grid gap-4 lg:grid-cols-2">
           <label className="block text-[13px] font-medium text-ink-700">
@@ -514,7 +515,14 @@ export function PsychotherapyRecord({
             <button
               type="button"
               className={`${BTN} ${BTN_SM}`}
-              disabled={!canBegin || setupBusy}
+              disabled={
+                !canBegin || setupBusy || (kind === "family" && !attendanceReady(attendance))
+              }
+              title={
+                kind === "family" && !attendanceReady(attendance)
+                  ? "Choose who is attending first."
+                  : undefined
+              }
               onClick={() => void begin()}
             >
               {setupBusy ? "Starting…" : copy.start}
@@ -561,8 +569,7 @@ export function PsychotherapyRecord({
               className={`${BTN_GHOST} ${BTN_SM}`}
               onClick={() => setChosen(e.id)}
             >
-              {e.modality}
-              {e.activity_title ? ` · ${e.activity_title}` : ""}
+              {e.activity_title || `Course · ${e.sessions.length} sessions recorded`}
             </button>
           ))}
         </div>

@@ -18,7 +18,7 @@ class TherapyTests(RecordsTestCase):
         self.make_therapist()
 
     def start(self, **over):
-        return self.post("care-client-therapy", {"modality": "CBT", "planned_sessions": 8, **over})
+        return self.post("care-client-therapy", {"planned_sessions": 8, **over})
 
     def test_notes_are_blocked_until_confidentiality_limits_are_agreed(self):
         eid = self.start().data["id"]

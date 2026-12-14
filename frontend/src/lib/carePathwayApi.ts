@@ -868,6 +868,8 @@ export interface PsychotherapyPlanSchedule {
     activities: PsychotherapyScheduleActivity[];
   } | null;
   scheduled_sessions: PsychotherapyScheduledSession[];
+  /** The next session the care plan calls for, when none is booked. */
+  suggested_next: { scheduled_for: string; care_plan_activity_id: string; reason: string } | null;
 }
 
 export function getPsychotherapyPlanSchedule(accessToken: string, patientId: string) {
@@ -3621,7 +3623,8 @@ export interface TherapySessionRow {
 }
 export interface TherapyEpisodeRow {
   id: string;
-  modality: string;
+  /** Course type, set by where therapy is delivered: INDIVIDUAL or FAMILY. */
+  modality: "INDIVIDUAL" | "FAMILY";
   planned_sessions: number | null;
   frequency: string;
   trauma_phase: number | null;

@@ -1345,6 +1345,57 @@ class PsychiatryPlanScheduleView(APIView):
 PSYCHOTHERAPY_APPOINTMENT_TYPES = ("Individual psychotherapy", "Family psychotherapy")
 
 
+# Days between sessions for a care-plan frequency; others give no suggestion.
+FREQUENCY_DAYS = {"DAILY": 1, "SEVERAL_WEEKLY": 3, "WEEKLY": 7, "FORTNIGHTLY": 14, "MONTHLY": 28}
+
+
+def _suggested_next(patient, activities, sessions):
+    """When no session is booked, the next one the care plan calls for: the
+    therapy action's frequency counted from the last session, at the same time
+    of day. None when something is booked, the course is complete, or the plan
+    sets no regular frequency."""
+    from datetime import timedelta
+
+    from apps.mhp_program.models import PsychotherapySession
+
+    if sessions.exists():
+        return None
+    activity = next(
+        (
+            a
+            for a in activities
+            if a.action_key in ("therapy", "family")
+            and a.status != "COMPLETED"
+            and a.frequency in FREQUENCY_DAYS
+        ),
+        None,
+    )
+    if activity is None:
+        return None
+    done = PsychotherapySession.objects.filter(
+        patient=patient, extra__activity=str(activity.pk)
+    ).exclude(psy_note__status="DRAFT")
+    if activity.planned_sessions and done.count() >= activity.planned_sessions:
+        return None
+    last = done.order_by("-session_date").values_list("session_date", flat=True).first()
+    now = timezone.now()
+    at = (last or now) + timedelta(days=FREQUENCY_DAYS[activity.frequency])
+    while at < now:
+        at += timedelta(days=FREQUENCY_DAYS[activity.frequency])
+    labels = services.concept_labels()
+    return {
+        "scheduled_for": _iso(at.replace(second=0, microsecond=0)),
+        "care_plan_activity_id": str(activity.pk),
+        "reason": labels.get(("care-plan-frequency", activity.frequency), activity.frequency)
+        + " in the care plan"
+        + (
+            f" · session {done.count() + 1} of {activity.planned_sessions}"
+            if activity.planned_sessions
+            else ""
+        ),
+    }
+
+
 def _psychotherapy_plan_schedule(patient, plan, episode=None):
     from django.db.models import Q
 
@@ -1377,11 +1428,23 @@ def _psychotherapy_plan_schedule(patient, plan, episode=None):
         .select_related("care_plan_activity", "provider")
         .order_by("scheduled_for")
     )
+    # The plan's live goals are the goal rows; the free-text field is the
+    # pre-structured plan's and only stands in when there are none.
+    goal_rows = (
+        list(
+            plan.goal_rows.filter(ended_at__isnull=True)
+            .order_by("created_at")
+            .values_list("description", flat=True)
+        )
+        if plan
+        else []
+    )
     return {
+        "suggested_next": _suggested_next(patient, activities, sessions),
         "plan": (
             {
                 "id": str(plan.pk),
-                "goals": plan.goals,
+                "goals": "\n".join(goal_rows) or plan.goals,
                 "confirmed": plan.versions.exists(),
                 "activities": [
                     {

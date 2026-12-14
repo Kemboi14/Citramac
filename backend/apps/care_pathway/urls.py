@@ -556,6 +556,16 @@ urlpatterns = [
         name="care-psy-model",
     ),
     path(
+        "care/clients/<uuid:patient_id>/family-attendance/",
+        psyview.ClientFamilyAttendanceView.as_view(),
+        name="care-client-family-attendance",
+    ),
+    path(
+        "care/clients/<uuid:patient_id>/family-members/",
+        psyview.ClientFamilyMemberView.as_view(),
+        name="care-client-family-members",
+    ),
+    path(
         "care/clients/<uuid:patient_id>/psychotherapy-notes/",
         psyview.ClientPsyNotesView.as_view(),
         name="care-client-psy-notes",

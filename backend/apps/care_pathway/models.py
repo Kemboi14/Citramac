@@ -2107,7 +2107,7 @@ class TherapyEpisode(TenantScopedModel):
         related_name="+",
         editable=False,
     )
-    modality = models.CharField(max_length=60)  # served value set "therapy-modality"
+    modality = models.CharField(max_length=60)  # therapy.COURSE_TYPES: INDIVIDUAL or FAMILY
     planned_sessions = models.PositiveSmallIntegerField(null=True, blank=True)
     frequency = models.CharField(max_length=60, blank=True)
     trauma_phase = models.PositiveSmallIntegerField(null=True, blank=True)

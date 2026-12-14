@@ -21,7 +21,6 @@ from . import episode_scope, instruments, intake, tools
 from .models import (
     CarePlanActivity,
     CarePlanGoal,
-    LocalConcept,
     OutcomeScore,
     TherapyEpisode,
 )
@@ -84,6 +83,12 @@ def link_options(patient):
         }
         for a in rows
     ]
+
+
+# The course type, set by where therapy is delivered (individual or family
+# psychotherapy) — never chosen. The therapeutic models used in a session are
+# recognised from the notes and confirmed by the clinician.
+COURSE_TYPES = {"INDIVIDUAL": "Individual psychotherapy", "FAMILY": "Family therapy"}
 
 
 def plan_action_for(patient, modality):
@@ -228,13 +233,15 @@ def overview(patient, user):
 @transaction.atomic
 def start_therapy(patient, user, data):
     require_deliver(user)
-    modality = data.get("modality")
-    if not LocalConcept.objects.filter(valueset_id="therapy-modality", code=modality).exists():
-        raise ValidationError({"modality": "Choose the therapy modality."})
+    modality = data.get("modality") or "INDIVIDUAL"
+    if modality not in COURSE_TYPES:
+        raise ValidationError({"modality": "A course of therapy is individual or family."})
     phase = data.get("trauma_phase")
     if phase not in (None, "", 1, 2, 3):
         raise ValidationError({"trauma_phase": "Trauma-therapy phase is 1, 2 or 3."})
     activity = _activity(patient, data.get("activity")) or plan_action_for(patient, modality)
+    if activity is not None and activity.action_key == "family":
+        modality = "FAMILY"
     planned = _clean_planned(data.get("planned_sessions"))
     if activity is not None:
         if planned is None:
