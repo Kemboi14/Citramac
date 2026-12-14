@@ -29,7 +29,9 @@ never psychotherapy/process notes or trauma history as attachments.
 """
 
 import json
+from contextlib import contextmanager
 
+from django.core.cache import cache
 from django.db import transaction
 from django.utils import timezone
 
@@ -576,6 +578,25 @@ def close_visit(visit, user, reason_type, reason_text):
 
 # ── Billing the visit ──
 
+# Longer than the slowest HIE round trip (sync + dispatch) so the lock never
+# lapses mid-send.
+SEND_LOCK_SECONDS = 600
+
+
+@contextmanager
+def sending(claim, error=ShaError):
+    """One push to the HIE per claim at a time — submit, sync, resubmit and line
+    removal run outside any transaction, so a row lock can't stop a second click
+    posting the same lines twice. A shared (Redis) lock does; it expires on its
+    own if a worker dies."""
+    key = f"sha-claim-submit:{claim.pk}"
+    if not cache.add(key, 1, timeout=SEND_LOCK_SECONDS):
+        raise error("This claim is already being sent to SHA. Wait for that to finish.", "gateway")
+    try:
+        yield
+    finally:
+        cache.delete(key)
+
 
 def attach_visit(claim, visit, user):
     if claim.payer != "SHA":
@@ -628,16 +649,19 @@ def _visit_window(visit):
     return timezone.localdate(visit.opened_at or visit.created_at)
 
 
-def visit_diagnosis_codes(claim, visit):
+def visit_diagnosis_codes(claim, visit, any_status=False):
     """ICD-11 codes for THIS visit only — the diagnoses on its episode's encounters
     (or, for a visit with no episode, encounters opened since it opened). Never
-    every diagnosis the client has had: SHA is told what this claim is for."""
+    every diagnosis the client has had: SHA is told what this claim is for.
+    `any_status`: also a diagnosis since resolved or made historical — still true
+    of the visit, so it is never taken back off a claim for that."""
     from apps.clinical_encounter.models import DiagnosisCode
 
+    rows = DiagnosisCode.objects.filter(encounter__patient=claim.patient)
+    if not any_status:
+        rows = rows.filter(status="ACTIVE")
     rows = (
-        DiagnosisCode.objects.filter(encounter__patient=claim.patient, status="ACTIVE").exclude(
-            verification_status__in=DiagnosisCode.NOT_ASSERTED
-        )
+        rows.exclude(verification_status__in=DiagnosisCode.NOT_ASSERTED)
         # A code flagged for re-coding means something other than what was recorded.
         .filter(code_review_reason="")
     )
@@ -711,19 +735,22 @@ def sync_claim(claim, user):
                 **practitioner,
             },
         )
-        line.sha_line_guid = str((body or {}).get("id") or "")[:64] or "added"
+        line.sha_line_guid = str((body or {}).get("id") or "")[:64] or UNKNOWN_HIE_ID
         line.save(update_fields=["sha_line_guid", "updated_at"])
         sent["lines"] += 1
 
-    codes = visit_diagnosis_codes(claim, visit)
     already = set(claim.sha_diagnoses or [])
-    disclosed = []
-    for icd in codes:
-        if icd in already:
-            continue
+
+    def record_diagnoses():
+        claim.sha_diagnoses = sorted(already)
+        claim.save(update_fields=["sha_diagnoses", "updated_at"])
+
+    # A diagnosis since entered in error, ruled out or flagged for re-coding is
+    # taken off the HIE claim: SHA must not be paid on what the record withdrew.
+    for icd in sorted(already - set(visit_diagnosis_codes(claim, visit, any_status=True))):
         for intervention in visit.intervention_codes:
             _call(
-                "POST",
+                "PATCH",
                 "/claims/diagnoses",
                 transaction_type="E_CLAIM",
                 branch=branch,
@@ -732,15 +759,39 @@ def sync_claim(claim, user):
                     "consent_token": visit.consent_token,
                     "icd_code": icd,
                     "intervention_code": intervention,
-                    **practitioner,
                 },
             )
+        already.discard(icd)
+        record_diagnoses()
+        sent["diagnoses_removed"] = sent.get("diagnoses_removed", 0) + 1
+
+    for icd in visit_diagnosis_codes(claim, visit):
+        if icd in already:
+            continue
+        posted = False
+        try:
+            for intervention in visit.intervention_codes:
+                _call(
+                    "POST",
+                    "/claims/diagnoses",
+                    transaction_type="E_CLAIM",
+                    branch=branch,
+                    organization_id=org,
+                    json_body={
+                        "consent_token": visit.consent_token,
+                        "icd_code": icd,
+                        "intervention_code": intervention,
+                        **practitioner,
+                    },
+                )
+                posted = True
+        finally:
+            # Audited as soon as SHA holds it, even when a later call fails.
+            if posted:
+                _audit_diagnosis_disclosure(claim, visit, [icd], "/claims/diagnoses")
         already.add(icd)
-        disclosed.append(icd)
+        record_diagnoses()
         sent["diagnoses"] += 1
-    _audit_diagnosis_disclosure(claim, visit, disclosed, "/claims/diagnoses")
-    claim.sha_diagnoses = sorted(already)
-    claim.save(update_fields=["sha_diagnoses", "updated_at"])
 
     for attachment in claim.attachments.filter(sha_attachment_id="").select_related("file"):
         if attachment.category in ATTACHMENT_EXCLUDED_CATEGORIES:
@@ -765,14 +816,50 @@ def sync_claim(claim, user):
             },
             files={"file_blob": (attachment.file.file.name.rsplit("/", 1)[-1], content)},
         )
-        attachment.sha_attachment_id = str((body or {}).get("id") or "")[:64] or "added"
+        attachment.sha_attachment_id = str((body or {}).get("id") or "")[:64] or UNKNOWN_HIE_ID
         attachment.save(update_fields=["sha_attachment_id", "updated_at"])
         sent["attachments"] += 1
     return sent
 
 
+# Recorded when the HIE accepted an item but its response carried no id.
+UNKNOWN_HIE_ID = "added"
+
+
+def remove_line(claim, line):
+    """Take a line off the HIE claim (PATCH /claims/lines) before it leaves ours,
+    so SHA is never billed for a service the claim no longer carries."""
+    visit = claim.sha_visit
+    if visit is None or visit.status != ShaVisit.STATUS_OPEN:
+        raise ShaError(
+            "This line is already on SHA's claim and the visit is no longer open — it can't be "
+            "removed here.",
+            field="lines",
+        )
+    if line.sha_line_guid == UNKNOWN_HIE_ID:
+        raise ShaError(
+            f"SHA accepted {line.service_name} without returning its line id, so it can't be "
+            "removed from here. Close the SHA visit and bill against a new one.",
+            field="lines",
+        )
+    _call(
+        "PATCH",
+        "/claims/lines",
+        transaction_type="E_CLAIM",
+        branch=visit.branch,
+        organization_id=claim.organization_id,
+        json_body={"consent_token": visit.consent_token, "line_guid": line.sha_line_guid},
+    )
+
+
 def remove_attachment(claim, attachment):
     visit = claim.sha_visit
+    if attachment.sha_attachment_id == UNKNOWN_HIE_ID:
+        raise ShaError(
+            "SHA accepted this document without returning its id, so it can't be removed from "
+            "here.",
+            field="file",
+        )
     _call(
         "PATCH",
         "/claims/attachments",
@@ -954,12 +1041,23 @@ def apply_payer_state(claim, state, user=None, note=""):
     target = PAYER_STATE_TO_STATUS.get(state)
     if target and target != claim.status and claim.status != "DRAFT":
         claim.status = target
-        if target == "REJECTED":
-            claim.approved_amount = 0
-        if target in InsuranceClaim.ADJUDICATED_STATUSES:
-            claim.adjudicated_at = timezone.now()
+        # SHA's amount fields are undocumented (VERIFY: proposedValue*), so an SHA
+        # approval is of the claimed amount (None). A rejection is 0 only while it
+        # stands: appealed or sent back, the claim is owed again, not by the client.
+        claim.approved_amount = 0 if target == "REJECTED" else None
+        claim.adjudicated_at = (
+            timezone.now() if target in InsuranceClaim.ADJUDICATED_STATUSES else None
+        )
         _claim_history(claim, target, user, f"SHA: {state}" + (f" — {note}" if note else ""))
-        claim.save()
+        claim.save(
+            update_fields=[
+                "status",
+                "approved_amount",
+                "adjudicated_at",
+                "status_history",
+                "updated_at",
+            ]
+        )
         changed = True
     return changed
 

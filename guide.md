@@ -3111,3 +3111,56 @@ and `/root/app.citramac.com.conf.bak-media-20261210`). Demo had 5 client attachm
 documents and 1 ODPC evidence file reachable that way; live had only platform branding.
 
 FHIR: unchanged. Reversibility: cheap. No migration and no record changes.
+
+### 2026-12-14 — DHA gap register: API throttling, script CSP, start/stop events, export counts
+
+From the gap register's open items that need no owner decision. Status per gap:
+`docs/security/DHA_GAP_TRACKER.md`.
+
+1. **G19.** Every API view is throttled by default (600/min per user, 120/min per address before
+   sign-in; `THROTTLE_USER`, `THROTTLE_ANON`). DRF throttles now key on the address our own
+   proxies saw (`NUM_PROXIES` = `TRUSTED_PROXY_COUNT`): unset, they keyed on the client-chosen
+   `X-Forwarded-For`, so the HIE callback limit could be dodged. Test settings raise both rates.
+2. **G20.** No inline script except on the Django Admin and the Swagger UI.
+3. **G31.** `backend/gunicorn.conf.py` writes `SYSTEM_START` / `SYSTEM_STOP` (`sysadmin_audit 0015`).
+4. **G33.** Every CSV / Excel download is an `EXPORT` row with its row count per sheet; the client
+   billing CSV records its row count.
+
+Not clinical data capture; no FHIR change. Reversibility: cheap. One choices-only migration.
+
+### 2026-12-14 (cont.) — SHA e-claims: what SHA holds follows the claim and the record
+
+From a review of `insurance_claims` ("do e-claims better"). Each item fixes existing behaviour.
+
+1. **A line removed from a claim is removed from SHA's claim first** (`PATCH /claims/lines`, published
+   in `eclaims.openapi.json`). Before, a submission that failed after pushing lines (e.g. a wrong
+   discharge OTP) left them on SHA's claim, and removing one here billed SHA for it anyway. SHA's
+   refusal (a per-diem line, a closed visit) keeps the line and says why. A line SHA accepted without
+   returning its id can't be removed from here.
+2. **A withdrawn diagnosis is taken off SHA's claim** (`PATCH /claims/diagnoses`) on the next sync:
+   entered in error, ruled out or flagged for re-coding. A diagnosis later resolved or made historical
+   stays: it was true of the visit.
+3. **Each diagnosis is recorded and audited as SHA accepts it.** Before, a failure part-way lost the
+   record of those already sent (a retry sent them again) and their `HIE_DISCLOSURE` entry.
+4. **One send at a time per claim.** Sync, resubmit and line removal take the same lock as submit
+   (`sha_claims.sending`), so they can't post the same lines twice.
+5. **Diagnosis check and snapshot follow the SHA visit.** The finance checklist needs a coded
+   diagnosis from this visit (the only ones sent); `diagnoses_snapshot` lists what SHA was sent.
+6. **A rejection taken back is owed by SHA again.** SHA REJECTED set the approved amount to 0, and an
+   appeal or approval afterwards kept it: the client was billed for everything and SHA's remittance
+   refused. Leaving REJECTED clears it (SHA's amount fields are undocumented, VERIFY `proposedValue*`,
+   so an SHA approval is of the claimed amount), and `adjudicated_at` clears when the claim is back
+   with the payer.
+7. **Remittances** carry the facility's date (UTC's was a day behind before 03:00), and the same
+   payer reference can't be posted twice on one claim.
+
+8. **A rejected SHA claim keeps its charges** (owner: "fix all", 2026-12-14). SHA can approve it on
+   appeal, so they are not put on a second claim; meanwhile they are the client's to pay, as for any
+   rejection. Other payers' rejections still release their charges. **Owner to confirm.** Not
+   handled: a client who pays after the rejection and an approval on appeal leaves a credit that
+   finance refunds by hand.
+9. **Locks.** Recording a payer's decision and a pre-authorisation decision lock the row (two clerks
+   both recorded one); a pre-authorisation request locks its line, and for SHA takes the send lock
+   (a double click raised two preauths at SHA), as does removing a document from SHA's claim.
+
+Not clinical data capture; no FHIR change. Reversibility: cheap. No migration, no record changes.
