@@ -722,7 +722,7 @@ class TherapyV4Tests(ModulesTestCase):
             auth or self.auth,
             "care-client-therapy",
             {
-                "modality": "TF_CBT",
+                "modality": "INDIVIDUAL",
                 "planned_sessions": 8,
                 "frequency": "Weekly",
                 "trauma_phase": 1,
@@ -828,7 +828,7 @@ class TherapyPlannedSessionsSyncTests(ModulesTestCase):
             )
 
     def start(self, **over):
-        return self.as_(self.auth, "care-client-therapy", {"modality": "CBT", **over})
+        return self.as_(self.auth, "care-client-therapy", {**over})
 
     def refresh(self):
         with platform_admin_context():
@@ -847,6 +847,30 @@ class TherapyPlannedSessionsSyncTests(ModulesTestCase):
             if o["id"] == str(self.activity.pk)
         )
         self.assertEqual(option["planned_sessions"], 8)
+
+    def test_the_course_type_is_set_by_where_therapy_is_delivered(self):
+        self.assertEqual(self.start(modality="CBT").status_code, 400)
+        self.assertEqual(self.start().status_code, 201)
+        with platform_admin_context():
+            self.activity.action_key = "family"
+            self.activity.save(update_fields=["action_key"])
+        self.assertEqual(self.start(activity=str(self.activity.pk)).status_code, 201)
+        types = sorted(e["modality"] for e in self.get("care-client-therapy").data["results"])
+        self.assertEqual(types, ["FAMILY", "INDIVIDUAL"])
+
+    def test_the_next_session_is_suggested_from_the_plan_frequency(self):
+        with platform_admin_context():
+            self.activity.frequency = "WEEKLY"
+            self.activity.save(update_fields=["frequency"])
+        data = self.get("care-psychotherapy-schedule").data
+        suggested = data["suggested_next"]
+        self.assertEqual(suggested["care_plan_activity_id"], str(self.activity.pk))
+        self.assertIn("Weekly", suggested["reason"])
+        self.assertIn("session 1 of 8", suggested["reason"])
+        with platform_admin_context():
+            self.activity.frequency = "AS_NEEDED"
+            self.activity.save(update_fields=["frequency"])
+        self.assertIsNone(self.get("care-psychotherapy-schedule").data["suggested_next"])
 
     def test_the_actions_open_care_plan_goals_are_served_for_a_new_session(self):
         from .models import CarePlanGoal

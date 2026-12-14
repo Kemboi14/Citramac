@@ -28,16 +28,23 @@ class PsyNoteTestCase(RecordsTestCase):
     def setUp(self):
         super().setUp()
         self.make_therapist()
-        eid = self.post("care-client-therapy", {"modality": "CBT", "planned_sessions": 8}).data[
-            "id"
-        ]
+        eid = self.post("care-client-therapy", {"planned_sessions": 8}).data["id"]
         self.post("care-therapy-confidentiality", {}, eid)
         self.eid = eid
+
+    def family_course(self):
+        if not getattr(self, "family_eid", None):
+            eid = self.post("care-client-therapy", {"modality": "FAMILY"}).data["id"]
+            self.post("care-therapy-confidentiality", {}, eid)
+            self.family_eid = eid
+        return self.family_eid
 
     def start(self, auth=None, session_type=None):
         body = {"episode": self.eid}
         if session_type:
             body["session_type"] = session_type
+        if session_type == "FAMILY":
+            body["episode"] = self.family_course()
         return self.client.post(
             reverse("care-client-psy-notes", args=[self.pid]),
             body,
@@ -85,7 +92,7 @@ class DraftAndResumeTests(PsyNoteTestCase):
                 Role.objects.get(name="Clinical Psychologist/Therapist", organization=None)
             )
             self.nurse.roles.add(Role.objects.get(name="Nurse", organization=None))
-        self.assertEqual(self.post("care-client-therapy", {"modality": "CBT"}).status_code, 403)
+        self.assertEqual(self.post("care-client-therapy", {}).status_code, 403)
         self.assertEqual(self.start().status_code, 403)
         self.assertEqual(self.patch(nid, self.answers(q1="x")).status_code, 403)
 
@@ -149,6 +156,12 @@ class DraftAndResumeTests(PsyNoteTestCase):
         self.assertEqual(
             self.get("care-client-psy-notes").data["results"][0]["duration_minutes"], 45
         )
+
+    def test_a_course_note_keeps_the_courses_session_type(self):
+        nid = self.start().data["id"]
+        response = self.patch(nid, {"session_type": "FAMILY"})
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(self.patch(nid, {"session_type": "INDIVIDUAL"}).status_code, 200)
 
     def test_a_duration_entered_by_hand_is_never_replaced(self):
         nid = self.start().data["id"]
@@ -848,3 +861,59 @@ class TherapistSelfAssessmentTests(PsyNoteTestCase):
         self.assertEqual(record["supervision"]["request_status"], "COMPLETED")
         with platform_admin_context():
             self.assertEqual(SupervisionRequest.objects.filter(patient_id=self.pid).count(), 1)
+
+
+class FamilyAttendanceTests(PsyNoteTestCase):
+    """Who is attending a family session is settled in Prepare session: family
+    involvement consent recorded inline, family members added to the client's
+    contacts, and the choice saved as the note's attendee answers."""
+
+    def wording(self):
+        from .models import ConsentTemplate
+
+        with platform_admin_context():
+            ConsentTemplate.objects.create(
+                organization=self.org,
+                consent_type="DATA_SHARING_HIE",
+                version="facility-2026-12",
+                text="Facility wording.",
+            )
+
+    def options(self):
+        return self.get("care-client-family-attendance").data
+
+    def test_family_needs_consent_which_is_recorded_inline(self):
+        self.wording()
+        self.assertTrue(self.options()["family_consent_required"])
+        member = self.post("care-client-family-members", {"name": "Jane Njeri"})
+        self.assertEqual(member.status_code, 400)
+        self.assertEqual(
+            self.post("care-client-family-attendance", {"decision": "YES"}).status_code, 200
+        )
+        added = self.post(
+            "care-client-family-members", {"name": "Jane Njeri", "relationship": "Mother"}
+        )
+        self.assertEqual(added.status_code, 201, added.data)
+        options = self.options()
+        self.assertFalse(options["family_consent_required"])
+        self.assertEqual([m["name"] for m in options["family"]], ["Jane Njeri"])
+
+    def test_attendance_given_at_start_answers_the_attendee_questions(self):
+        self.wording()
+        self.post("care-client-family-attendance", {"decision": "YES"})
+        jane = self.post("care-client-family-members", {"name": "Jane Njeri"}).data["id"]
+        me = self.options()["clinicians"][0]["id"]
+        response = self.client.post(
+            reverse("care-client-psy-notes", args=[self.pid]),
+            {
+                "episode": self.family_course(),
+                "session_type": "FAMILY",
+                "attendance": {"clinician_ids": [me], "family_ids": [jane]},
+            },
+            format="json",
+            **self.auth,
+        )
+        self.assertEqual(response.status_code, 201, response.data)
+        answers = response.data["answers"]
+        self.assertEqual(answers["family_clinicians"]["participants"][0]["id"], me)
+        self.assertEqual(answers["family_present"]["text"], "Jane Njeri")

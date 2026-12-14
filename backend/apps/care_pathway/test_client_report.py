@@ -3,6 +3,7 @@ intake, and that confidential content follows the same rules as its own screen."
 
 import uuid
 
+from django.test import SimpleTestCase
 from django.urls import reverse
 
 from apps.accounts.models import User
@@ -99,7 +100,7 @@ class ClientReportTests(CarePathwayApiTestCase):
                 is_active=True,
             )
             course = TherapyEpisode.objects.create(
-                organization=self.org, patient_id=self.pid, modality="CBT"
+                organization=self.org, patient_id=self.pid, modality="INDIVIDUAL"
             )
             PsychotherapySession.objects.create(
                 organization=self.org,
@@ -114,6 +115,22 @@ class ClientReportTests(CarePathwayApiTestCase):
         [row] = response.data["results"][0]["sessions"]
         self.assertTrue(row["withheld"])
         self.assertNotIn(THERAPY_TEXT, str(response.data))
+
+    def test_a_recorded_episode_outcome_is_shown_with_its_time(self):
+        self.make_clinical()
+        recorded = self.client.post(
+            reverse("care-client-episode-outcome", args=[self.pid]),
+            {"outcome": "LOST", "reason": "No contact after three attempts"},
+            format="json",
+            **self.auth,
+        )
+        self.assertEqual(recorded.status_code, 201, recorded.data)
+        # The episode's own record as well as the whole-client report.
+        for report in (self.report(), self.report(episode=recorded.data["episode"])):
+            self.assertEqual(report.status_code, 200, report.data)
+            outcome = report.data["outcomes"]["episode_outcome"]
+            self.assertEqual(outcome["reason"], "No contact after three attempts")
+            self.assertTrue(outcome["recorded_on"])
 
     def test_print_preview_renders(self):
         self.make_clinical()
@@ -287,3 +304,15 @@ class RegistrationNewEpisodeTests(CarePathwayApiTestCase):
                 ).count(),
                 1,
             )
+
+
+class ReportDateFormatTests(SimpleTestCase):
+    def test_iso_text_and_datetimes_are_shown_the_same_way(self):
+        from datetime import UTC, datetime
+
+        from .client_report import _when
+
+        moment = datetime(2026, 12, 14, 9, 30, tzinfo=UTC)
+        self.assertEqual(_when(moment.isoformat()), _when(moment))
+        self.assertTrue(_when(moment))
+        self.assertEqual((_when(None), _when("")), ("", ""))

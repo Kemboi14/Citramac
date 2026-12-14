@@ -40,18 +40,6 @@ VALUESETS = {
             ("OTHER", "Other"),
         ],
     ),
-    "therapy-modality": (
-        "Therapy modality",
-        [
-            ("CBT", "Cognitive behavioural therapy"),
-            ("MI", "Motivational interviewing"),
-            ("TF_CBT", "Trauma-focused therapy"),
-            ("SUPPORTIVE", "Supportive counselling"),
-            ("FAMILY", "Family therapy"),
-            ("GROUP", "Group therapy"),
-            ("OTHER", "Other"),
-        ],
-    ),
     "oat-medicine": (
         "Opioid agonist medicine",
         [("METHADONE", "Methadone"), ("BUPRENORPHINE", "Buprenorphine"), ("OTHER", "Other")],
