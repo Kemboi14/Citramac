@@ -266,17 +266,23 @@ def checklist(claim):
     visit_codes = _sha_visit_codes(claim)
     if visit_codes is None:
         dx = _primary_diagnosis(patient)
-        dx_ok, dx_detail = dx is not None, (
-            f"ICD-11 {dx.icd11_code_id}"
-            if dx
-            else "None recorded — a clinician records it at intake"
+        dx_ok, dx_detail = (
+            dx is not None,
+            (
+                f"ICD-11 {dx.icd11_code_id}"
+                if dx
+                else "None recorded — a clinician records it at intake"
+            ),
         )
     else:
         # SHA is sent this visit's diagnoses only: one from another episode can't carry it.
-        dx_ok, dx_detail = bool(visit_codes), (
-            "ICD-11 " + ", ".join(visit_codes)
-            if visit_codes
-            else "None recorded in this SHA visit — a clinician codes it on the visit's episode"
+        dx_ok, dx_detail = (
+            bool(visit_codes),
+            (
+                "ICD-11 " + ", ".join(visit_codes)
+                if visit_codes
+                else "None recorded in this SHA visit — a clinician codes it on the visit's episode"
+            ),
         )
     held = [
         line.service_name
@@ -653,7 +659,11 @@ def request_preauth(user, claim, line, data=None):
 @transaction.atomic
 def _request_preauth(user, claim, line, data=None):
     _draft(claim)
-    line = ClaimLine.objects.select_for_update().select_related("pre_authorization").get(pk=line.pk)
+    line = (
+        ClaimLine.objects.select_for_update(of=("self",))
+        .select_related("pre_authorization")
+        .get(pk=line.pk)
+    )
     if is_sha(claim):
         data = data or {}
         if line.requires_preauth is not True:
