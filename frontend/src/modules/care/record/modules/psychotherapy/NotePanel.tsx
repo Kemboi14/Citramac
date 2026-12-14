@@ -1,5 +1,5 @@
 import { AutoResizeTextarea } from "../../../shared/AutoResizeTextarea";
-import { ChevronDown, ClipboardCheck, Copy, Pencil } from "lucide-react";
+import { CheckCircle2, ChevronDown, Circle, ClipboardCheck, Copy, Pencil } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useAuth } from "../../../../../auth/useAuth";
 import type { PsyConfig, PsyNote } from "../../../../../lib/psychotherapyNoteApi";
@@ -25,8 +25,7 @@ import {
 
 type Save = (body: Record<string, unknown>) => Promise<boolean>;
 
-const STATUS =
-  "whitespace-nowrap rounded-[5px] px-[7px] py-[3px] font-mono text-[10.5px] font-medium uppercase tracking-[.06em]";
+const STATUS = "whitespace-nowrap rounded-full px-2.5 py-0.5 text-[12px] font-medium";
 /** Section heading: small, quiet capitals; the content carries the weight. */
 const SEC_H = "text-[13.5px] font-semibold text-ink-900";
 const LINK = "text-[12px] text-ink-500 underline underline-offset-2 hover:text-ink-900";
@@ -51,9 +50,7 @@ function StatusPill({
       {family ? "Submitted" : "Signed"}
     </span>
   ) : (
-    <span className={`${STATUS} bg-priority-orange-tint text-priority-orange`}>
-      {family ? "Draft — submission required" : "Draft — review required"}
-    </span>
+    <span className={`${STATUS} bg-priority-orange-tint text-priority-orange`}>Draft</span>
   );
 }
 
@@ -282,13 +279,9 @@ function SessionInfo({ config, note, save }: { config: PsyConfig; note: PsyNote;
   const [editing, setEditing] = useState(false);
   const [form, setForm] = useState({
     when: toLocalInput(s.session_date),
-    duration: String(s.duration_minutes ?? ""),
     mode: s.attendance_mode,
-    type: s.session_type,
     location: s.location,
     session_objective: s.session_objective ?? "",
-    primary_goal: s.primary_goal ?? "",
-    secondary_goals: s.secondary_goals ?? "",
     goals: [s.primary_goal, s.secondary_goals].filter(Boolean).join("\n"),
   });
   const mode = config.attendance_modes.find((m) => m.code === s.attendance_mode)?.label;
@@ -297,14 +290,11 @@ function SessionInfo({ config, note, save }: { config: PsyConfig; note: PsyNote;
   async function submit() {
     const ok = await save({
       session_date: form.when,
-      duration_minutes: form.duration || null,
       attendance_mode: form.mode,
-      session_type: s.session_type === "FAMILY" ? s.session_type : form.type,
       location: form.location,
       session_objective: form.session_objective,
-      ...(s.session_type === "FAMILY"
-        ? { primary_goal: form.goals, secondary_goals: "" }
-        : { primary_goal: form.primary_goal, secondary_goals: form.secondary_goals }),
+      primary_goal: form.goals,
+      secondary_goals: "",
     });
     if (ok) setEditing(false);
   }
@@ -320,22 +310,11 @@ function SessionInfo({ config, note, save }: { config: PsyConfig; note: PsyNote;
           <span>· {type}</span>
           <span>· {note.author}</span>
           {s.location && <span>· {s.location}</span>}
-          {s.session_type !== "FAMILY" && s.session_objective && (
-            <span className="block">Objective: {s.session_objective}</span>
-          )}
-          {s.session_type === "FAMILY" ? (
-            [s.primary_goal, s.secondary_goals].filter(Boolean).length > 0 && (
-              <span className="block whitespace-pre-line">
-                Goals: {[s.primary_goal, s.secondary_goals].filter(Boolean).join("\n")}
-              </span>
-            )
-          ) : (
-            <>
-              {s.primary_goal && <span className="block">Primary goal: {s.primary_goal}</span>}
-              {s.secondary_goals && (
-                <span className="block">Secondary goals: {s.secondary_goals}</span>
-              )}
-            </>
+          {s.session_objective && <span className="block">Objective: {s.session_objective}</span>}
+          {[s.primary_goal, s.secondary_goals].filter(Boolean).length > 0 && (
+            <span className="block whitespace-pre-line">
+              Goals: {[s.primary_goal, s.secondary_goals].filter(Boolean).join("\n")}
+            </span>
           )}
         </div>
         {!locked && note.is_author && (
@@ -365,17 +344,6 @@ function SessionInfo({ config, note, save }: { config: PsyConfig; note: PsyNote;
         />
       </label>
       <label className="text-[12px]">
-        <span className={FIELD_LABEL}>Duration (minutes)</span>
-        <input
-          className={INPUT}
-          type="number"
-          min={1}
-          max={600}
-          value={form.duration}
-          onChange={(e) => setForm({ ...form, duration: e.target.value })}
-        />
-      </label>
-      <label className="text-[12px]">
         <span className={FIELD_LABEL}>Format</span>
         <select
           className={INPUT}
@@ -393,31 +361,6 @@ function SessionInfo({ config, note, save }: { config: PsyConfig; note: PsyNote;
         </select>
       </label>
       <label className="text-[12px]">
-        <span className={FIELD_LABEL}>Type</span>
-        {s.session_type === "FAMILY" ? (
-          <div className={INPUT}>Family</div>
-        ) : (
-          <select
-            className={INPUT}
-            value={form.type}
-            onChange={(e) => setForm({ ...form, type: e.target.value })}
-          >
-            {config.session_types.map((t) => (
-              <option key={t.code} value={t.code}>
-                {t.label}
-              </option>
-            ))}
-            <option value="GROUP" disabled>
-              Group psychotherapy — recorded in the group programme
-            </option>
-          </select>
-        )}
-      </label>
-      <label className="text-[12px]">
-        <span className={FIELD_LABEL}>Clinician</span>
-        <input className={INPUT} value={note.author} readOnly />
-      </label>
-      <label className="text-[12px]">
         <span className={FIELD_LABEL}>Location</span>
         <input
           className={INPUT}
@@ -425,52 +368,26 @@ function SessionInfo({ config, note, save }: { config: PsyConfig; note: PsyNote;
           onChange={(e) => setForm({ ...form, location: e.target.value })}
         />
       </label>
-      {s.session_type !== "FAMILY" && (
-        <label className="text-[12px] sm:col-span-2">
-          <span className={FIELD_LABEL}>Session objective</span>
-          <AutoResizeTextarea
-            className={INPUT}
-            rows={2}
-            value={form.session_objective}
-            onChange={(e) => setForm({ ...form, session_objective: e.target.value })}
-          />
-        </label>
-      )}
-      {s.session_type === "FAMILY" ? (
-        <label className="text-[12px] sm:col-span-2">
-          <span className={FIELD_LABEL}>Goals</span>
-          <AutoResizeTextarea
-            className={INPUT}
-            rows={3}
-            value={form.goals}
-            onChange={(e) => setForm({ ...form, goals: e.target.value })}
-          />
-        </label>
-      ) : (
-        <>
-          <label className="text-[12px] sm:col-span-2">
-            <span className={FIELD_LABEL}>Primary goal</span>
-            <AutoResizeTextarea
-              className={INPUT}
-              rows={2}
-              value={form.primary_goal}
-              onChange={(e) => setForm({ ...form, primary_goal: e.target.value })}
-            />
-          </label>
-          <label className="text-[12px] sm:col-span-2">
-            <span className={FIELD_LABEL}>Secondary goals</span>
-            <AutoResizeTextarea
-              className={INPUT}
-              rows={2}
-              value={form.secondary_goals}
-              onChange={(e) => setForm({ ...form, secondary_goals: e.target.value })}
-            />
-          </label>
-        </>
-      )}
+      <label className="text-[12px] sm:col-span-2">
+        <span className={FIELD_LABEL}>Session objective</span>
+        <AutoResizeTextarea
+          className={INPUT}
+          rows={2}
+          value={form.session_objective}
+          onChange={(e) => setForm({ ...form, session_objective: e.target.value })}
+        />
+      </label>
+      <label className="text-[12px] sm:col-span-2">
+        <span className={FIELD_LABEL}>Goals</span>
+        <AutoResizeTextarea
+          className={INPUT}
+          rows={3}
+          value={form.goals}
+          onChange={(e) => setForm({ ...form, goals: e.target.value })}
+        />
+      </label>
       <p className="text-[11px] text-ink-500 sm:col-span-2">
-        Encounter {s.encounter.slice(0, 8).toUpperCase()} · one note per client — couple and family
-        sessions are recorded for each person separately.
+        Duration is measured from Begin session to the safety question.
       </p>
       <div className="flex gap-2 sm:col-span-2">
         <button type="button" className={`${BTN} ${BTN_SM}`} onClick={() => void submit()}>
@@ -803,12 +720,20 @@ function SignFooter({
   sign: () => Promise<boolean>;
   busy: boolean;
 }) {
-  const [open, setOpen] = useState(true);
+  // The list stays folded (the bar shows progress); the attestation and Sign
+  // come forward once every check is met.
   const list = note.checklist;
   const ready = note.blockers.length === 0;
   const na = note.safety_answer === "NOT_ASSESSED";
+  // The attestation is the checkbox below, so it is not listed twice.
+  const items = (list?.items ?? []).filter((i) => i.key !== "attestation");
+  const done = items.filter((i) => i.done).length;
+  const allDone = done === items.length;
+  const [manual, setManual] = useState<boolean | null>(null);
+  const open = manual ?? false;
+  const setOpen = (f: (o: boolean) => boolean) => setManual(f(open));
   return (
-    <div className="flex max-h-[45%] flex-shrink-0 flex-col gap-2.5 overflow-y-auto border-t border-surface-border px-[18px] pb-3.5 pt-3 text-[13.5px]">
+    <div className="flex max-h-[45%] flex-shrink-0 flex-col gap-3 overflow-y-auto border-t border-surface-border bg-surface-card px-[18px] pb-4 pt-3.5 text-[13.5px]">
       {list && (
         <div>
           <button
@@ -816,32 +741,46 @@ function SignFooter({
             aria-expanded={open}
             aria-controls="psy-checklist"
             onClick={() => setOpen((o) => !o)}
-            className="flex w-full items-center justify-between gap-2 text-left text-[13px] text-ink-500"
+            className="flex w-full items-center justify-between gap-2 text-left"
           >
-            <span>
+            <span className="text-[11px] font-bold uppercase tracking-[.08em] text-ink-500">
               {note.session.session_type === "FAMILY" ? "Before submitting" : "Before signing"}
             </span>
-            <span className="inline-flex items-center gap-1">
-              {list.done} of {list.total} complete
+            <span className="inline-flex items-center gap-1.5 text-[12.5px] text-ink-500">
+              {done} of {items.length}
               <ChevronDown
                 className={`h-3.5 w-3.5 transition-transform ${open ? "rotate-180" : ""}`}
               />
             </span>
           </button>
+          <div className="mt-2 h-1 overflow-hidden rounded-full bg-surface-bg" aria-hidden>
+            <div
+              className="h-full rounded-full bg-brand-green transition-all"
+              style={{ width: `${items.length ? (done / items.length) * 100 : 0}%` }}
+            />
+          </div>
           {open && (
-            <ul id="psy-checklist" className="mt-2 flex flex-col gap-[5px]">
-              {list.items.map((item) => (
-                <li key={item.key} className="grid grid-cols-[18px_1fr] gap-1.5 text-[13px]">
-                  <span aria-hidden className={item.done ? "text-brand-green" : "text-ink-500"}>
-                    {item.done ? "✓" : "○"}
-                  </span>
-                  <span>
-                    <span className="sr-only">{item.done ? "Done: " : "Not done: "}</span>
-                    {item.label}
-                    {item.detail && item.key !== "attestation" ? ` (${item.detail})` : ""}
-                  </span>
-                </li>
-              ))}
+            <ul id="psy-checklist" className="mt-3 flex flex-col gap-2">
+              {items.map((item) => {
+                const detail = item.detail && !/^0\/0$/.test(item.detail) ? item.detail : "";
+                return (
+                  <li key={item.key} className="flex items-center gap-2.5 text-[13px]">
+                    {item.done ? (
+                      <CheckCircle2
+                        className="h-4 w-4 flex-shrink-0 text-brand-green"
+                        aria-hidden
+                      />
+                    ) : (
+                      <Circle className="h-4 w-4 flex-shrink-0 text-ink-300" aria-hidden />
+                    )}
+                    <span className={`flex-1 ${item.done ? "text-ink-500" : "text-ink-900"}`}>
+                      <span className="sr-only">{item.done ? "Done: " : "Not done: "}</span>
+                      {item.label}
+                    </span>
+                    {detail && <span className="text-[12px] text-ink-500">{detail}</span>}
+                  </li>
+                );
+              })}
             </ul>
           )}
         </div>
@@ -872,35 +811,44 @@ function SignFooter({
           Acknowledged by {note.safety_ack.by}: {note.safety_ack.reason}
         </p>
       )}
-      <label className="flex items-start gap-2 text-[12.5px]">
-        <input
-          type="checkbox"
-          className="mt-0.5"
-          checked={note.accuracy_confirmed}
-          disabled={!note.generated_at || !note.is_author || note.processing.status === "pending"}
-          onChange={(e) => void save({ accuracy_confirmed: e.target.checked })}
-        />
-        <span>{config.attestation_text}</span>
-      </label>
-      <div className="flex flex-wrap gap-2">
+      {/* Once every check is met the attestation is the last step: always shown. */}
+      {(open || allDone) && (
+        <label className="flex items-start gap-2 rounded-lg border border-surface-border px-3 py-2.5 text-[13px] text-ink-900">
+          <input
+            type="checkbox"
+            className="mt-0.5"
+            checked={note.accuracy_confirmed}
+            disabled={!note.generated_at || !note.is_author || note.processing.status === "pending"}
+            onChange={(e) => void save({ accuracy_confirmed: e.target.checked })}
+          />
+          <span>{config.attestation_text}</span>
+        </label>
+      )}
+      {!ready && (open || allDone) && (
+        <p className="rounded-lg bg-surface-bg px-3 py-2 text-[12.5px] text-ink-700">
+          {note.blockers[0]?.text}
+        </p>
+      )}
+      <div className="flex gap-2">
         <button
           type="button"
           disabled={!ready || busy || !note.is_author}
           onClick={() => void sign()}
           title={ready ? undefined : note.blockers.map((b) => b.text).join("\n")}
-          className="flex-1 rounded-[11px] bg-brand-green p-2.5 text-[13.5px] font-semibold text-on-primary disabled:cursor-not-allowed disabled:bg-surface-bg disabled:text-ink-500"
+          className="flex-1 rounded-xl bg-brand-green px-4 py-2.5 text-[14px] font-semibold text-on-primary hover:opacity-95 disabled:cursor-not-allowed disabled:bg-surface-bg disabled:text-ink-400"
         >
           {note.session.session_type === "FAMILY" ? "Submit report" : "Sign note"}
         </button>
         <button
           type="button"
-          className="rounded-[10px] border border-surface-border bg-surface-card px-3.5 py-2 text-[13.5px] font-medium hover:border-brand-green"
+          aria-label="Copy note"
+          title="Copy note"
+          className="grid w-11 place-items-center rounded-xl border border-surface-border bg-surface-card text-ink-700 hover:border-brand-green"
           onClick={() => void copyText(familyDraftDisplayText(note, note.rendered))}
         >
-          Copy
+          <Copy className="h-4 w-4" aria-hidden />
         </button>
       </div>
-      {!ready && <p className="text-[11px] text-ink-500">{note.blockers[0]?.text}</p>}
     </div>
   );
 }
@@ -1121,6 +1069,7 @@ export function PsychotherapyPlanCard({
             type="button"
             className={`${BTN_GHOST} ${BTN_SM}`}
             onClick={() => {
+              setScheduledFor("");
               setBooking(true);
               setScheduleMessage(null);
             }}
@@ -1145,16 +1094,35 @@ export function PsychotherapyPlanCard({
             </li>
           ))}
         </ul>
+      ) : schedule?.suggested_next && !booking ? (
+        // Nothing booked: offer the session the care plan calls for, one click away.
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-2 px-4 py-3 text-xs">
+          <div className="min-w-0 flex-1">
+            <p className="font-semibold tabular-nums text-ink-900">
+              Suggested: {formatDateTime(schedule.suggested_next.scheduled_for)}
+            </p>
+            <p className="text-ink-500">{schedule.suggested_next.reason}</p>
+          </div>
+          <button
+            type="button"
+            className={`${BTN} ${BTN_SM}`}
+            onClick={() => {
+              setScheduledFor(toLocalInput(schedule.suggested_next!.scheduled_for));
+              setBooking(true);
+              setScheduleMessage(null);
+            }}
+          >
+            Book this session
+          </button>
+        </div>
       ) : (
-        <p className="px-4 py-3 text-xs text-ink-500">No upcoming sessions booked.</p>
+        !booking && <p className="px-4 py-3 text-xs text-ink-500">No upcoming sessions booked.</p>
       )}
 
-      {schedule?.plan && (
+      {schedule?.plan?.goals && (
         <details className="border-t border-surface-border px-4 py-2.5 text-xs">
           <summary className="cursor-pointer font-medium text-ink-700">Care plan goals</summary>
-          <p className="mt-1.5 whitespace-pre-wrap text-ink-700">
-            {schedule.plan.goals || "No plan goals recorded."}
-          </p>
+          <p className="mt-1.5 whitespace-pre-wrap text-ink-700">{schedule.plan.goals}</p>
         </details>
       )}
 

@@ -87,8 +87,17 @@ def wait_info(te, now, lane):
 
 
 def vitals_state(te, answers):
-    """Triage vitals on the triage encounter (and any later set): EWS completeness."""
-    latest = VitalSigns.objects.filter(encounter=te.encounter).order_by("-recorded_at").first()
+    """Triage vitals on the triage encounter (and any later set): EWS completeness.
+    A set recorded since arrival anywhere in this episode counts — e.g. from
+    Interventions › Observations — so vitals are never entered twice."""
+    later = Q(encounter__patient_id=te.patient_id, recorded_at__gte=te.arrival_at)
+    if te.episode_id:
+        later &= Q(encounter__episode_id=te.episode_id)
+    latest = (
+        VitalSigns.objects.filter(Q(encounter=te.encounter) | later)
+        .order_by("-recorded_at")
+        .first()
+    )
     score = ews.from_vital(latest) if latest else ews.score({})
     missing = [v4.EWS_LABELS[k] for k in ews.PARAMS if score["parts"].get(k) is None]
     not_measured = [

@@ -411,7 +411,7 @@ export function Composer({
             {send}
           </div>
         </div>
-        <p className="pt-2 text-center text-[12px] text-ink-500">{hint}</p>
+        {hint && <p className="pt-2 text-center text-[12px] text-ink-500">{hint}</p>}
       </div>
     </div>
   );
