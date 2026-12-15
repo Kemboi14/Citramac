@@ -299,22 +299,39 @@ function SessionInfo({ config, note, save }: { config: PsyConfig; note: PsyNote;
     if (ok) setEditing(false);
   }
   if (!editing) {
+    const goals = [s.primary_goal, s.secondary_goals].filter(Boolean).join("\n");
     return (
       <div className="flex items-start gap-2 text-[12.5px] text-ink-500">
-        <div className="flex flex-1 flex-wrap gap-x-1.5">
-          <span>
-            {ddmmyyyy(s.session_date)} · {hhmm(s.session_date)}
-          </span>
-          {s.duration_minutes ? <span>· {s.duration_minutes} min</span> : null}
-          {mode ? <span>· {mode}</span> : null}
-          <span>· {type}</span>
-          <span>· {note.author}</span>
-          {s.location && <span>· {s.location}</span>}
-          {s.session_objective && <span className="block">Objective: {s.session_objective}</span>}
-          {[s.primary_goal, s.secondary_goals].filter(Boolean).length > 0 && (
-            <span className="block whitespace-pre-line">
-              Goals: {[s.primary_goal, s.secondary_goals].filter(Boolean).join("\n")}
+        <div className="flex min-w-0 flex-1 flex-col gap-3">
+          <div className="flex flex-wrap gap-x-1.5">
+            <span>
+              {ddmmyyyy(s.session_date)} · {hhmm(s.session_date)}
             </span>
+            {s.duration_minutes ? <span>· {s.duration_minutes} min</span> : null}
+            {mode ? <span>· {mode}</span> : null}
+            <span>· {type}</span>
+            <span>· {note.author}</span>
+            {s.location && <span>· {s.location}</span>}
+          </div>
+          {(s.session_objective || goals) && (
+            <div className="grid grid-cols-1 gap-x-6 gap-y-3 sm:grid-cols-2">
+              {s.session_objective && (
+                <div className="min-w-0">
+                  <div className="mb-1 text-[11.5px] font-semibold uppercase tracking-wide text-ink-500">
+                    Session objective
+                  </div>
+                  <NoteText text={s.session_objective.replace(/[ \t]+•[ \t]+/g, "\n• ")} />
+                </div>
+              )}
+              {goals && (
+                <div className="min-w-0">
+                  <div className="mb-1 text-[11.5px] font-semibold uppercase tracking-wide text-ink-500">
+                    Goals
+                  </div>
+                  <NoteText text={goals.replace(/[ \t]+•[ \t]+/g, "\n• ")} />
+                </div>
+              )}
+            </div>
           )}
         </div>
         {!locked && note.is_author && (
