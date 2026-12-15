@@ -4,8 +4,8 @@ confirmation, and the R4 MedicationRequest / Provenance it maps to."""
 
 import json
 from datetime import time, timedelta
-from unittest import mock
 from pathlib import Path
+from unittest import mock
 
 from django.urls import reverse
 
