@@ -17,6 +17,14 @@ export function formatTime(iso: string | null | undefined) {
     : `${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
 
+/** HH:MM the session ended (start + duration), or "Not recorded" without a duration. */
+export function formatEndTime(iso: string | null | undefined, minutes: number | null | undefined) {
+  if (!iso || !minutes) return "Not recorded";
+  const start = new Date(iso);
+  if (Number.isNaN(start.getTime())) return "Not recorded";
+  return formatTime(new Date(start.getTime() + minutes * 60_000).toISOString());
+}
+
 export function formatDate(iso: string | null | undefined) {
   if (!iso) return "—";
   const d = new Date(iso);

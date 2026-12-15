@@ -16,7 +16,6 @@ import {
 } from "../../shared/recordRoutes";
 import { BTN, BTN_GHOST, BTN_SM, FIELD_LABEL, INPUT, TABLE, TD, TH } from "../../shared/styles";
 import { Callout, ErrorNote, Tag } from "../../shared/ui";
-import { useValueSets } from "../../shared/useValueSets";
 import { Row } from "./ClinicalExtras";
 import { useModule } from "./useModule";
 
@@ -26,7 +25,6 @@ const PHASES: [number, string][] = [
   [3, "3 — Integration"],
 ];
 const START = {
-  modality: "",
   planned: "",
   frequency: "",
   phase: "",
@@ -53,7 +51,6 @@ export function TherapyModule({
   returnTo?: string;
 }) {
   const from = returnTo ?? clientRecordPath(patientId, "interventions");
-  const vs = useValueSets();
   const { data, error, act } = useModule<TherapyState>(patientId, getTherapy);
   const [start, setStart] = useState(START);
   const open = (data?.results ?? []).filter((e) => !e.ended);
@@ -77,19 +74,6 @@ export function TherapyModule({
       <div className="rounded-lg border border-surface-border p-3">
         <div className={FIELD_LABEL}>Start a therapy episode</div>
         <div className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-3">
-          <select
-            className={INPUT}
-            aria-label="Therapy modality"
-            value={start.modality}
-            onChange={(e) => set({ modality: e.target.value })}
-          >
-            <option value="">— modality —</option>
-            {vs.options("therapy-modality").map((o) => (
-              <option key={o.code} value={o.code}>
-                {o.display}
-              </option>
-            ))}
-          </select>
           <input
             className={INPUT}
             type="number"
@@ -152,11 +136,9 @@ export function TherapyModule({
         <button
           type="button"
           className={`${BTN_GHOST} ${BTN_SM} mt-2`}
-          disabled={!start.modality}
           onClick={() =>
             void act((t) =>
               startTherapy(t, patientId, {
-                modality: start.modality,
                 planned_sessions: start.planned ? Number(start.planned) : null,
                 frequency: start.frequency,
                 trauma_phase: start.phase ? Number(start.phase) : null,
@@ -193,7 +175,6 @@ function TherapyEpisode({
   kinds: PsychotherapyKind[];
   from: string;
 }) {
-  const vs = useValueSets();
   const navigate = useNavigate();
   // PSY-WF: the session note is written through the Psychotherapy Session
   // workflow (five questions, mandatory safety question, review and sign),
@@ -208,7 +189,7 @@ function TherapyEpisode({
   return (
     <div className="rounded-lg border border-surface-border p-3">
       <Row>
-        <strong>{vs.label("therapy-modality", e.modality)}</strong>
+        <strong>{e.modality === "FAMILY" ? "Family therapy" : "Individual psychotherapy"}</strong>
         {e.frequency && <Tag>{e.frequency}</Tag>}
         {e.trauma_phase && <Tag>Phase {PHASES.find(([p]) => p === e.trauma_phase)?.[1]}</Tag>}
         {e.consent_to_record && <Tag>Consent to record</Tag>}

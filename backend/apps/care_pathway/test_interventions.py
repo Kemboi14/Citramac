@@ -101,6 +101,31 @@ class ObservationSetTests(CarePlanTestCase):
             reverse("care-observation-sets", args=[self.pid]), body, format="json", **self.auth
         )
 
+    def test_a_set_recorded_after_triage_completes_the_triage_vitals(self):
+        from . import triage_queue
+
+        self.sign_triage()  # signed without vital signs
+
+        def triage_keys():
+            with platform_admin_context():
+                return {
+                    i["key"]
+                    for i in triage_queue.patient_items(
+                        Patient.objects.get(pk=self.pid), timezone.now()
+                    )
+                }
+
+        self.assertIn("vitals", triage_keys())
+        self.record(
+            heart_rate=78,
+            respiratory_rate=16,
+            systolic_bp=118,
+            spo2=98,
+            temperature_c=36.7,
+            consciousness="A",
+        )
+        self.assertNotIn("vitals", triage_keys())
+
     def test_a_full_set_scores_the_ews_and_unmeasured_items_are_reported(self):
         response = self.record(
             heart_rate=118,

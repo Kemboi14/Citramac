@@ -670,9 +670,16 @@ class FamilyQuestionnaireTests(ChatTestCase):
 
 
 class FamilySessionListTests(PsyNoteTestCase):
+    def family_answers(self):
+        """Who attended and what was discussed: enough to sign a family note."""
+        return {
+            "family_clinicians": {"participant_ids": [str(self.nurse.pk)], "none_present": False},
+            "family_present": {"participant_ids": [], "none_present": True},
+            "family_issues": {"text": "Family session.", "mode": "TYPED"},
+        }
+
     def test_list_includes_family_drafts_and_signed_notes_but_not_individual_notes(self):
-        family = self.start().data["id"]
-        self.patch(family, {"session_type": "FAMILY"})
+        family = self.start(session_type="FAMILY").data["id"]
         response = self.client.get(reverse("care-psy-family-sessions"), **self.auth)
         self.assertEqual(response.status_code, 200)
         self.assertEqual(
@@ -680,11 +687,10 @@ class FamilySessionListTests(PsyNoteTestCase):
             [(family, "DRAFT")],
         )
 
-        self.ready(family, safety_answer="NO", **self.answers(q1="Family session."))
+        self.ready(family, safety_answer="NO", answers=self.family_answers())
         self.assertEqual(self.act("care-psy-note-sign", family).data["status"], "SIGNED")
 
-        individual = self.start().data["id"]
-        self.patch(individual, {"session_type": "INDIVIDUAL"})
+        self.start()
         response = self.client.get(reverse("care-psy-family-sessions"), **self.auth)
         self.assertEqual(
             [(row["id"], row["status"]) for row in response.data["results"]],
@@ -693,9 +699,8 @@ class FamilySessionListTests(PsyNoteTestCase):
         self.assertTrue(all(row["patient_id"] == self.pid for row in response.data["results"]))
 
     def test_individual_kind_lists_only_individual_notes(self):
-        family = self.start().data["id"]
-        self.patch(family, {"session_type": "FAMILY"})
-        self.ready(family, safety_answer="NO", **self.answers(q1="Family session."))
+        family = self.start(session_type="FAMILY").data["id"]
+        self.ready(family, safety_answer="NO", answers=self.family_answers())
         self.act("care-psy-note-sign", family)
         individual = self.start().data["id"]
         url = reverse("care-psy-family-sessions") + "?kind=individual"
@@ -704,8 +709,7 @@ class FamilySessionListTests(PsyNoteTestCase):
         self.assertEqual([row["id"] for row in response.data["results"]], [individual])
 
     def test_list_does_not_disclose_a_non_care_team_clinicians_family_note(self):
-        note = self.start().data["id"]
-        self.patch(note, {"session_type": "FAMILY"})
+        self.start(session_type="FAMILY")
         response = self.client.get(reverse("care-psy-family-sessions"), **self.psych_auth)
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.data["results"], [])
@@ -713,8 +717,7 @@ class FamilySessionListTests(PsyNoteTestCase):
     def test_list_access_is_audited(self):
         from apps.sysadmin_audit.models import AuditLogEntry
 
-        note = self.start().data["id"]
-        self.patch(note, {"session_type": "FAMILY"})
+        note = self.start(session_type="FAMILY").data["id"]
         self.client.get(reverse("care-psy-family-sessions"), **self.auth)
         with platform_admin_context():
             entry = AuditLogEntry.objects.filter(
