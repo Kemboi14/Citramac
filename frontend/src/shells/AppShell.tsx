@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Link, NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
 import {
+  BookOpen,
   ChevronDown,
   LogOut,
   Menu,
@@ -82,6 +83,7 @@ export function AppShell({
   searchPlaceholder,
   profilePath,
   feedbackPath,
+  manualPath,
   variant = "default",
   usePlatformIcon = false,
   pageTitles,
@@ -102,6 +104,8 @@ export function AppShell({
   profilePath: string;
   /** "Give feedback" in the profile menu; omitted where feedback isn't given (Super Admin). */
   feedbackPath?: string;
+  /** "User manual" in the profile menu: the training manual flipbook. */
+  manualPath?: string;
   /** "brand" — the clinical workspace's topbar: light like the other shells, but
    * carrying the workspace name, a working search slot and a light/dark toggle. */
   variant?: "default" | "brand";
@@ -488,6 +492,16 @@ export function AppShell({
                 <UserRound className="h-4 w-4 text-ink-400" />
                 My Profile
               </Link>
+              {manualPath && (
+                <Link
+                  to={manualPath}
+                  onClick={() => setProfileMenuOpen(false)}
+                  className="flex items-center gap-2.5 px-3.5 py-2.5 text-[12.5px] font-medium text-ink-700 hover:bg-surface-bg"
+                >
+                  <BookOpen className="h-4 w-4 text-ink-400" />
+                  User manual
+                </Link>
+              )}
               {feedbackPath && (
                 <Link
                   to={feedbackPath}

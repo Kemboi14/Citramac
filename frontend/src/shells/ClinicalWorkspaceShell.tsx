@@ -34,6 +34,7 @@ const PAGE_TITLES: Record<string, string> = {
   "/clinical/reports/moh": "MOH Reports",
   "/clinical/profile": "My Profile",
   "/clinical/feedback": "Give feedback",
+  "/clinical/manual": "User manual",
   "/clinical/notifications": "Notifications",
   "/clinical/registry": "Client Registry",
   "/clinical/patient": "Client Workspace",
@@ -82,6 +83,7 @@ export function ClinicalWorkspaceShell() {
       }
       profilePath="/clinical/profile"
       feedbackPath="/clinical/feedback"
+      manualPath="/clinical/manual"
       variant="brand"
       pageTitles={PAGE_TITLES}
       workspaceTitle="Clinical Workspace"

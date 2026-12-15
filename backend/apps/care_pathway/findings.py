@@ -63,7 +63,9 @@ def history(patient, key):
 
 def _latest(patient, key):
     return (
-        ClinicalFinding.objects.select_for_update()
+        # Lock only this table's row: a branch-scoped request adds an outer join
+        # through the client, and Postgres refuses FOR UPDATE on its null side.
+        ClinicalFinding.objects.select_for_update(of=("self",))
         .filter(patient=patient, key=key)
         .order_by("-version")
         .first()
