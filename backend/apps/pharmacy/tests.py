@@ -6,6 +6,7 @@ from django.utils import timezone
 from rest_framework.test import APITestCase
 
 from apps.accounts.models import Role, User
+from apps.care_pathway import facility_time
 from apps.accounts.tokens import issue_tokens
 from apps.client_registry.models import Patient
 from apps.clinical_encounter.models import Encounter, Prescription, PrescriptionItem
@@ -315,7 +316,7 @@ class StockReceivingTests(PharmacyFixture, APITestCase):
         )
 
     def test_a_future_delivery_date_and_bad_quantities_are_refused(self):
-        tomorrow = str(timezone.localdate() + timedelta(days=1))
+        tomorrow = str(facility_time.local_date() + timedelta(days=1))
         self.assertEqual(self._post([self._line()], received_on=tomorrow).status_code, 400)
         zero = self._post([self._line(quantity=0)])
         self.assertEqual(zero.status_code, 400)
@@ -558,7 +559,7 @@ class SupplierReturnTests(PharmacyFixture, APITestCase):
         self.assertEqual(response.status_code, 400)
         self.assertEqual([m.split(":")[0] for m in response.data["lines"]], ["Line 1", "Line 3"])
         line = [self._line(self.batch_expiring_later, 1)]
-        tomorrow = str(timezone.localdate() + timedelta(days=1))
+        tomorrow = str(facility_time.local_date() + timedelta(days=1))
         self.assertEqual(self._post(line, returned_on=tomorrow).status_code, 400)
         self.assertEqual(self._post(line, reason="OTHER").status_code, 400)
         self.assertEqual(self._post(line, reason="OTHER", note="Overstocked").status_code, 201)
@@ -670,7 +671,7 @@ class StockTransferTests(PharmacyFixture, APITestCase):
             )
         line = [self._line(self.batch_expiring_later, 1)]
         self.assertEqual(self._post(line, to_store=str(self.store.id)).status_code, 400)
-        tomorrow = str(timezone.localdate() + timedelta(days=1))
+        tomorrow = str(facility_time.local_date() + timedelta(days=1))
         self.assertEqual(self._post(line, transferred_on=tomorrow).status_code, 400)
         response = self._post(
             [

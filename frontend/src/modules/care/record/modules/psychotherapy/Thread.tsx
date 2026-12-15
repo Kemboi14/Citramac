@@ -67,22 +67,9 @@ function Mine({ children, foot }: { children: ReactNode; foot?: ReactNode }) {
 }
 
 /** The question: small counter, the question itself, its hint. */
-function QuestionHead({
-  n,
-  total,
-  title,
-  hint,
-}: {
-  n: number;
-  total: number;
-  title: string;
-  hint: string;
-}) {
+function QuestionHead({ title, hint }: { n: number; total: number; title: string; hint: string }) {
   return (
     <>
-      <span className="text-[12px] font-medium text-ink-500">
-        Question {n} of {total}
-      </span>
       <div className="text-[15px] font-semibold leading-snug">{title}</div>
       <div className="max-w-[60ch] text-[12.5px] text-ink-500">{hint}</div>
     </>

@@ -1,7 +1,6 @@
 import { AutoResizeTextarea } from "../../../shared/AutoResizeTextarea";
 import {
   ArrowLeft,
-  ArrowUp,
   ChevronDown,
   Clock,
   FileText,
@@ -69,6 +68,7 @@ import { SafetyModal } from "./SafetyModal";
 import { SelfAssessmentPage, SelfAssessmentPrompt, SupervisionRequestPage } from "./SelfAssessment";
 import { safetyFromSpeech, speak, stopSpeaking, synthesisAvailable, useDictation } from "./speech";
 import { ExampleThread, Thread, type Ack } from "./Thread";
+import { sessionFacts } from "../../interventions/sessionFacts";
 
 // Psychotherapy session workspace — the chat layout from the client's mockup:
 // icon rail | guided conversation | therapy note. Every rule (detection, goal
@@ -105,7 +105,8 @@ function started(note: PsyNote) {
   return (
     note.status === "SIGNED" ||
     !!note.safety_answer ||
-    Object.values(note.answers).some((a) => a?.text?.trim())
+    // Attendees are recorded in Prepare session, before the session begins.
+    Object.values(note.answers).some((a) => !a?.participants && a?.text?.trim())
   );
 }
 
@@ -122,6 +123,7 @@ export function PsychotherapyWorkspace({
   secondaryGoals,
   sessionPhase,
   familyMembers,
+  attendance,
   onClose,
   inline = false,
   backLabel = "Interventions",
@@ -132,6 +134,8 @@ export function PsychotherapyWorkspace({
   sessionType?: "INDIVIDUAL" | "FAMILY";
   sessionPhase?: string;
   familyMembers?: string;
+  /** Family sessions: who is attending, chosen in Prepare session. */
+  attendance?: { clinician_ids: string[]; family_ids: string[]; none_present: boolean };
   sessionObjective?: string;
   primaryGoal?: string;
   secondaryGoals?: string;
@@ -163,6 +167,7 @@ export function PsychotherapyWorkspace({
           session_objective: sessionObjective,
           primary_goal: primaryGoal,
           secondary_goals: secondaryGoals,
+          ...(attendance ? { attendance } : {}),
         });
     load.then(setNote).catch((e) => setError(errorText(e, "Couldn't open the session note.")));
   }, [
@@ -176,6 +181,8 @@ export function PsychotherapyWorkspace({
     sessionObjective,
     primaryGoal,
     secondaryGoals,
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- compared by value
+    JSON.stringify(attendance),
   ]);
   useEffect(() => {
     if (inline) return () => stopSpeaking();
@@ -1001,7 +1008,8 @@ function WorkspaceBody({
 
   async function beginSession() {
     if (note.session.session_type !== "FAMILY") {
-      begin();
+      // The session's length is taken from here to the safety question.
+      if (begin()) void save({ begin_session: true });
       return;
     }
     const start = new Date(startAtText);
@@ -1014,11 +1022,13 @@ function WorkspaceBody({
       return;
     }
     setDateError("");
-    if (!(await save({ session_date: startAtText }))) return;
+    if (!(await save({ session_date: startAtText, begin_session: true }))) return;
     setDateText(ddmmyyyy(start.toISOString()));
     setBegun(true);
-    setStep(0);
-    announce(0);
+    // Attendees chosen in Prepare session are already answered: start after them.
+    const first = currentStep(note, config);
+    setStep(first);
+    announce(first);
   }
 
   async function commitDate() {
@@ -1479,11 +1489,9 @@ function WorkspaceBody({
       ? "Edit your answer…"
       : step === safety
         ? "Type yes, no or not assessed, or use the buttons above…"
-        : questionsDone
-          ? "Questions complete — use Edit under an answer to change it"
-          : dictationOn
-            ? "Your dictated answer appears here…"
-            : "Answer in your own words…";
+        : dictationOn
+          ? "Your dictated answer appears here…"
+          : "Answer in your own words…";
   const modeMenu = (
     <ModeMenu
       config={config}
@@ -1500,205 +1508,210 @@ function WorkspaceBody({
     quiet();
     if (text.trim()) void submit(text, "DICTATED");
   };
-  const composer =
-    activeQuestion?.kind === "PARTICIPANTS" ? (
-      <ParticipantComposer
-        key={activeQuestion.key}
-        question={activeQuestion}
-        options={note.participant_options}
-        answer={note.answers[activeQuestion.key]}
-        disabled={locked}
-        busy={busy}
-        editing={!!editKey}
-        onCancelEdit={() => {
-          setEditKey(null);
-          setDraft("");
-        }}
-        onSave={(ids, nonePresent) => void submitParticipants(ids, nonePresent)}
-      />
-    ) : (
-      <Composer
-        value={composed}
-        onChange={(v) => {
-          dict.reset();
-          setDraft(v);
-        }}
-        onSend={() => void submit(composed, dictationOn ? "DICTATED" : "TYPED")}
-        placeholder={placeholder}
-        disabled={locked || busy || questionsDone}
-        mode={dictationOn ? "dictate" : "type"}
-        modeMenu={modeMenu}
-        editing={editKey ? (activeQuestion?.title ?? "previous answer") : null}
-        onCancelEdit={() => {
-          setEditKey(null);
-          setDraft("");
-        }}
-        focusSignal={focusSignal}
-        hint={
-          dictationOn
-            ? "Questions are read aloud. Say “next question” when you finish, or pause and it moves on."
-            : "Enter to send · Shift+Enter for a new line"
-        }
-        dictation={
-          dictationOn
-            ? {
-                state: dictState,
-                countdown: dict.countdown,
-                error: dict.error,
-                safety: safetyListening,
-                done: questionsDone,
-                onRepeat: repeatQuestion,
-                onPause: () => {
-                  stopSpeaking();
-                  setSpeaking(false);
-                  dict.pause();
-                },
-                onDone: finishDictation,
-                onStop: finishDictation,
-                onSkip: () => {
-                  stopSpeaking();
-                  setSpeaking(false);
-                  if (step <= safety && config.questions.at(step)?.kind !== "PARTICIPANTS")
-                    dict.start();
-                },
-                onSwitch: () => {
-                  dict.setError(null);
-                  setMode("type");
-                },
-                onMic: () => {
-                  stopSpeaking();
-                  setSpeaking(false);
+  // With every question answered the box has nothing to take: answers are
+  // changed with Edit under each one, and the note is reviewed on the right.
+  const composer = questionsDone ? null : activeQuestion?.kind === "PARTICIPANTS" ? (
+    <ParticipantComposer
+      key={activeQuestion.key}
+      question={activeQuestion}
+      options={note.participant_options}
+      answer={note.answers[activeQuestion.key]}
+      disabled={locked}
+      busy={busy}
+      editing={!!editKey}
+      onCancelEdit={() => {
+        setEditKey(null);
+        setDraft("");
+      }}
+      onSave={(ids, nonePresent) => void submitParticipants(ids, nonePresent)}
+    />
+  ) : (
+    <Composer
+      value={composed}
+      onChange={(v) => {
+        dict.reset();
+        setDraft(v);
+      }}
+      onSend={() => void submit(composed, dictationOn ? "DICTATED" : "TYPED")}
+      placeholder={placeholder}
+      disabled={locked || busy || questionsDone}
+      mode={dictationOn ? "dictate" : "type"}
+      modeMenu={modeMenu}
+      editing={editKey ? (activeQuestion?.title ?? "previous answer") : null}
+      onCancelEdit={() => {
+        setEditKey(null);
+        setDraft("");
+      }}
+      focusSignal={focusSignal}
+      hint={
+        dictationOn
+          ? "Questions are read aloud. Say “next question” when you finish, or pause and it moves on."
+          : ""
+      }
+      dictation={
+        dictationOn
+          ? {
+              state: dictState,
+              countdown: dict.countdown,
+              error: dict.error,
+              safety: safetyListening,
+              done: questionsDone,
+              onRepeat: repeatQuestion,
+              onPause: () => {
+                stopSpeaking();
+                setSpeaking(false);
+                dict.pause();
+              },
+              onDone: finishDictation,
+              onStop: finishDictation,
+              onSkip: () => {
+                stopSpeaking();
+                setSpeaking(false);
+                if (step <= safety && config.questions.at(step)?.kind !== "PARTICIPANTS")
                   dict.start();
-                },
-              }
-            : null
-        }
-      />
-    );
+              },
+              onSwitch: () => {
+                dict.setError(null);
+                setMode("type");
+              },
+              onMic: () => {
+                stopSpeaking();
+                setSpeaking(false);
+                dict.start();
+              },
+            }
+          : null
+      }
+    />
+  );
+
+  const focus = sessionFacts(note.session).slice(3);
+  const focusList = (
+    <dl className="grid gap-x-4 gap-y-2 text-[13px] sm:grid-cols-[auto_1fr]">
+      {focus.map((fact) => (
+        <div key={fact.label} className="contents">
+          <dt className="text-ink-500">{fact.label}</dt>
+          <dd
+            className={`whitespace-pre-line ${fact.value === "Not recorded" ? "text-ink-400" : "text-ink-900"}`}
+          >
+            {fact.value}
+          </dd>
+        </div>
+      ))}
+    </dl>
+  );
 
   const welcome = (
     <div className="flex flex-1 flex-col overflow-y-auto">
-      <div className="mx-auto flex w-full max-w-[680px] flex-col gap-5 px-5 py-6">
-        <div className="flex flex-col items-center gap-2 text-center">
-          <p className="text-[12px] font-semibold uppercase tracking-[.08em] text-ink-500">
-            Session {note.session_number ?? ""}
-          </p>
-          {note.session.session_type === "FAMILY" ? (
-            <label className="flex w-full max-w-[360px] flex-col gap-1 text-left text-[12px]">
-              <span className={FIELD_LABEL}>Session date and start time</span>
-              <input
-                type="datetime-local"
-                value={startAtText}
-                aria-describedby="psy-date-error"
-                aria-invalid={!!dateError}
-                disabled={locked}
-                onChange={(e) => {
-                  setStartAtText(e.target.value);
-                  setDateError("");
-                }}
-                className={`${INPUT} ${dateError ? "border-priority-red" : ""}`}
-              />
-            </label>
-          ) : (
-            <h1 className="flex flex-wrap items-center justify-center gap-x-2 gap-y-1 text-[clamp(17px,2.4vw,20px)] font-medium text-ink-900">
-              Done on
-              <input
-                type="text"
-                inputMode="numeric"
-                placeholder="dd/mm/yyyy"
-                maxLength={10}
-                value={dateText}
-                aria-label="Session date (dd/mm/yyyy)"
-                aria-describedby="psy-date-error"
-                aria-invalid={!!dateError}
-                disabled={locked}
-                onChange={(e) => {
-                  let v = e.target.value.replace(/[^\d/]/g, "").replace(/\/{2,}/g, "/");
-                  const typing = v.length > dateText.length;
-                  if (typing && (/^\d{2}$/.test(v) || /^\d{1,2}\/\d{2}$/.test(v))) v += "/";
-                  setDateText(v.slice(0, 10));
-                  setDateError("");
-                }}
-                onBlur={() => void commitDate()}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter") {
-                    e.preventDefault();
-                    void commitDate();
-                  }
-                }}
-                className={`w-[6.4em] rounded-t border-0 border-b-[1.5px] border-dashed bg-surface-card px-1 text-center tabular-nums text-ink-900 focus:border-solid focus:bg-brand-green-tint focus:outline-none ${dateError ? "border-priority-red text-priority-red" : "border-brand-green"}`}
-              />
-            </h1>
-          )}
-          <span
-            id="psy-date-error"
-            role="status"
-            className="text-[12.5px] font-normal text-priority-red"
-          >
-            {dateError}
-          </span>
-          <small className="max-w-[48ch] text-[13.5px] text-ink-500">
-            {note.author}, I’ll ask {count} questions and one safety question, then organise the
-            note. Reporting time is captured when you sign.
-          </small>
-        </div>
-        <div className="flex items-center gap-2 rounded-[22px] border border-surface-border bg-surface-card py-2.5 pl-2.5 pr-3 shadow-md hover:border-brand-green">
-          <button
-            type="button"
-            disabled={locked}
-            onClick={() => void beginSession()}
-            className="flex min-w-0 flex-1 items-center gap-3.5 rounded-[14px] px-2 py-2 text-left disabled:opacity-60"
-          >
-            <span className="grid h-10 w-10 flex-shrink-0 place-items-center rounded-[12px] bg-brand-green-tint text-brand-green">
-              {dictationOn ? <Mic className="h-4 w-4" /> : <Keyboard className="h-4 w-4" />}
-            </span>
-            <span className="min-w-0">
-              <strong className="block text-[16px] font-semibold">Begin session</strong>
-              <span className="block text-[13px] text-ink-500">
-                {dictationOn
-                  ? "Questions will be read aloud; answer by voice."
-                  : "Questions appear one at a time; type your answers."}
+      <div className="mx-auto flex w-full max-w-[560px] flex-col gap-4 px-5 py-8">
+        <section className="rounded-2xl border border-surface-border bg-surface-card shadow-sm">
+          <header className="border-b border-surface-border px-6 py-5">
+            <h2 className="text-[19px] font-semibold text-ink-900">Ready to begin</h2>
+          </header>
+          <div className="flex flex-col gap-5 px-6 py-5">
+            <div className="rounded-xl bg-surface-bg px-4 py-3">
+              <p className={`${FIELD_LABEL} mb-2`}>Session focus</p>
+              {focusList}
+            </div>
+            {note.session.session_type === "FAMILY" ? (
+              <label className="flex flex-col gap-1.5">
+                <span className={FIELD_LABEL}>Session date and start time</span>
+                <input
+                  type="datetime-local"
+                  value={startAtText}
+                  aria-describedby="psy-date-error"
+                  aria-invalid={!!dateError}
+                  disabled={locked}
+                  onChange={(e) => {
+                    setStartAtText(e.target.value);
+                    setDateError("");
+                  }}
+                  className={`${INPUT} ${dateError ? "border-priority-red" : ""}`}
+                />
+              </label>
+            ) : (
+              <label className="flex flex-col gap-1.5">
+                <span className={FIELD_LABEL}>Session date</span>
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  placeholder="dd/mm/yyyy"
+                  maxLength={10}
+                  value={dateText}
+                  aria-describedby="psy-date-error"
+                  aria-invalid={!!dateError}
+                  disabled={locked}
+                  onChange={(e) => {
+                    let v = e.target.value.replace(/[^\d/]/g, "").replace(/\/{2,}/g, "/");
+                    const typing = v.length > dateText.length;
+                    if (typing && (/^\d{2}$/.test(v) || /^\d{1,2}\/\d{2}$/.test(v))) v += "/";
+                    setDateText(v.slice(0, 10));
+                    setDateError("");
+                  }}
+                  onBlur={() => void commitDate()}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") {
+                      e.preventDefault();
+                      void commitDate();
+                    }
+                  }}
+                  className={`${INPUT} max-w-[180px] tabular-nums ${dateError ? "border-priority-red" : ""}`}
+                />
+              </label>
+            )}
+            {dateError && (
+              <span
+                id="psy-date-error"
+                role="status"
+                className="-mt-3 text-[12.5px] text-priority-red"
+              >
+                {dateError}
               </span>
-            </span>
-          </button>
-          {modeMenu}
-          <button
-            type="button"
-            aria-label="Begin session"
-            disabled={locked}
-            onClick={() => void beginSession()}
-            className="grid h-9 w-9 place-items-center rounded-[11px] bg-brand-green text-on-primary disabled:opacity-40"
-          >
-            {dictationOn ? <Mic className="h-4 w-4" /> : <ArrowUp className="h-4 w-4" />}
-          </button>
-        </div>
-        {!config.dictation_enabled && (
-          <p className="text-center text-[12px] text-ink-500">
-            Dictation is turned off for this organisation (browser dictation sends the audio to the
-            browser maker’s speech service). Your Org Admin can turn it on under Data Protection.
-            Questions can still be read aloud on this device.
-          </p>
-        )}
-        <div className="flex flex-wrap justify-center gap-2">
-          <button
-            type="button"
-            className="inline-flex items-center gap-[7px] rounded-[11px] border border-surface-border bg-surface-card px-3.5 py-2 text-[13.5px] text-ink-900 hover:border-brand-green"
-            onClick={() => {
-              quiet();
-              setExample(true);
-              if (wide) setPanel("open");
-            }}
-          >
-            Try an example session
-          </button>
-          <button
-            type="button"
-            className="inline-flex items-center gap-[7px] rounded-[11px] border border-surface-border bg-surface-card px-3.5 py-2 text-[13.5px] text-ink-900 hover:border-brand-green"
-            onClick={() => setView("client")}
-          >
-            <User className="h-4 w-4" /> Open client file
-          </button>
-        </div>
+            )}
+            <div className="flex items-stretch gap-2">
+              <button
+                type="button"
+                disabled={locked}
+                onClick={() => void beginSession()}
+                className="inline-flex flex-1 items-center justify-center gap-2 rounded-xl bg-brand-green px-4 py-3 text-[15px] font-semibold text-on-primary hover:opacity-95 disabled:opacity-50"
+              >
+                {dictationOn ? (
+                  <Mic className="h-4 w-4" aria-hidden />
+                ) : (
+                  <Keyboard className="h-4 w-4" aria-hidden />
+                )}
+                Begin session
+              </button>
+              {modeMenu}
+            </div>
+            <p className="-mt-2 text-[12.5px] text-ink-500">
+              {dictationOn
+                ? "Questions are read aloud and answered by voice."
+                : "Questions appear one at a time and are answered by typing."}
+              {!config.dictation_enabled && " Dictation is off for this organisation."}
+            </p>
+          </div>
+          <footer className="flex flex-wrap items-center gap-x-5 gap-y-2 border-t border-surface-border px-6 py-3.5">
+            <button
+              type="button"
+              className="inline-flex items-center gap-1.5 text-[13px] font-medium text-ink-700 hover:text-brand-green-dark"
+              onClick={() => setView("client")}
+            >
+              <User className="h-4 w-4" aria-hidden /> Open client file
+            </button>
+            <button
+              type="button"
+              className="text-[13px] font-medium text-ink-700 hover:text-brand-green-dark"
+              onClick={() => {
+                quiet();
+                setExample(true);
+                if (wide) setPanel("open");
+              }}
+            >
+              Try an example session
+            </button>
+          </footer>
+        </section>
       </div>
     </div>
   );
@@ -1902,6 +1915,23 @@ function WorkspaceBody({
       {!(wide && panel === "expanded") && (
         <section className="flex min-w-0 flex-1 flex-col" aria-label="Session">
           {header}
+          {view === "chat" && (begun || example) && (
+            // While questions run the focus folds to one line, open on demand.
+            <details className="group border-b border-surface-border px-4 py-1.5 text-[12.5px] sm:px-5">
+              <summary className="flex cursor-pointer list-none items-center gap-2 text-ink-500 [&::-webkit-details-marker]:hidden">
+                <span className="font-semibold uppercase tracking-[.08em] text-[11px]">
+                  Session focus
+                </span>
+                <span className="min-w-0 flex-1 truncate text-ink-700 group-open:hidden">
+                  {focus.map((f) => f.value).join(" · ")}
+                </span>
+                <span aria-hidden className="text-ink-400 group-open:rotate-180">
+                  ▾
+                </span>
+              </summary>
+              <div className="pb-1 pt-2">{focusList}</div>
+            </details>
+          )}
           {error && (
             <div className="px-4 pt-2">
               <ErrorNote>{error}</ErrorNote>

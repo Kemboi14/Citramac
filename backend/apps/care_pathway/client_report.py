@@ -18,6 +18,7 @@ never silently dropped, so the reader knows it exists.
 import contextvars
 
 from django.utils import timezone
+from django.utils.dateparse import parse_datetime
 
 from apps.mhp_program.models import PsychotherapySession
 from apps.triage.models import MentalStatusExam
@@ -71,6 +72,10 @@ def _iso(value):
 
 
 def _when(value, fmt="%d %b %Y %H:%M"):
+    # Sections gather rows from other modules' own views, some of which carry
+    # ISO text (follow-ups, an episode's outcome) rather than a datetime.
+    if isinstance(value, str):
+        value = parse_datetime(value)
     return facility_time.local_format(value, fmt) if value else ""
 
 
@@ -704,7 +709,8 @@ def _outcomes(patient):
                     "outcome": row.outcome,
                     "destination": row.destination,
                     "reason": row.reason,
-                    "recorded_at": _iso(row.recorded_at),
+                    # A datetime, as outcomes.overview gives it (formatted below).
+                    "recorded_at": row.recorded_at,
                     "recorded_by": _name(row.recorded_by),
                 }
                 if row

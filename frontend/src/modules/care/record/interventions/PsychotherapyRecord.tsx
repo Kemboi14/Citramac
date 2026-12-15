@@ -1,6 +1,6 @@
 import { Check, CircleDot } from "lucide-react";
-import { useEffect, useState } from "react";
-import { Link, useNavigate } from "react-router-dom";
+import { useEffect, useRef, useState } from "react";
+import { Link, useLocation, useNavigate } from "react-router-dom";
 import { useAuth } from "../../../../auth/useAuth";
 import {
   agreeConfidentiality,
@@ -9,8 +9,14 @@ import {
   startTherapy,
   type TherapyState,
 } from "../../../../lib/carePathwayApi";
-import { listPsyNotes, type PsyNoteSummary } from "../../../../lib/psychotherapyNoteApi";
+import {
+  listPsyNotes,
+  savePsyNote,
+  type PsyNoteSummary,
+} from "../../../../lib/psychotherapyNoteApi";
 import { PsySessionSummary } from "./PsySessionSummary";
+import { FamilyAttendancePicker, attendanceReady } from "./FamilyAttendance";
+import type { FamilyAttendance } from "../../../../lib/psychotherapyNoteApi";
 import { psychotherapyNotePath } from "../../shared/recordRoutes";
 import { errorText } from "../../triage/helpers";
 import { BTN, BTN_GHOST, BTN_SM, INPUT } from "../../shared/styles";
@@ -19,7 +25,6 @@ import { PsychotherapyWorkspace } from "../modules/psychotherapy/Workspace";
 import { PsychotherapyPlanCard } from "../modules/psychotherapy/NotePanel";
 import { AutoResizeTextarea } from "../../shared/AutoResizeTextarea";
 import { useModule } from "../modules/useModule";
-import { useValueSets } from "../../shared/useValueSets";
 import { formatDateTime } from "../../shared/format";
 import type { PsychotherapyKind } from "../../shared/recordRoutes";
 
@@ -55,24 +60,39 @@ export function PsychotherapyRecord({
   kind,
   initialEpisodeId,
   onClose,
-  backLabel,
 }: {
   patientId: string;
   kind: PsychotherapyKind;
   initialEpisodeId?: string;
   onClose: () => void;
-  /** Label of the workspace's back crumb. */
-  backLabel: string;
 }) {
   const copy = kind === "family" ? COPY.family : COPY.individual;
   const { accessToken } = useAuth();
   const navigate = useNavigate();
+  // Where the page was opened from (client record or list) travels with every
+  // move between Prepare session and an open note; `panel` says where to land.
+  const location = useLocation();
+  const routeState = (location.state ?? null) as {
+    from?: string;
+    panel?: "start" | "sessions";
+  } | null;
+  const carry = routeState?.from ? { from: routeState.from } : undefined;
   const { data, error, act } = useModule<TherapyState>(patientId, getTherapy);
-  const ready = (data?.results ?? []).filter((e) => !e.ended && e.confidentiality_agreed);
+  // Only courses of this kind: a family session never counts against an
+  // individual course, nor the reverse.
+  const courseType = kind === "family" ? "FAMILY" : "INDIVIDUAL";
+  const courses = (data?.results ?? []).filter((e) => e.modality === courseType);
+  const ready = courses.filter((e) => !e.ended && e.confidentiality_agreed);
   const [chosen, setChosen] = useState<string | null>(initialEpisodeId ?? null);
   const [launched, setLaunched] = useState(false);
+  // Family sessions: who is attending, settled here before the session begins.
+  const [attendance, setAttendance] = useState<FamilyAttendance>({
+    clinician_ids: [],
+    family_ids: [],
+    none_present: false,
+  });
   const [scheduleMode, setScheduleMode] = useState(false);
-  const [panel, setPanel] = useState<"start" | "sessions">("start");
+  const [panel, setPanel] = useState<"start" | "sessions">(routeState?.panel ?? "start");
   const [notes, setNotes] = useState<PsyNoteSummary[] | null>(null);
   const [notesError, setNotesError] = useState<string | null>(null);
   const [notesVersion, setNotesVersion] = useState(0);
@@ -80,22 +100,44 @@ export function PsychotherapyRecord({
   // A signed session opens as its summary (number, note id).
   const [summary, setSummary] = useState<{ id: string; number: number } | null>(null);
   // Opens on the session list once the client has sessions; otherwise on New session.
-  const [panelChosen, setPanelChosen] = useState(false);
+  const [panelChosen, setPanelChosen] = useState(Boolean(routeState?.panel));
   const [sessionObjective, setSessionObjective] = useState("");
   const [primaryGoal, setPrimaryGoal] = useState("");
+  const [continuing, setContinuing] = useState(false);
+  const [continueError, setContinueError] = useState<string | null>(null);
+  // The unsigned session, if any: its focus fills Prepare session once per
+  // draft (and again after returning from the note), never over typing.
+  const openDraft =
+    (notes ?? [])
+      .filter((n) => n.session_type === copy.type && n.status !== "SIGNED")
+      .sort((a, b) => a.session_date.localeCompare(b.session_date))[0] ?? null;
+  const seededFor = useRef<string | null>(null);
+  useEffect(() => {
+    if (!openDraft || seededFor.current === openDraft.id) return;
+    seededFor.current = openDraft.id;
+    setSessionObjective(openDraft.session_objective ?? "");
+    setPrimaryGoal(openDraft.primary_goal ?? "");
+  }, [openDraft]);
   const episodeId = chosen ?? (ready.length === 1 ? ready[0].id : null);
   // First session only: the course of therapy is set up here, in two answers.
-  // The approach is a coded, required field and no note may be written until
-  // the limits of confidentiality are agreed — both stay, nothing else is asked.
-  const vs = useValueSets();
-  const pending = (data?.results ?? []).find((e) => !e.ended && !e.confidentiality_agreed);
+  // The course type comes from where therapy is delivered (individual or
+  // family), never chosen; no note may be written until the limits of
+  // confidentiality are agreed.
+  const pending = courses.find((e) => !e.ended && !e.confidentiality_agreed);
   const needsSetup = !episodeId && ready.length === 0;
-  const [approach, setApproach] = useState(kind === "family" ? "FAMILY" : "");
   const [agreed, setAgreed] = useState(false);
   const [planned, setPlanned] = useState("");
+  // The care-plan action this course delivers; its session count is the one number.
+  const planActions = (data?.link_options ?? []).filter(
+    (o) => o.action_key === (kind === "family" ? "family" : "therapy") && o.status !== "COMPLETED",
+  );
+  const planAction = planActions.length === 1 ? planActions[0] : null;
+  const planPlanned = planAction?.planned_sessions ?? null;
+  const [plannedTouched, setPlannedTouched] = useState(false);
+  const plannedValue = plannedTouched ? planned : planPlanned ? String(planPlanned) : planned;
   const [setupBusy, setSetupBusy] = useState(false);
   const [setupError, setSetupError] = useState<string | null>(null);
-  const canBegin = !needsSetup || (agreed && (Boolean(pending) || Boolean(approach)));
+  const canBegin = !needsSetup || agreed;
   const begin = async () => {
     if (!needsSetup) return setLaunched(true);
     if (!accessToken || !canBegin) return;
@@ -106,8 +148,9 @@ export function PsychotherapyRecord({
         pending?.id ??
         (
           (await startTherapy(accessToken, patientId, {
-            modality: approach,
-            planned_sessions: planned ? Number(planned) : null,
+            modality: kind === "family" ? "FAMILY" : "INDIVIDUAL",
+            planned_sessions: plannedValue ? Number(plannedValue) : null,
+            ...(planAction ? { activity: planAction.id } : {}),
           })) as { id: string }
         ).id;
       await agreeConfidentiality(accessToken, id);
@@ -120,6 +163,19 @@ export function PsychotherapyRecord({
     }
   };
   const episode = ready.find((e) => e.id === episodeId);
+  // The care-plan action this course delivers (else the client's one therapy
+  // action): its open goals are where a new session's goals start.
+  const courseAction =
+    (episode?.activity && data?.link_options.find((o) => o.id === episode.activity)) || planAction;
+  const planGoals = courseAction?.goals ?? [];
+  const planGoalsText = planGoals.join("\n");
+  const goalsSeeded = useRef(false);
+  useEffect(() => {
+    // A new session only (a draft keeps its own goals), and never over typing.
+    if (goalsSeeded.current || notes === null || openDraft || !planGoalsText) return;
+    goalsSeeded.current = true;
+    setPrimaryGoal((current) => current || planGoalsText);
+  }, [notes, openDraft, planGoalsText]);
   const sessions = (notes ?? []).filter((note) => note.session_type === copy.type);
 
   useEffect(() => {
@@ -188,8 +244,19 @@ export function PsychotherapyRecord({
         sessionType={copy.type}
         sessionObjective={sessionObjective}
         primaryGoal={primaryGoal}
-        onClose={onClose}
-        backLabel={backLabel}
+        attendance={kind === "family" ? attendance : undefined}
+        // Back returns to Prepare session, refilled from the saved draft.
+        onClose={() => {
+          setLaunched(false);
+          setPanel("start");
+          // Refilled from the draft if it is still unsigned, else from the care plan.
+          setSessionObjective("");
+          setPrimaryGoal("");
+          seededFor.current = null;
+          goalsSeeded.current = false;
+          setNotesVersion((v) => v + 1);
+        }}
+        backLabel="Prepare session"
       />
     );
   }
@@ -223,6 +290,31 @@ export function PsychotherapyRecord({
   const draftIndex = ordered.findIndex((note) => note.status !== "SIGNED");
   const draft = draftIndex >= 0 ? ordered[draftIndex] : null;
   const hasDraft = draft !== null;
+  const canEditFocus = !draft || draft.is_author === true;
+  const openNote = (note: PsyNoteSummary) =>
+    navigate(psychotherapyNotePath(kind, patientId, note.therapy_episode, note.id), {
+      state: carry,
+    });
+  // Continue the unsigned session, keeping any change to its focus first.
+  const continueDraft = async () => {
+    if (!draft || !accessToken) return;
+    const focus = { session_objective: sessionObjective.trim(), primary_goal: primaryGoal.trim() };
+    const changed =
+      focus.session_objective !== (draft.session_objective ?? "").trim() ||
+      focus.primary_goal !== (draft.primary_goal ?? "").trim();
+    if (draft.is_author && changed) {
+      setContinuing(true);
+      setContinueError(null);
+      try {
+        await savePsyNote(accessToken, draft.id, focus);
+      } catch (e) {
+        setContinueError(errorText(e, "Couldn't save the session focus."));
+        setContinuing(false);
+        return;
+      }
+    }
+    openNote(draft);
+  };
   const sessionList = (
     <div className="flex flex-col gap-3">
       <ErrorNote>{notesError}</ErrorNote>
@@ -260,9 +352,7 @@ export function PsychotherapyRecord({
                   className={`${signed ? BTN_GHOST : BTN} ${BTN_SM}`}
                   disabled={note.restricted}
                   // Its own address, so the breadcrumb leads back to these sessions.
-                  onClick={() =>
-                    navigate(psychotherapyNotePath(kind, patientId, note.therapy_episode, note.id))
-                  }
+                  onClick={() => openNote(note)}
                 >
                   {signed ? "View" : "Continue"}
                 </button>
@@ -326,23 +416,6 @@ export function PsychotherapyRecord({
             <div className="mt-3 grid gap-3 sm:grid-cols-2">
               {!pending && (
                 <label className="block text-[13px] font-medium text-ink-700">
-                  Therapy approach *
-                  <select
-                    className={`${INPUT} mt-1.5`}
-                    value={approach}
-                    onChange={(e) => setApproach(e.target.value)}
-                  >
-                    <option value="">Choose…</option>
-                    {vs.options("therapy-modality").map((o) => (
-                      <option key={o.code} value={o.code}>
-                        {o.display}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-              )}
-              {!pending && (
-                <label className="block text-[13px] font-medium text-ink-700">
                   Number of sessions
                   <input
                     className={`${INPUT} mt-1.5`}
@@ -350,9 +423,17 @@ export function PsychotherapyRecord({
                     min={1}
                     max={100}
                     placeholder="e.g. 8 (optional)"
-                    value={planned}
-                    onChange={(e) => setPlanned(e.target.value)}
+                    value={plannedValue}
+                    onChange={(e) => {
+                      setPlannedTouched(true);
+                      setPlanned(e.target.value);
+                    }}
                   />
+                  {planPlanned ? (
+                    <span className="mt-1 block text-[12px] font-normal text-ink-500">
+                      From the care plan ({planPlanned}). A change here updates the care plan too.
+                    </span>
+                  ) : null}
                 </label>
               )}
               <label className="flex items-start gap-2 self-end text-[13px] text-ink-900 sm:col-span-2">
@@ -372,6 +453,13 @@ export function PsychotherapyRecord({
             <ErrorNote>{setupError}</ErrorNote>
           </section>
         )}
+        {kind === "family" && !draft && (
+          <FamilyAttendancePicker
+            patientId={patientId}
+            value={attendance}
+            onChange={setAttendance}
+          />
+        )}
         <div className="grid gap-4 lg:grid-cols-2">
           <label className="block text-[13px] font-medium text-ink-700">
             Session objective
@@ -379,6 +467,7 @@ export function PsychotherapyRecord({
               className={`${INPUT} mt-1.5 min-h-[112px]`}
               rows={3}
               value={sessionObjective}
+              readOnly={!canEditFocus}
               onChange={(e: React.ChangeEvent<HTMLTextAreaElement>) =>
                 setSessionObjective(e.target.value)
               }
@@ -391,11 +480,17 @@ export function PsychotherapyRecord({
               className={`${INPUT} mt-1.5 min-h-[112px]`}
               rows={3}
               value={primaryGoal}
+              readOnly={!canEditFocus}
               onChange={(e: React.ChangeEvent<HTMLTextAreaElement>) =>
                 setPrimaryGoal(e.target.value)
               }
               placeholder="What goals are you working toward?"
             />
+            {!draft && planGoals.length > 0 && (
+              <span className="mt-1 block text-[12px] font-normal text-ink-500">
+                Started from the care plan goals — adjust them for this session.
+              </span>
+            )}
           </label>
         </div>
         <div className="flex flex-wrap items-center gap-2 border-t border-surface-border pt-4">
@@ -405,22 +500,29 @@ export function PsychotherapyRecord({
               <button
                 type="button"
                 className={`${BTN} ${BTN_SM}`}
-                disabled={draft.restricted}
-                onClick={() =>
-                  navigate(psychotherapyNotePath(kind, patientId, draft.therapy_episode, draft.id))
-                }
+                disabled={draft.restricted || continuing}
+                onClick={() => void continueDraft()}
               >
-                Continue session {draftIndex + 1}
+                {continuing ? "Saving…" : `Continue session ${draftIndex + 1}`}
               </button>
               <span className="text-[12.5px] text-ink-700">
                 Session {draftIndex + 1} is not signed yet — finish it before starting another.
+                {!canEditFocus && draft.author && ` Only ${draft.author} can change its focus.`}
               </span>
+              {continueError && <ErrorNote>{continueError}</ErrorNote>}
             </>
           ) : (
             <button
               type="button"
               className={`${BTN} ${BTN_SM}`}
-              disabled={!canBegin || setupBusy}
+              disabled={
+                !canBegin || setupBusy || (kind === "family" && !attendanceReady(attendance))
+              }
+              title={
+                kind === "family" && !attendanceReady(attendance)
+                  ? "Choose who is attending first."
+                  : undefined
+              }
               onClick={() => void begin()}
             >
               {setupBusy ? "Starting…" : copy.start}
@@ -467,8 +569,7 @@ export function PsychotherapyRecord({
               className={`${BTN_GHOST} ${BTN_SM}`}
               onClick={() => setChosen(e.id)}
             >
-              {e.modality}
-              {e.activity_title ? ` · ${e.activity_title}` : ""}
+              {e.activity_title || `Course · ${e.sessions.length} sessions recorded`}
             </button>
           ))}
         </div>

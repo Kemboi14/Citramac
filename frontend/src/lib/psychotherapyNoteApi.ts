@@ -260,6 +260,12 @@ export interface PsyNoteSummary {
   safety_answer?: SafetyAnswer;
   amendments?: number;
   draft_saved_at?: string;
+  /** Readable sessions: the session's own focus and length. */
+  session_objective?: string;
+  primary_goal?: string;
+  duration_minutes?: number | null;
+  /** Unsigned sessions only: whether the user wrote it (only the author edits its focus). */
+  is_author?: boolean;
 }
 
 export interface PsyNote extends Omit<PsyNoteSummary, "amendments"> {
@@ -447,3 +453,35 @@ export function updatePsyAssistSettings(
     accessToken,
   });
 }
+
+/** Who may attend a family session, served for Prepare session. */
+export interface FamilyAttendanceOptions {
+  clinicians: { id: string; name: string }[];
+  family: { id: string; name: string; relationship?: string }[];
+  family_consent: "" | "YES" | "NO" | string;
+  family_consent_required: boolean;
+}
+export interface FamilyAttendance {
+  clinician_ids: string[];
+  family_ids: string[];
+  none_present: boolean;
+}
+export const getFamilyAttendance = (t: string, patientId: string) =>
+  apiRequest<FamilyAttendanceOptions>(`/care/clients/${patientId}/family-attendance/`, {
+    accessToken: t,
+  });
+export const recordFamilyConsent = (t: string, patientId: string, decision: "YES" | "NO") =>
+  apiRequest<FamilyAttendanceOptions>(`/care/clients/${patientId}/family-attendance/`, {
+    method: "POST",
+    body: { decision },
+    accessToken: t,
+  });
+export const addFamilyMember = (
+  t: string,
+  patientId: string,
+  body: { name: string; relationship: string; phone: string },
+) =>
+  apiRequest<{ id: string; name: string; relationship: string }>(
+    `/care/clients/${patientId}/family-members/`,
+    { method: "POST", body, accessToken: t },
+  );

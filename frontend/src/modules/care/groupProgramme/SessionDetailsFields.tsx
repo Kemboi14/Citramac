@@ -11,6 +11,26 @@ import { useAuth } from "../../../auth/useAuth";
 const PSYCHOTHERAPY_CATEGORY = "group_psychotherapy";
 const DELIVER_PSYCHOTHERAPY = "clinical.psychotherapy.deliver";
 
+const toMinutes = (hm: string) => {
+  const [h, m] = hm.split(":").map(Number);
+  return Number.isFinite(h) && Number.isFinite(m) ? h * 60 + m : null;
+};
+
+/** Minutes between two same-day "HH:MM" times, or "" when it can't be worked out. */
+export function durationBetween(start: string, end: string): string {
+  const a = toMinutes(start);
+  const b = toMinutes(end);
+  return a !== null && b !== null && b > a ? String(b - a) : "";
+}
+
+function endFrom(start: string, minutes: number): string {
+  const a = toMinutes(start);
+  if (a === null || !Number.isInteger(minutes) || minutes < 1) return "";
+  const total = a + minutes;
+  if (total >= 24 * 60) return "";
+  return `${String(Math.floor(total / 60)).padStart(2, "0")}:${String(total % 60).padStart(2, "0")}`;
+}
+
 /** Session detail inputs — shared by the editor and the "Correct session details" dialog. */
 export function SessionDetailsFields({
   idPrefix,
@@ -103,6 +123,26 @@ export function SessionDetailsFields({
           className={INPUT}
           value={form.endTime}
           onChange={(e) => onChange({ endTime: e.target.value })}
+        />
+      </Field>
+      <Field
+        label="Duration (minutes)"
+        htmlFor={id("duration")}
+        hint={form.startTime ? "Sets the end time." : "Enter the start time first."}
+      >
+        <input
+          id={id("duration")}
+          type="number"
+          inputMode="numeric"
+          min={1}
+          max={600}
+          className={INPUT}
+          disabled={!form.startTime}
+          value={durationBetween(form.startTime, form.endTime)}
+          onChange={(e) => {
+            const end = endFrom(form.startTime, Number(e.target.value));
+            onChange({ endTime: end });
+          }}
         />
       </Field>
     </>
