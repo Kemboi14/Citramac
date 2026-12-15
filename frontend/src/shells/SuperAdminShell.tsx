@@ -21,6 +21,7 @@ export function SuperAdminShell() {
       userRole="Super Admin"
       searchPlaceholder="Search organizations, branches, users…"
       profilePath="/super-admin/profile"
+      manualPath="/super-admin/manual"
       topbarRight={
         <TopbarActions
           pill={<PlatformStatusPill />}
