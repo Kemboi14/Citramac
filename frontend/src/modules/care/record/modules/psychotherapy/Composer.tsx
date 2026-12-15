@@ -4,6 +4,8 @@ import {
   Check,
   ChevronDown,
   Keyboard,
+  List,
+  ListOrdered,
   Mic,
   Pencil,
   Square,
@@ -21,6 +23,11 @@ import {
 } from "react";
 import type { PsyConfig } from "../../../../../lib/psychotherapyNoteApi";
 import { BTN, BTN_GHOST, BTN_SM, FIELD_LABEL, INPUT } from "../../../shared/styles";
+import {
+  continueListOnEnter,
+  formatSelectedLines,
+  type ListKind,
+} from "../../../shared/textLists";
 import { DICTATION_ERRORS, type DictationError } from "./speech";
 
 export type InputChoice = "type" | "dictate";
@@ -267,7 +274,7 @@ function DictationStrip({
   );
 }
 
-/** Auto-growing answer box: Enter sends, Shift+Enter is a new line. */
+/** Auto-growing answer box: Enter sends, Shift+Enter is a new line (continuing a list). */
 export function Composer({
   value,
   onChange,
@@ -322,7 +329,30 @@ export function Composer({
   }, [value]);
   const live = !!dictation && (dictation.state === "listening" || dictation.state === "countdown");
   const has = value.trim().length > 0;
+  const editable = !disabled && !live && dictation?.state !== "speaking";
+  // The same bulleted / numbered lists as every other text area in the system.
+  function setWithCaret(next: { value: string; selectionStart: number; selectionEnd: number }) {
+    onChange(next.value);
+    requestAnimationFrame(() => {
+      ref.current?.focus();
+      ref.current?.setSelectionRange(next.selectionStart, next.selectionEnd);
+    });
+  }
+  function applyList(kind: ListKind) {
+    const t = ref.current;
+    if (!t || !editable) return;
+    setWithCaret(formatSelectedLines(t.value, t.selectionStart, t.selectionEnd, kind));
+  }
   function onKey(e: ReactKeyboardEvent<HTMLTextAreaElement>) {
+    if (e.key === "Enter" && e.shiftKey && !e.nativeEvent.isComposing) {
+      const t = e.currentTarget;
+      const next = continueListOnEnter(t.value, t.selectionStart, t.selectionEnd);
+      if (next) {
+        e.preventDefault();
+        setWithCaret(next);
+      }
+      return;
+    }
     if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
       e.preventDefault();
       if (has && !disabled) onSend();
@@ -407,6 +437,27 @@ export function Composer({
             className="block max-h-[220px] min-h-[26px] w-full resize-none bg-transparent py-0.5 text-[13.5px] leading-normal text-ink-900 outline-none placeholder:text-ink-500 focus:border-transparent focus:shadow-none disabled:opacity-60"
           />
           <div className="flex items-center justify-end gap-2">
+            <div role="toolbar" aria-label="Text list formatting" className="mr-auto flex gap-0.5">
+              {(
+                [
+                  ["bullet", List, "Toggle bulleted list"],
+                  ["numbered", ListOrdered, "Toggle numbered list"],
+                ] as const
+              ).map(([kind, Icon, label]) => (
+                <button
+                  key={kind}
+                  type="button"
+                  aria-label={label}
+                  title={label}
+                  disabled={!editable}
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => applyList(kind)}
+                  className="grid h-8 w-8 place-items-center rounded-[9px] text-ink-500 hover:bg-surface-bg hover:text-ink-900 disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  <Icon className="h-[17px] w-[17px]" />
+                </button>
+              ))}
+            </div>
             {modeMenu}
             {send}
           </div>
