@@ -13,6 +13,7 @@ import { BTN_GHOST, BTN_SM } from "../../shared/styles";
 import { Card, ErrorNote, Tag } from "../../shared/ui";
 import { errorText } from "../../triage/helpers";
 import { noteSections } from "../modules/psychotherapy/helpers";
+import { sessionFacts } from "./sessionFacts";
 
 const SAFETY: Record<string, string> = {
   YES: "Safety concern raised",
@@ -85,7 +86,7 @@ export function PsySessionSummary({
     .filter((section) => section.text);
 
   const facts = [
-    { label: "Date", value: formatDateTime(note.session.session_date) },
+    ...sessionFacts(note.session).slice(0, 3),
     {
       label: "Duration",
       value: note.session.duration_minutes ? `${note.session.duration_minutes} min` : "",
@@ -94,8 +95,7 @@ export function PsySessionSummary({
       label: "Attendance",
       value: MODE[note.session.attendance_mode] ?? note.session.attendance_mode,
     },
-    { label: "Session objective", value: note.session.session_objective },
-    { label: "Goal", value: note.session.primary_goal },
+    ...sessionFacts(note.session).slice(3),
     { label: "Safety", value: SAFETY[note.safety_answer ?? ""] ?? "" },
     {
       label: "Measure",

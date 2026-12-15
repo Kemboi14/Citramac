@@ -381,26 +381,25 @@ def _question_for(note, key):
     return next((question for question in questions_for(note) if question["key"] == key), None)
 
 
-def _participant_choices(note, user):
-    if not _family_questionnaire(note) or note.status != "DRAFT" or note.author_id != user.pk:
-        return {"clinicians": [], "family": [], "family_consent_required": False}
-
+def attendance_options(patient, user, branch_id=None):
+    """Who may be recorded as attending a family session: clinicians at the
+    branch (the clinician first) and, once the client has agreed to involve
+    family, their family contacts. Served before the session, in Prepare session."""
     from apps.client_registry.consent import current_decision
     from apps.client_registry.models import EmergencyContact
 
     from . import task_assignees
 
-    branch_id = note.episode.branch_id
-    clinicians = task_assignees.people_at_branch(note.organization_id, branch_id)
-    if not any(person["id"] == str(user.pk) for person in clinicians):
-        clinicians.append({"id": str(user.pk), "name": services.user_display(user)})
-    family_consent = current_decision(note.patient, "FAMILY_INVOLVEMENT") == "YES"
+    clinicians = task_assignees.people_at_branch(patient.organization_id, branch_id)
+    me = {"id": str(user.pk), "name": services.user_display(user)}
+    clinicians = [me] + [person for person in clinicians if person["id"] != me["id"]]
+    decision = current_decision(patient, "FAMILY_INVOLVEMENT") or ""
     contacts = []
-    if family_consent:
+    if decision == "YES":
         contacts = [
-            {"id": str(contact.pk), "name": contact.name}
+            {"id": str(contact.pk), "name": contact.name, "relationship": contact.relationship}
             for contact in EmergencyContact.objects.filter(
-                patient=note.patient,
+                patient=patient,
                 contact_role=EmergencyContact.ROLE_CONTACT,
                 may_be_informed=True,
             ).order_by("name", "pk")
@@ -408,8 +407,86 @@ def _participant_choices(note, user):
     return {
         "clinicians": clinicians,
         "family": contacts,
-        "family_consent_required": not family_consent,
+        "family_consent": decision,
+        "family_consent_required": decision != "YES",
     }
+
+
+def record_family_consent(patient, user, decision):
+    """The client's decision on involving family, recorded in Prepare session
+    against the facility's served wording (never text from the browser)."""
+    from apps.client_registry.consent import active_wording, capture_consent
+
+    therapy.require_deliver(user)
+    if decision not in ("YES", "NO"):
+        raise ValidationError({"decision": "Record yes or no."})
+    wording = active_wording(patient.organization_id, "FAMILY_INVOLVEMENT")
+    if wording is None:
+        raise ValidationError(
+            {
+                "decision": "Your Org Admin hasn't set the facility's consent wording, "
+                "so the client's decision can't be recorded."
+            }
+        )
+    capture_consent(
+        patient,
+        user,
+        decision == "YES",
+        wording.version,
+        wording.text,
+        consent_type="FAMILY_INVOLVEMENT",
+        decision=decision,
+        purpose="Family psychotherapy",
+    )
+
+
+def add_family_member(patient, user, data):
+    """A family member added in Prepare session becomes one of the client's
+    contacts (the client record), so later sessions offer them too."""
+    from apps.client_registry.consent import current_decision
+    from apps.client_registry.models import EmergencyContact
+
+    therapy.require_deliver(user)
+    if current_decision(patient, "FAMILY_INVOLVEMENT") != "YES":
+        raise ValidationError({"detail": "Record that the client agrees to involve family first."})
+    name = str(data.get("name") or "").strip()[:255]
+    if not name:
+        raise ValidationError({"name": "Give the family member's name."})
+    contact = EmergencyContact.objects.create(
+        organization_id=patient.organization_id,
+        patient=patient,
+        contact_role=EmergencyContact.ROLE_CONTACT,
+        name=name,
+        relationship=str(data.get("relationship") or "").strip()[:100],
+        phone=str(data.get("phone") or "").strip()[:32],
+        may_be_informed=True,
+    )
+    return {"id": str(contact.pk), "name": contact.name, "relationship": contact.relationship}
+
+
+def _participant_choices(note, user):
+    if not _family_questionnaire(note) or note.status != "DRAFT" or note.author_id != user.pk:
+        return {"clinicians": [], "family": [], "family_consent_required": False}
+    return attendance_options(note.patient, user, note.episode.branch_id)
+
+
+def _record_attendance(note, user, attendance):
+    """Prepare session's "Who is attending", saved as the family note's two
+    attendee answers — the note, report and export read them as before."""
+    if not isinstance(attendance, dict) or not _family_questionnaire(note):
+        return note
+    answers = {}
+    for question in questions_for(note):
+        if question.get("kind") != "PARTICIPANTS":
+            continue
+        if question["participant_kind"] == "clinician":
+            answers[question["key"]] = {"participant_ids": attendance.get("clinician_ids", [])}
+        else:
+            answers[question["key"]] = {
+                "participant_ids": attendance.get("family_ids", []),
+                "none_present": attendance.get("none_present") is True,
+            }
+    return save_draft(note, user, {"answers": answers})
 
 
 def config(user):
@@ -505,12 +582,20 @@ def start_or_resume(patient, user, data):
     A retried request resumes that draft rather than creating a second session."""
     therapy.require_deliver(user)
     ep = therapy._open_episode(patient, data.get("episode"))
+    # One start at a time per course: a second, simultaneous request (a double
+    # click, a re-run effect) waits here and then resumes the first one's draft.
+    TherapyEpisode.objects.select_for_update().only("pk").get(pk=ep.pk)
     session_type = data.get("session_type") or "INDIVIDUAL"
     if session_type not in SESSION_TYPES:
         raise ValidationError(
             {
                 "session_type": "Individual or family — group sessions are recorded in the group programme."
             }
+        )
+    if session_type != ep.modality:
+        # Each course counts its own sessions: family work is a family course.
+        raise ValidationError(
+            {"session_type": "This course of therapy is not for this kind of session."}
         )
     # One session at a time: another clinician's unsigned session must be
     # finished (signed) before a new one starts.
@@ -792,6 +877,12 @@ def _set_session_info(note, user, data):
         session.duration_minutes = value or None
         fields.append("duration_minutes")
     if "session_type" in data and data["session_type"] != session.session_type:
+        if note.therapy_episode_id:
+            # The course decides the type: an individual course writes
+            # individual sessions, a family course family ones.
+            raise ValidationError(
+                {"session_type": "The session type is set by the course of therapy."}
+            )
         if data["session_type"] not in SESSION_TYPES:
             raise ValidationError(
                 {
@@ -845,6 +936,27 @@ def _set_session_info(note, user, data):
         session.save(update_fields=[*fields, "updated_at"])
         _audit(note, user, "SESSION_INFO", fields=sorted(set(fields) - {"extra"}) or ["details"])
     return bool(fields)
+
+
+def _stamp_duration(note, begin=False):
+    """The session's length, taken automatically: from Begin session to the
+    safety question (asked once the guided questions are done). Each moment is
+    stamped once; a duration the clinician entered or corrects is never replaced."""
+    session = note.session
+    extra = dict(session.extra or {})
+    now = timezone.now()
+    if begin and not extra.get("began_at"):
+        extra["began_at"] = now.isoformat()
+    elif note.safety_answer and extra.get("began_at") and not extra.get("finished_at"):
+        extra["finished_at"] = now.isoformat()
+        if session.duration_minutes is None:
+            began = datetime.fromisoformat(extra["began_at"])
+            minutes = round((now - began).total_seconds() / 60)
+            session.duration_minutes = min(max(minutes, 1), 600)
+    else:
+        return
+    session.extra = extra
+    session.save(update_fields=["extra", "duration_minutes", "updated_at"])
 
 
 def _raise_alert(note, user, code):
@@ -1174,6 +1286,7 @@ def save_draft(note, user, data):
         _change_link(note, user, data["change_link"])
         inputs_changed = True
     inputs_changed |= _set_session_info(note, user, data)
+    _stamp_duration(note, begin=bool(data.get("begin_session")))
     if "sections" in data:
         _edit_sections(note, user, data["sections"])
     if data.get("revert_section"):
@@ -1698,7 +1811,7 @@ def _session_info(note):
     local = timezone.localtime(s.session_date, facility_time.facility_tz())
     episode_text = ""
     if ep:
-        episode_text = labels.get(("therapy-modality", ep.modality), ep.modality)
+        episode_text = therapy.COURSE_TYPES.get(ep.modality, ep.modality)
         if number:
             episode_text += f", session {number}" + (
                 f" of {ep.planned_sessions}" if ep.planned_sessions else ""
@@ -2258,6 +2371,18 @@ def summary(note, user):
                 "draft_saved_at": note.draft_saved_at.isoformat(),
             }
         )
+        # Every session lists its own focus and times; an unsigned one's focus is
+        # also what Prepare session adjusts before continuing (author only).
+        extra = note.session.extra or {}
+        row.update(
+            {
+                "duration_minutes": note.session.duration_minutes,
+                "session_objective": extra.get("session_objective", ""),
+                "primary_goal": extra.get("primary_goal", ""),
+            }
+        )
+        if note.status == "DRAFT":
+            row["is_author"] = note.author_id == user.pk
     else:
         row["restricted"] = True
     return row
