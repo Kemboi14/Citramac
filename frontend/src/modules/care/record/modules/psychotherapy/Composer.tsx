@@ -23,11 +23,7 @@ import {
 } from "react";
 import type { PsyConfig } from "../../../../../lib/psychotherapyNoteApi";
 import { BTN, BTN_GHOST, BTN_SM, FIELD_LABEL, INPUT } from "../../../shared/styles";
-import {
-  continueListOnEnter,
-  formatSelectedLines,
-  type ListKind,
-} from "../../../shared/textLists";
+import { continueListOnEnter, formatSelectedLines, type ListKind } from "../../../shared/textLists";
 import { DICTATION_ERRORS, type DictationError } from "./speech";
 
 export type InputChoice = "type" | "dictate";
