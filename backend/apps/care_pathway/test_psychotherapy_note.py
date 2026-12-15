@@ -868,16 +868,41 @@ class FamilyAttendanceTests(PsyNoteTestCase):
     involvement consent recorded inline, family members added to the client's
     contacts, and the choice saved as the note's attendee answers."""
 
-    def wording(self):
+    def wording(self, consent_type="DATA_SHARING_HIE", version="facility-2026-12"):
         from .models import ConsentTemplate
 
         with platform_admin_context():
             ConsentTemplate.objects.create(
                 organization=self.org,
-                consent_type="DATA_SHARING_HIE",
-                version="facility-2026-12",
-                text="Facility wording.",
+                consent_type=consent_type,
+                version=version,
+                text=f"{consent_type} wording.",
             )
+
+    def recorded_wording(self):
+        from apps.client_registry.models import ConsentRecord
+
+        with platform_admin_context():
+            record = ConsentRecord.objects.filter(
+                patient_id=self.pid, consent_type="FAMILY_INVOLVEMENT"
+            ).latest("created_at")
+        return record.consent_text_version
+
+    def test_no_wording_refuses_the_decision_and_names_the_document(self):
+        response = self.post("care-client-family-attendance", {"decision": "YES"})
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("Consent to involve family / caregiver", str(response.data))
+
+    def test_family_decision_is_recorded_against_the_family_consent_document(self):
+        self.wording()
+        self.wording("DOC-CON-04", "family-v1")
+        self.post("care-client-family-attendance", {"decision": "YES"})
+        self.assertEqual(self.recorded_wording(), "family-v1")
+
+    def test_only_the_data_sharing_wording_still_records_the_decision(self):
+        self.wording()
+        self.post("care-client-family-attendance", {"decision": "YES"})
+        self.assertEqual(self.recorded_wording(), "facility-2026-12")
 
     def options(self):
         return self.get("care-client-family-attendance").data

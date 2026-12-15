@@ -424,7 +424,8 @@ def record_family_consent(patient, user, decision):
     if wording is None:
         raise ValidationError(
             {
-                "decision": "Your Org Admin hasn't set the facility's consent wording, "
+                "decision": "Your Org Admin hasn't published the facility's wording for "
+                "'Consent to involve family / caregiver' (Org Admin > Consent Wording), "
                 "so the client's decision can't be recorded."
             }
         )

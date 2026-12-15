@@ -109,7 +109,8 @@ WORDING_FOR = {
     "DATA_SHARING_HIE": "DATA_SHARING_HIE",
     "MENTAL_HEALTH_HIE": "DATA_SHARING_HIE",
     "SUBSTANCE_USE_HIE": "DATA_SHARING_HIE",
-    "FAMILY_INVOLVEMENT": "DATA_SHARING_HIE",
+    # The family/caregiver consent document the Org Admin publishes.
+    "FAMILY_INVOLVEMENT": "DOC-CON-04",
     "APPOINTMENT_SMS": "APPOINTMENT_MESSAGES",
     "APPOINTMENT_EMAIL": "APPOINTMENT_MESSAGES",
 }
@@ -121,15 +122,21 @@ def active_wording(organization_id, consent_type):
     stored as what the client was shown (the system never writes consent text)."""
     from apps.care_pathway.models import ConsentTemplate
 
-    return (
-        ConsentTemplate.all_objects.filter(
-            organization_id=organization_id,
-            consent_type=WORDING_FOR.get(consent_type, consent_type),
-            active=True,
+    def latest(wording_type):
+        return (
+            ConsentTemplate.all_objects.filter(
+                organization_id=organization_id, consent_type=wording_type, active=True
+            )
+            .order_by("-created_at")
+            .first()
         )
-        .order_by("-created_at")
-        .first()
-    )
+
+    wording = latest(WORDING_FOR.get(consent_type, consent_type))
+    if wording is None and consent_type == FAMILY_INVOLVEMENT:
+        # A facility that has published only the data-sharing wording, which
+        # family involvement was recorded against before it had its own.
+        wording = latest("DATA_SHARING_HIE")
+    return wording
 
 
 def appointment_wording(organization_id=None):
