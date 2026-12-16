@@ -1095,7 +1095,7 @@ class RefreshView(APIView):
 
         # Re-read identity claims (branches, role) rather than carrying the
         # old token's forward — see tokens.apply_identity_claims.
-        apply_identity_claims(refresh, user)
+        apply_identity_claims(refresh, user, policy.session_timeout_minutes)
         # Record the rotated token, so logout, the session cap and a password
         # reset can revoke it (only the first login token was recorded).
         with platform_admin_context():

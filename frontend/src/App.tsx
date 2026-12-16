@@ -6,7 +6,11 @@ import { ForgotPasswordPage } from "./auth/ForgotPasswordPage";
 import { LoginPage } from "./auth/LoginPage";
 import { CookieNotice } from "./legal/CookieNotice";
 import { CookiesPage } from "./legal/CookiesPage";
-import { ProtectedRoute, RootRedirect } from "./auth/ProtectedRoute";
+import {
+  ProtectedRoute,
+  ResumeAfterSignInCleanup,
+  RootRedirect,
+} from "./auth/ProtectedRoute";
 
 /** Remount a client page when only the client in the URL changes, so the
  * previous client's data is never shown under the new client's name. */
@@ -355,6 +359,7 @@ function RouteLoadingFallback() {
 function App() {
   return (
     <Suspense fallback={<RouteLoadingFallback />}>
+      <ResumeAfterSignInCleanup />
       <Routes>
         <Route path="/login" element={<LoginPage />} />
         <Route path="/activate" element={<ActivationPage />} />

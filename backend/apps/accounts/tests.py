@@ -1,11 +1,15 @@
+from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
+from time import perf_counter
 from unittest.mock import patch
 
 from django.core import mail
 from django.core.cache import cache
+from django.db import close_old_connections
+from django.test import TransactionTestCase
 from django.urls import reverse
 from django.utils import timezone
-from rest_framework.test import APITestCase
+from rest_framework.test import APIClient, APITestCase
 
 from apps.notifications.models import NotificationDelivery
 from apps.security.models import SecurityPolicy
@@ -2365,6 +2369,28 @@ class SecurityPolicyEnforcementTests(APITestCase):
         token = AccessToken(access)
         self.assertEqual(token["exp"] - token["iat"], 5 * 60)
 
+    def test_refresh_rotation_uses_policy_session_timeout(self):
+        from rest_framework_simplejwt.tokens import AccessToken, RefreshToken
+
+        policy = SecurityPolicy.get_solo()
+        policy.session_timeout_minutes = 1
+        policy.save()
+
+        access, refresh = issue_tokens(self.user)
+        initial_refresh = RefreshToken(refresh)
+        self.assertEqual(initial_refresh["exp"] - initial_refresh["iat"], 60)
+        self.assertEqual(initial_refresh["session_timeout_minutes"], 1)
+        self.assertEqual(AccessToken(access)["session_timeout_minutes"], 1)
+
+        response = self.client.post(
+            reverse("auth-refresh"), {"refresh": refresh}, format="json"
+        )
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertEqual(AccessToken(response.data["access"])["session_timeout_minutes"], 1)
+        rotated_refresh = RefreshToken(self.client.cookies["refresh_token"].value)
+        self.assertEqual(rotated_refresh["exp"] - rotated_refresh["iat"], 60)
+        self.assertEqual(rotated_refresh["session_timeout_minutes"], 1)
+
     def test_issued_token_carries_real_role_and_branch_ids(self):
         """
         Regression test: issue_tokens() reads user.roles/user.branch_access
@@ -2468,3 +2494,50 @@ class SecurityPolicyEnforcementTests(APITestCase):
             ).values_list("jti", flat=True)
         )
         self.assertIn(first_jti, blacklisted_jtis)
+
+
+class SessionRefreshConcurrencyTests(TransactionTestCase):
+    def setUp(self):
+        cache.clear()
+        self.addCleanup(clear_tenant_context)
+        with platform_admin_context():
+            org = Organization.objects.create(
+                name="Session Load Test Org",
+                slug="session-load-test-org",
+                facility_type="CLINIC",
+            )
+            user = User.objects.create_user(
+                email="session-load@session-load-test-org.test",
+                password="TestOnly!Pass123",
+                organization=org,
+                is_active=True,
+                mfa_enabled=False,
+            )
+
+        policy = SecurityPolicy.get_solo()
+        policy.session_timeout_minutes = 1
+        policy.max_concurrent_sessions = 0
+        policy.rate_limit_per_minute = 120
+        policy.save()
+        self.refresh_tokens = [issue_tokens(user)[1] for _ in range(5)]
+
+    def test_five_distinct_sessions_refresh_concurrently(self):
+        refresh_path = reverse("auth-refresh")
+
+        def refresh(token):
+            close_old_connections()
+            started = perf_counter()
+            try:
+                response = APIClient().post(
+                    refresh_path, {"refresh": token}, format="json"
+                )
+                return response.status_code, (perf_counter() - started) * 1000
+            finally:
+                close_old_connections()
+
+        with ThreadPoolExecutor(max_workers=5) as pool:
+            results = list(pool.map(refresh, self.refresh_tokens))
+
+        statuses = [status for status, _ in results]
+        self.assertEqual(statuses, [200] * 5)
+        print(f"five-session refresh max response time: {max(ms for _, ms in results):.1f} ms")

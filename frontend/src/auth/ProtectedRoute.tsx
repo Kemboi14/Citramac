@@ -1,6 +1,7 @@
 import { useEffect } from "react";
-import { Navigate, Outlet } from "react-router-dom";
+import { Navigate, Outlet, useLocation } from "react-router-dom";
 import { shellPathForRole } from "../lib/roleRouting";
+import type { ResumeAfterSignIn } from "./authContextObject";
 import { useAuth } from "./useAuth";
 
 function FullPageSpinner() {
@@ -32,21 +33,63 @@ export function ProtectedRoute({ allowedRoles }: { allowedRoles?: string[] }) {
 }
 
 export function RootRedirect() {
-  const { accessToken, claims, isLoading, resumeAfterSignIn, clearResumeAfterSignIn } = useAuth();
+  const { accessToken, claims, isLoading, resumeAfterSignIn } = useAuth();
   const signedInUserId = accessToken ? claims?.user_id : undefined;
-
-  // Used once, by whoever signs in next: the same person goes back to the
-  // page they were on; anyone else gets their own home screen, and the
-  // previous user's page is forgotten. (Navigate's own effect runs first.)
-  useEffect(() => {
-    if (signedInUserId && resumeAfterSignIn) clearResumeAfterSignIn();
-  }, [signedInUserId, resumeAfterSignIn, clearResumeAfterSignIn]);
+  let durableResume = resumeAfterSignIn;
+  if (!durableResume && signedInUserId) {
+    try {
+      const stored = window.sessionStorage.getItem("citramac.resume_after_sign_in");
+      if (stored) {
+        const parsed = JSON.parse(stored) as ResumeAfterSignIn | null;
+        if (
+          parsed?.userId &&
+          parsed.path?.startsWith("/") &&
+          !parsed.path.startsWith("//")
+        ) {
+          durableResume = parsed;
+        }
+      }
+    } catch {
+      durableResume = null;
+    }
+  }
 
   if (isLoading) return <FullPageSpinner />;
   if (!accessToken || !claims) return <Navigate to="/login" replace />;
   const resumePath =
-    resumeAfterSignIn && resumeAfterSignIn.userId === claims.user_id
-      ? resumeAfterSignIn.path
+    durableResume && durableResume.userId === claims.user_id
+      ? durableResume.path
       : null;
   return <Navigate to={resumePath ?? shellPathForRole(claims.role)} replace />;
+}
+
+export function ResumeAfterSignInCleanup() {
+  const { accessToken, claims, clearResumeAfterSignIn } = useAuth();
+  const location = useLocation();
+
+  useEffect(() => {
+    if (!accessToken || !claims) return;
+    try {
+      const stored = window.sessionStorage.getItem("citramac.resume_after_sign_in");
+      if (!stored) return;
+      const resume = JSON.parse(stored) as ResumeAfterSignIn | null;
+      if (!resume?.userId || !resume.path) return;
+      if (resume.userId !== claims.user_id) {
+        clearResumeAfterSignIn();
+        return;
+      }
+      const destination = new URL(resume.path, window.location.origin);
+      if (destination.origin !== window.location.origin) {
+        clearResumeAfterSignIn();
+        return;
+      }
+      const currentPath = `${location.pathname}${location.search}${location.hash}`;
+      const resumePath = `${destination.pathname}${destination.search}${destination.hash}`;
+      if (currentPath === resumePath) clearResumeAfterSignIn();
+    } catch {
+      clearResumeAfterSignIn();
+    }
+  }, [accessToken, claims, location, clearResumeAfterSignIn]);
+
+  return null;
 }
