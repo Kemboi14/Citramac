@@ -31,7 +31,7 @@ MODULES = {
     "laboratory": "Laboratory",
     "pharmacy": "Pharmacy",
     "finance": "Billing, claims & payments",
-    "documents": "Clinical documents",
+    "documents": "Documents: prepare, approve & release",
     "reports": "Statutory reports",
     "staff": "Staff credentials",
     "platform": "Platform team (Softlink Options)",
@@ -444,8 +444,7 @@ PLATFORM_ROLES = [
     (
         "billing_admin",
         "Billing Admin",
-        "Manages subscriptions and plans. Can view organisations and branches but not "
-        "change them.",
+        "Manages subscriptions and plans. Can view organisations and branches but not change them.",
         False,
         False,
     ),
@@ -509,7 +508,7 @@ ORGANISATION_ROLES = [
     (
         "nurse",
         "Nurse",
-        "Nursing care: triage, vital signs, medication administration and nursing " "documents.",
+        "Nursing care: triage, vital signs, medication administration and nursing documents.",
         False,
         False,
     ),
@@ -578,7 +577,8 @@ ORGANISATION_ROLES = [
     (
         "pharmacist",
         "Pharmacist",
-        "Pharmacy and dispensing. Has no permissions until an Org Admin gives it some.",
+        "Pharmacy and dispensing. Starts with permission to dispense medication; additional "
+        "permissions may be assigned by an Org Admin.",
         False,
         False,
     ),
