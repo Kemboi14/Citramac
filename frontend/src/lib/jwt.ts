@@ -17,6 +17,7 @@ export interface AccessTokenClaims {
   email: string;
   first_name: string;
   last_name: string;
+  session_timeout_minutes?: number;
   exp: number;
   iat: number;
 }

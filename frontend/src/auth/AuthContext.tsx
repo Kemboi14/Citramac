@@ -18,13 +18,10 @@ import { AuthContext, type LoginOutcome, type ResumeAfterSignIn } from "./authCo
 // `AuthProvider` component).
 export type { LoginOutcome };
 
-// While someone is using the app, the session is renewed at most this often
-// (each renewal mints a fresh access token and restarts the server-side
-// session timeout, SecurityPolicy.session_timeout_minutes). With no
-// activity nothing is renewed, so that timeout becomes what its name says:
-// signed out after N minutes of inactivity, never in the middle of work.
-const KEEPALIVE_EVERY_MS = 4 * 60 * 1000;
 const ACTIVITY_EVENTS = ["pointerdown", "keydown", "wheel", "touchstart", "scroll"] as const;
+const RESUME_AFTER_SIGN_IN_KEY = "citramac.resume_after_sign_in";
+const ACTIVITY_CHANNEL_KEY = "citramac.session_activity";
+const MAX_KEEPALIVE_MS = 15 * 60 * 1000;
 
 function inactivityMessage(): string {
   return "Session Timeout. Please sign in again.";
@@ -37,6 +34,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [sessionEndedMessage, setSessionEndedMessage] = useState<string | null>(null);
   const [sessionEndedEmail, setSessionEndedEmail] = useState<string | null>(null);
   const [resumeAfterSignIn, setResumeAfterSignIn] = useState<ResumeAfterSignIn | null>(null);
+  const [inactivityWarningSeconds, setInactivityWarningSeconds] = useState<number | null>(null);
 
   const claimsRef = useRef<AccessTokenClaims | null>(null);
   // Stamped when a session starts (page load, sign-in) and on each renewal.
@@ -44,20 +42,61 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const lastActivityAtRef = useRef(0);
   const refreshInFlightRef = useRef<Promise<TokenRefreshResult> | null>(null);
   const loggingOutRef = useRef(false);
+  const activityChannelRef = useRef<BroadcastChannel | null>(null);
+  const claims = useMemo(
+    () => (accessToken ? decodeAccessToken(accessToken) : null),
+    [accessToken],
+  );
 
   // On first load, a valid refresh_token cookie from a previous session
   // silently restores access — docs/05-AUTHENTICATION-FLOW.md §5.3.
   useEffect(() => {
-    authApi
-      .refresh()
-      .then(({ access }) => {
+    let cancelled = false;
+    let retryTimer = 0;
+
+    const restoreSession = async (attempt = 0) => {
+      try {
+        const { access } = await authApi.refresh();
+        if (cancelled) return;
         // Opening or reloading the page is activity.
         lastRefreshAtRef.current = Date.now();
         lastActivityAtRef.current = Date.now();
         setAccessToken(access);
-      })
-      .catch(() => setAccessToken(null))
-      .finally(() => setIsLoading(false));
+        setIsLoading(false);
+      } catch (error) {
+        if (cancelled) return;
+
+        if (error instanceof ApiError) {
+          const networkFailure = error.status === 0 || error.status >= 500;
+          const refreshRace =
+            error.status === 401 && error.code !== "MISSING_REFRESH_TOKEN";
+
+          if (networkFailure) {
+            const delay = Math.min(1000 * 2 ** attempt, 10000);
+            retryTimer = window.setTimeout(() => {
+              void restoreSession(attempt + 1);
+            }, delay);
+            return;
+          }
+
+          if (refreshRace && attempt < 2) {
+            retryTimer = window.setTimeout(() => {
+              void restoreSession(attempt + 1);
+            }, 400 * (attempt + 1));
+            return;
+          }
+        }
+
+        setAccessToken(null);
+        setIsLoading(false);
+      }
+    };
+
+    void restoreSession();
+    return () => {
+      cancelled = true;
+      if (retryTimer) window.clearTimeout(retryTimer);
+    };
   }, []);
 
   // apiClient has no React context of its own — this is how it tells us an
@@ -70,6 +109,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setAccessToken(null);
       setProfile(null);
       setWorkingBranch("");
+      setInactivityWarningSeconds(null);
       setSessionEndedMessage(message);
     });
     return () => setSessionInvalidatedHandler(null);
@@ -79,7 +119,15 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setSessionEndedMessage(null);
     setSessionEndedEmail(null);
   }, []);
-  const clearResumeAfterSignIn = useCallback(() => setResumeAfterSignIn(null), []);
+  const clearResumeAfterSignIn = useCallback(() => {
+    setResumeAfterSignIn(null);
+    try {
+      window.sessionStorage.removeItem(RESUME_AFTER_SIGN_IN_KEY);
+    } catch {
+      // Session storage can be unavailable in privacy modes; in-memory resume
+      // state still works for the normal sign-out/sign-in flow.
+    }
+  }, []);
 
   // The session timed out (or its refresh cookie is gone): back to sign-in,
   // addressed by name, with their email filled in, and — if the same person
@@ -88,16 +136,23 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const endSessionForInactivity = useCallback(() => {
     if (loggingOutRef.current) return;
     const current = claimsRef.current;
+    const resume = current
+      ? {
+          userId: current.user_id,
+          path: `${window.location.pathname}${window.location.search}${window.location.hash}`,
+        }
+      : null;
     setSessionEndedMessage(inactivityMessage());
     setSessionEndedEmail(current?.email ?? null);
-    setResumeAfterSignIn(
-      current
-        ? {
-            userId: current.user_id,
-            path: `${window.location.pathname}${window.location.search}${window.location.hash}`,
-          }
-        : null,
-    );
+    setInactivityWarningSeconds(null);
+    setResumeAfterSignIn(resume);
+    if (resume) {
+      try {
+        window.sessionStorage.setItem(RESUME_AFTER_SIGN_IN_KEY, JSON.stringify(resume));
+      } catch {
+        // Continue with in-memory resume state.
+      }
+    }
     setAccessToken(null);
     setProfile(null);
     setWorkingBranch("");
@@ -140,14 +195,61 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return () => setTokenRefresher(null, null);
   }, [refreshAccessToken, endSessionForInactivity]);
 
-  // Activity keeps the session alive (see KEEPALIVE_EVERY_MS). If the renewal
-  // reports the session already over, sign out now rather than on the next
-  // save — that would lose whatever was just typed.
+  const continueSession = useCallback(() => {
+    const now = Date.now();
+    lastActivityAtRef.current = now;
+    setInactivityWarningSeconds(null);
+    try {
+      activityChannelRef.current?.postMessage({ type: "activity", at: now });
+    } catch {
+      // Cross-tab activity sharing is best-effort.
+    }
+    void refreshAccessToken();
+  }, [refreshAccessToken]);
+
+  // Broadcast real activity to other tabs so one idle tab cannot sign the
+  // same user out while another tab is still being used.
+  useEffect(() => {
+    if (!accessToken) return;
+    if (!("BroadcastChannel" in window)) return;
+    const channel = new BroadcastChannel(ACTIVITY_CHANNEL_KEY);
+    activityChannelRef.current = channel;
+    channel.onmessage = (event: MessageEvent<{ type?: string; at?: number }>) => {
+      if (event.data?.type !== "activity" || typeof event.data.at !== "number") return;
+      lastActivityAtRef.current = Math.max(lastActivityAtRef.current, event.data.at);
+      setInactivityWarningSeconds(null);
+    };
+    return () => {
+      channel.close();
+      activityChannelRef.current = null;
+    };
+  }, [accessToken]);
+
+  // Activity renews only at policy-derived intervals, never on every browser
+  // event or background timer. For a 30-minute policy this is at most every
+  // 15 minutes; short test policies scale down to at least one second.
   useEffect(() => {
     if (!accessToken) return;
     const onActivity = () => {
-      lastActivityAtRef.current = Date.now();
-      if (Date.now() - lastRefreshAtRef.current < KEEPALIVE_EVERY_MS) return;
+      const now = Date.now();
+      lastActivityAtRef.current = now;
+      setInactivityWarningSeconds(null);
+      try {
+        activityChannelRef.current?.postMessage({ type: "activity", at: now });
+      } catch {
+        // Cross-tab activity sharing is best-effort.
+      }
+
+      const timeoutMinutes =
+        typeof claims?.session_timeout_minutes === "number"
+          ? claims.session_timeout_minutes
+          : 30;
+      const timeoutMs = timeoutMinutes * 60 * 1000;
+      const keepaliveEveryMs = Math.min(
+        MAX_KEEPALIVE_MS,
+        Math.max(1000, timeoutMs / 2),
+      );
+      if (now - lastRefreshAtRef.current < keepaliveEveryMs) return;
       void refreshAccessToken().then((result) => {
         if (result === "expired") endSessionForInactivity();
       });
@@ -155,12 +257,17 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     for (const name of ACTIVITY_EVENTS) {
       window.addEventListener(name, onActivity, { passive: true, capture: true });
     }
+    const onVisibility = () => {
+      if (document.visibilityState === "visible") onActivity();
+    };
+    document.addEventListener("visibilitychange", onVisibility);
     return () => {
       for (const name of ACTIVITY_EVENTS) {
         window.removeEventListener(name, onActivity, { capture: true });
       }
+      document.removeEventListener("visibilitychange", onVisibility);
     };
-  }, [accessToken, refreshAccessToken, endSessionForInactivity]);
+  }, [accessToken, claims, refreshAccessToken, endSessionForInactivity]);
 
   const login = useCallback(
     async (
@@ -173,6 +280,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       if ("access" in result) {
         lastRefreshAtRef.current = Date.now();
         lastActivityAtRef.current = Date.now();
+        setInactivityWarningSeconds(null);
         setAccessToken(result.access);
         return { requiresOtp: false };
       }
@@ -190,6 +298,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     const { access } = await authApi.loginVerifyOtp(otpToken, otp);
     lastRefreshAtRef.current = Date.now();
     lastActivityAtRef.current = Date.now();
+    setInactivityWarningSeconds(null);
     setAccessToken(access);
   }, []);
 
@@ -203,6 +312,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     loggingOutRef.current = true;
     const token = accessToken;
     setResumeAfterSignIn(null);
+    setInactivityWarningSeconds(null);
     setAccessToken(null);
     setProfile(null);
     setWorkingBranch("");
@@ -220,13 +330,32 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
   }, [accessToken]);
 
-  const claims = useMemo(
-    () => (accessToken ? decodeAccessToken(accessToken) : null),
-    [accessToken],
-  );
   useEffect(() => {
     claimsRef.current = claims;
   }, [claims]);
+
+  useEffect(() => {
+    if (!accessToken || !claims) return;
+    const timeoutMinutes =
+      typeof claims.session_timeout_minutes === "number"
+        ? claims.session_timeout_minutes
+        : 30;
+    const timeoutMs = timeoutMinutes * 60 * 1000;
+    const warningMs = Math.min(60 * 1000, timeoutMs / 2);
+    const checkInactivity = () => {
+      const remainingMs = timeoutMs - (Date.now() - lastActivityAtRef.current);
+      if (remainingMs <= 0) {
+        setInactivityWarningSeconds(null);
+        endSessionForInactivity();
+      } else if (remainingMs <= warningMs) {
+        setInactivityWarningSeconds(Math.max(1, Math.ceil(remainingMs / 1000)));
+      } else {
+        setInactivityWarningSeconds(null);
+      }
+    };
+    const timer = window.setInterval(checkInactivity, 1000);
+    return () => window.clearInterval(timer);
+  }, [accessToken, claims, endSessionForInactivity]);
 
   const refreshProfile = useCallback(async () => {
     if (!accessToken) return;
@@ -286,6 +415,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       clearSessionEndedMessage,
       resumeAfterSignIn,
       clearResumeAfterSignIn,
+      inactivityWarningSeconds,
+      continueSession,
     }),
     [
       accessToken,
@@ -302,8 +433,29 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       clearSessionEndedMessage,
       resumeAfterSignIn,
       clearResumeAfterSignIn,
+      inactivityWarningSeconds,
+      continueSession,
     ],
   );
 
-  return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
+  return (
+    <AuthContext.Provider value={value}>
+      {children}
+      {inactivityWarningSeconds !== null && (
+        <div
+          role="alert"
+          className="fixed bottom-4 left-1/2 z-[100] flex -translate-x-1/2 items-center gap-4 rounded-lg border border-amber-300 bg-white px-4 py-3 text-sm text-ink-900 shadow-lg"
+        >
+          <span>Session expires in {inactivityWarningSeconds}s.</span>
+          <button
+            type="button"
+            className="rounded-md bg-brand-green px-3 py-1.5 font-medium text-white"
+            onClick={continueSession}
+          >
+            Continue session
+          </button>
+        </div>
+      )}
+    </AuthContext.Provider>
+  );
 }

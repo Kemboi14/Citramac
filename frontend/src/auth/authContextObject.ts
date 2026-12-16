@@ -43,6 +43,8 @@ export interface AuthContextValue {
    * inactivity sign-out so they only need their password. */
   sessionEndedEmail: string | null;
   clearSessionEndedMessage: () => void;
+  inactivityWarningSeconds: number | null;
+  continueSession: () => void;
   /** Where to return after an inactivity sign-out — honoured only when the
    * same user signs back in (RootRedirect), never for someone else. */
   resumeAfterSignIn: ResumeAfterSignIn | null;
