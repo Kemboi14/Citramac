@@ -27,7 +27,7 @@ def _primary_role_name(user):
     return roles[0][0] if roles else ""
 
 
-def apply_identity_claims(token, user):
+def apply_identity_claims(token, user, session_timeout_minutes=None):
     """
     The user-identity claims every token carries (organization, branches,
     role, name). Shared by a new login (issue_tokens) and by RefreshView's
@@ -54,6 +54,8 @@ def apply_identity_claims(token, user):
     token["email"] = user.email
     token["first_name"] = user.first_name
     token["last_name"] = user.last_name
+    if session_timeout_minutes is not None:
+        token["session_timeout_minutes"] = session_timeout_minutes
 
 
 def issued_before_password_change(user, token):
@@ -91,7 +93,7 @@ def issue_tokens(user, remember=False):
 
     refresh = RefreshToken.for_user(user)
     refresh.set_exp(lifetime=timedelta(minutes=policy.session_timeout_minutes))
-    apply_identity_claims(refresh, user)
+    apply_identity_claims(refresh, user, policy.session_timeout_minutes)
     # One id per sign-in: rotation keeps it and access tokens copy it, so the
     # audit trail can group a session's actions without storing a token.
     refresh["sid"] = uuid.uuid4().hex

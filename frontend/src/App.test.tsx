@@ -42,6 +42,49 @@ describe("App routing", () => {
     await waitFor(() => expect(screen.getByText("Welcome to CITRAMAC")).toBeInTheDocument());
   });
 
+  it("does not log out when a page-load refresh has a temporary network failure", async () => {
+    const payload = btoa(
+      JSON.stringify({
+        user_id: "user-1",
+        organization_id: "org-1",
+        branch_ids: [],
+        role: "Clinical",
+        roles: ["Clinical"],
+        email: "doctor@example.test",
+        first_name: "Doctor",
+        last_name: "User",
+        exp: Math.floor(Date.now() / 1000) + 3600,
+        iat: Math.floor(Date.now() / 1000),
+      }),
+    );
+    const access = `header.${payload}.signature`;
+    let refreshCalls = 0;
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockImplementation((url: string) => {
+        if (url.toString().includes("/auth/refresh/")) {
+          refreshCalls += 1;
+          if (refreshCalls === 1) return Promise.reject(new TypeError("Failed to fetch"));
+          return Promise.resolve({
+            ok: true,
+            status: 200,
+            text: async () => JSON.stringify({ access }),
+          });
+        }
+        return Promise.resolve({
+          ok: false,
+          status: 404,
+          text: async () => JSON.stringify({ error: { code: "NOT_FOUND", message: "" } }),
+        });
+      }),
+    );
+
+    renderAt("/");
+    await waitFor(() => expect(refreshCalls).toBe(2), { timeout: 2500 });
+    expect(screen.queryByText("Welcome to CITRAMAC")).not.toBeInTheDocument();
+  });
+
   it("renders the activation flow's first step given an activation token", async () => {
     renderAt("/activate?token=abc123");
     await waitFor(() => expect(screen.getByText("Welcome to CITRAMAC")).toBeInTheDocument());
