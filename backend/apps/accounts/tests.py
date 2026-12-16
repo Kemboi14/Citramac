@@ -17,6 +17,7 @@ from apps.sysadmin_audit.models import AuditLogEntry
 from apps.tenancy.context import clear_tenant_context, platform_admin_context
 from apps.tenancy.models import Organization
 
+from .catalogue import CODENAMES
 from .models import (
     ActivationInvite,
     OneTimePassword,
@@ -1315,6 +1316,11 @@ class RolesAndStaffConsoleApiTests(APITestCase):
         )
         self.assertEqual(response.status_code, 201, response.data)
 
+    def test_database_contains_every_catalogue_permission(self):
+        with platform_admin_context():
+            available = set(Permission.objects.values_list("codename", flat=True))
+        self.assertTrue(CODENAMES <= available, sorted(CODENAMES - available))
+
     def test_org_admin_sees_only_organisation_permissions_with_descriptions(self):
         rows = self.client.get(
             reverse("permission-list"), HTTP_AUTHORIZATION=f"Bearer {self.org_access}"
@@ -1323,6 +1329,11 @@ class RolesAndStaffConsoleApiTests(APITestCase):
         self.assertEqual({r["scope"] for r in rows}, {"ORG"})
         self.assertTrue(all(r["label"] and r["description"] and r["module_label"] for r in rows))
         codenames = {r["codename"] for r in rows}
+        documents = {row["codename"]: row for row in rows if row["module"] == "documents"}
+        self.assertEqual(
+            documents["documents.financial"]["module_label"],
+            "Documents: prepare, approve & release",
+        )
         self.assertFalse([c for c in codenames if c.endswith(".delete") or ".ccp" in c])
         everything = self.client.get(
             reverse("permission-list"), HTTP_AUTHORIZATION=f"Bearer {self.super_access}"
@@ -1349,12 +1360,14 @@ class RolesAndStaffConsoleApiTests(APITestCase):
                     "codename", flat=True
                 )
             )
-            psychiatrist, therapist, clerk = (
+            psychiatrist, therapist, clerk, pharmacist = (
                 held("Psychiatrist"),
                 held("Therapist"),
                 held("Billing Clerk"),
+                held("Pharmacist"),
             )
             org_admin = held("Org Admin")
+            pharmacist_role = Role.objects.get(name="Pharmacist", organization__isnull=True)
         self.assertTrue(
             {
                 "clinical.medication.prescribe",
@@ -1371,6 +1384,8 @@ class RolesAndStaffConsoleApiTests(APITestCase):
             clerk & {"finance.manage", "documents.financial"},
             {"finance.manage", "documents.financial"},
         )
+        self.assertIn("pharmacy.dispense", pharmacist)
+        self.assertIn("Starts with permission to dispense", pharmacist_role.description)
         self.assertFalse([c for c in org_admin if c.startswith("platform.")])
 
     def test_staff_invite_creates_inactive_user_with_role_and_activation_invite(self):
@@ -2382,9 +2397,7 @@ class SecurityPolicyEnforcementTests(APITestCase):
         self.assertEqual(initial_refresh["session_timeout_minutes"], 1)
         self.assertEqual(AccessToken(access)["session_timeout_minutes"], 1)
 
-        response = self.client.post(
-            reverse("auth-refresh"), {"refresh": refresh}, format="json"
-        )
+        response = self.client.post(reverse("auth-refresh"), {"refresh": refresh}, format="json")
         self.assertEqual(response.status_code, 200, response.data)
         self.assertEqual(AccessToken(response.data["access"])["session_timeout_minutes"], 1)
         rotated_refresh = RefreshToken(self.client.cookies["refresh_token"].value)
@@ -2508,7 +2521,7 @@ class SessionRefreshConcurrencyTests(TransactionTestCase):
             )
             user = User.objects.create_user(
                 email="session-load@session-load-test-org.test",
-                password="TestOnly!Pass123",
+                password="Password123!",
                 organization=org,
                 is_active=True,
                 mfa_enabled=False,
@@ -2528,9 +2541,7 @@ class SessionRefreshConcurrencyTests(TransactionTestCase):
             close_old_connections()
             started = perf_counter()
             try:
-                response = APIClient().post(
-                    refresh_path, {"refresh": token}, format="json"
-                )
+                response = APIClient().post(refresh_path, {"refresh": token}, format="json")
                 return response.status_code, (perf_counter() - started) * 1000
             finally:
                 close_old_connections()

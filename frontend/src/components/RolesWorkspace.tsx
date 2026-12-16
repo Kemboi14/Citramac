@@ -80,24 +80,23 @@ export function RolesWorkspace({
 
   useEffect(() => {
     if (!accessToken) return;
-    void Promise.resolve().then(() =>
-      Promise.all([
-        listRoles(accessToken),
-        listPermissions(accessToken, mode === "platform" ? "PLATFORM" : "ORG"),
-      ])
-        .then(([roleRows, permissionRows]) => {
-          setRoles(roleRows);
-          onRolesChange?.(roleRows);
-          setPermissions(permissionRows);
-          const first =
-            roleRows.find((r) => r.is_active && r.kind !== "built_in") ??
-            roleRows.find((r) => r.is_active) ??
-            roleRows[0];
-          setSelectedId(first?.id ?? null);
-        })
-        .catch((err) => setLoadError(errorText(err, "Couldn't load roles and permissions.")))
-        .finally(() => setLoading(false)),
-    );
+    void Promise.resolve()
+      .then(() => {
+        setSelectedId(null);
+        setLoading(true);
+        setLoadError(null);
+        return Promise.all([
+          listRoles(accessToken),
+          listPermissions(accessToken, mode === "platform" ? "PLATFORM" : "ORG"),
+        ]);
+      })
+      .then(([roleRows, permissionRows]) => {
+        setRoles(roleRows);
+        onRolesChange?.(roleRows);
+        setPermissions(permissionRows);
+      })
+      .catch((err) => setLoadError(errorText(err, "Couldn't load roles and permissions.")))
+      .finally(() => setLoading(false));
     // onRolesChange is a parent callback; reloading on its identity would loop.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [accessToken, mode]);
@@ -210,8 +209,11 @@ export function RolesWorkspace({
           onCopy={() => setCreating({ copyFrom: selected.id })}
         />
       ) : (
-        <section className="rounded-lg border border-surface-border bg-surface-card p-6 text-sm text-ink-500 shadow-sm">
-          Choose a role to see what it allows and who holds it.
+        <section className="flex min-h-64 flex-col items-center justify-center rounded-lg border border-surface-border bg-surface-card p-6 text-center shadow-sm">
+          <h2 className="font-display text-lg font-semibold text-ink-900">Select a role</h2>
+          <p className="mt-2 max-w-md text-sm text-ink-500">
+            Choose a role from the list to see or assign its permissions and review who holds it.
+          </p>
         </section>
       )}
 
@@ -319,7 +321,7 @@ function RoleDetail({
     }
   };
 
-  const granted = permissions.filter((p) => saved.has(p.id)).length;
+  const granted = permissions.filter((p) => draft.has(p.id)).length;
 
   return (
     <div className="flex min-w-0 flex-col gap-5">
@@ -335,7 +337,7 @@ function RoleDetail({
             </div>
             <p className="mt-1 text-sm text-ink-500">
               {role.user_count} {role.user_count === 1 ? holderWord : `${holderWord}s`} ·{" "}
-              {locked ? "access fixed" : `${granted} of ${permissions.length} permissions`}
+              {locked ? "access fixed" : `${granted} of ${permissions.length} permissions selected`}
             </p>
           </div>
           <div className="flex flex-wrap gap-2">
@@ -415,8 +417,53 @@ function RoleDetail({
         </div>
       </section>
 
+      {dirty && editable && (
+        <div
+          role="status"
+          className="sticky top-16 z-10 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-brand-green/20 bg-surface-card p-3 shadow-sm"
+        >
+          <span className="text-sm font-semibold text-ink-900">Unsaved changes</span>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              className={SECONDARY}
+              disabled={busy}
+              onClick={() => {
+                setName(role.name);
+                setDescription(role.description);
+                setDraft(new Set(role.permissions));
+                setError(null);
+              }}
+            >
+              Discard
+            </button>
+            <button
+              type="button"
+              className={PRIMARY}
+              disabled={busy}
+              onClick={() => {
+                setError(null);
+                if (permissionsDirty) setConfirmSave(true);
+                else void save();
+              }}
+            >
+              {busy && !confirmSave ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
+              Save changes
+            </button>
+          </div>
+          {error && !confirmSave && !confirmRetire && (
+            <p role="alert" className="w-full text-sm text-status-red">
+              {error}
+            </p>
+          )}
+        </div>
+      )}
+
       <section className="rounded-lg border border-surface-border bg-surface-card p-5 shadow-sm">
         <h3 className="mb-3 font-display text-base font-semibold text-ink-900">Permissions</h3>
+        <p className="mb-4 text-sm text-ink-500">
+          Choose the access this role needs. Search or show details to find the right permission.
+        </p>
         {locked ? (
           <p className="text-sm text-ink-700">
             {mode === "platform"
@@ -432,41 +479,6 @@ function RoleDetail({
             disabled={!editable}
             onToggle={toggle}
           />
-        )}
-        {editable && (
-          <div className="mt-4 flex flex-wrap items-center gap-3">
-            <button
-              type="button"
-              className={PRIMARY}
-              disabled={!dirty || busy}
-              onClick={() => {
-                setError(null);
-                if (permissionsDirty) setConfirmSave(true);
-                else void save();
-              }}
-            >
-              {busy && !confirmSave ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
-              Save changes
-            </button>
-            {dirty && (
-              <button
-                type="button"
-                className={SECONDARY}
-                onClick={() => {
-                  setName(role.name);
-                  setDescription(role.description);
-                  setDraft(new Set(role.permissions));
-                }}
-              >
-                Discard
-              </button>
-            )}
-            {error && !confirmSave && !confirmRetire && (
-              <span role="alert" className="text-sm text-status-red">
-                {error}
-              </span>
-            )}
-          </div>
         )}
       </section>
 

@@ -3164,3 +3164,26 @@ From a review of `insurance_claims` ("do e-claims better"). Each item fixes exis
    (a double click raised two preauths at SHA), as does removing a document from SHA's claim.
 
 Not clinical data capture; no FHIR change. Reversibility: cheap. No migration, no record changes.
+
+### 2026-12-16 — permission-aware clinical routes
+
+From the permission-catalogue audit:
+
+1. Clinical navigation stays filtered by the user's active-branch permissions, and direct clinical
+   routes now check the same permission codenames before mounting a feature page. A route with no
+   declared access policy fails closed. My Tasks, profile, feedback, manual and notifications
+   remain available to signed-in staff; the clinical landing page routes each person to an allowed
+   module. Org Admin retains its fixed administrator access.
+2. The route guard waits for the current user's permission profile. If it cannot be loaded, the
+   feature page stays closed and the user can retry. Hiding a link or guarding a client route is
+   not the security boundary: every API continues to enforce its own module or view permission.
+3. The Auditor can open the audit log and shared staff utilities, but not Org Admin-only download
+   requests. API endpoints without a `ModuleAccess` route rule must keep an explicit view-level
+   check; new sensitive API routes need a permission-coverage test.
+4. No permission codenames were added. `clinical.risk_alerts.receive` remains in the catalogue but
+   has no runtime notification path yet; do not treat it as an effective notification permission
+   until the owner confirms the clinical notification behaviour. `platform.*` permissions remain
+   placeholders and grant no console access.
+
+Not clinical data capture; no FHIR resource or record change. Reversibility: cheap. Route guards,
+permission metadata and a choices-only description migration.

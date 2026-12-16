@@ -62,7 +62,7 @@ export function ConfirmDialog({
           role="alertdialog"
           aria-modal="true"
           aria-labelledby="confirm-dialog-title"
-          className={`flex w-full ${compact ? "max-w-[360px]" : "max-w-[480px]"} animate-scale-in flex-col overflow-hidden rounded-[14px] bg-surface-card shadow-md`}
+          className={`flex max-h-[calc(100dvh_-_3rem)] w-full ${compact ? "max-w-[360px]" : "max-w-[480px]"} animate-scale-in flex-col overflow-hidden rounded-[14px] bg-surface-card shadow-md`}
         >
           {compact ? (
             <div className="flex flex-col items-center px-6 pt-6 text-center">
@@ -84,7 +84,7 @@ export function ConfirmDialog({
               </h2>
             </div>
           ) : (
-            <div className="flex items-start justify-between gap-4 border-b border-surface-border px-6 py-5">
+            <div className="flex shrink-0 items-start justify-between gap-4 border-b border-surface-border px-6 py-5">
               <div
                 id="confirm-dialog-title"
                 className="font-display text-lg font-bold text-ink-900"
@@ -103,7 +103,7 @@ export function ConfirmDialog({
             </div>
           )}
           <div
-            className={`flex flex-col gap-3 text-sm leading-relaxed text-ink-700 ${compact ? "items-center px-6 pb-5 pt-1.5 text-center text-[13px]" : "px-6 py-6"}`}
+            className={`min-h-0 flex-1 overflow-y-auto overscroll-contain flex flex-col gap-3 text-sm leading-relaxed text-ink-700 ${compact ? "items-center px-6 pb-5 pt-1.5 text-center text-[13px]" : "px-6 py-6"}`}
           >
             {children}
             {error && (
@@ -113,7 +113,7 @@ export function ConfirmDialog({
             )}
           </div>
           <div
-            className={`flex justify-end gap-2 ${compact ? "px-6 pb-6 [&>button]:flex-1 [&>button]:justify-center" : "gap-3 border-t border-surface-border px-6 py-4"}`}
+            className={`flex shrink-0 justify-end gap-2 ${compact ? "px-6 pb-6 [&>button]:flex-1 [&>button]:justify-center" : "gap-3 border-t border-surface-border px-6 py-4"}`}
           >
             <button
               type="button"
