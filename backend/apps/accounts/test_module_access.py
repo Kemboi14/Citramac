@@ -8,8 +8,9 @@ from django.urls import reverse
 from apps.client_registry.models import Patient
 from apps.tenancy.context import platform_admin_context
 
+from .catalogue import CODENAMES
 from .models import Role
-from .module_access import CLINICAL, FIND_CLIENT, PHARMACY, REGISTRATION, rule_for
+from .module_access import CLINICAL, FIND_CLIENT, PHARMACY, REGISTRATION, RULES, rule_for
 from .test_branch_access import BranchAccessTestCase
 
 
@@ -28,6 +29,16 @@ class RuleTests(SimpleTestCase):
         for path in ("/api/v1/me/profile/", "/api/v1/notifications/", "/api/v1/platform/branding/"):
             self.assertIsNone(rule_for(path), path)
         self.assertEqual(rule_for("/api/v1/care/valuesets/"), (None, None))
+
+    def test_every_module_access_rule_uses_catalogued_permissions(self):
+        used = {
+            codename
+            for _, read_permissions, write_permissions in RULES
+            for permissions in (read_permissions, write_permissions)
+            if permissions
+            for codename in permissions
+        }
+        self.assertEqual(used - CODENAMES, set())
 
 
 class ModuleAccessTests(BranchAccessTestCase):

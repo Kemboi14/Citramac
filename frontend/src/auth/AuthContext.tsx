@@ -31,6 +31,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [accessToken, setAccessToken] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [profile, setProfile] = useState<MyProfile | null>(null);
+  const [profileLoading, setProfileLoading] = useState(false);
+  const [profileLoadError, setProfileLoadError] = useState(false);
   const [sessionEndedMessage, setSessionEndedMessage] = useState<string | null>(null);
   const [sessionEndedEmail, setSessionEndedEmail] = useState<string | null>(null);
   const [resumeAfterSignIn, setResumeAfterSignIn] = useState<ResumeAfterSignIn | null>(null);
@@ -61,6 +63,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         // Opening or reloading the page is activity.
         lastRefreshAtRef.current = Date.now();
         lastActivityAtRef.current = Date.now();
+        setProfileLoading(true);
+        setProfileLoadError(false);
         setAccessToken(access);
         setIsLoading(false);
       } catch (error) {
@@ -68,8 +72,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
         if (error instanceof ApiError) {
           const networkFailure = error.status === 0 || error.status >= 500;
-          const refreshRace =
-            error.status === 401 && error.code !== "MISSING_REFRESH_TOKEN";
+          const refreshRace = error.status === 401 && error.code !== "MISSING_REFRESH_TOKEN";
 
           if (networkFailure) {
             const delay = Math.min(1000 * 2 ** attempt, 10000);
@@ -80,9 +83,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           }
 
           if (refreshRace && attempt < 2) {
-            retryTimer = window.setTimeout(() => {
-              void restoreSession(attempt + 1);
-            }, 400 * (attempt + 1));
+            retryTimer = window.setTimeout(
+              () => {
+                void restoreSession(attempt + 1);
+              },
+              400 * (attempt + 1),
+            );
             return;
           }
         }
@@ -108,6 +114,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setSessionInvalidatedHandler((message) => {
       setAccessToken(null);
       setProfile(null);
+      setProfileLoading(false);
+      setProfileLoadError(false);
       setWorkingBranch("");
       setInactivityWarningSeconds(null);
       setSessionEndedMessage(message);
@@ -155,6 +163,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
     setAccessToken(null);
     setProfile(null);
+    setProfileLoading(false);
+    setProfileLoadError(false);
     setWorkingBranch("");
   }, []);
 
@@ -169,6 +179,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           try {
             const { access } = await authApi.refresh();
             lastRefreshAtRef.current = Date.now();
+            setProfileLoading(true);
+            setProfileLoadError(false);
             setAccessToken(access);
             return { access };
           } catch (error) {
@@ -241,14 +253,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       }
 
       const timeoutMinutes =
-        typeof claims?.session_timeout_minutes === "number"
-          ? claims.session_timeout_minutes
-          : 30;
+        typeof claims?.session_timeout_minutes === "number" ? claims.session_timeout_minutes : 30;
       const timeoutMs = timeoutMinutes * 60 * 1000;
-      const keepaliveEveryMs = Math.min(
-        MAX_KEEPALIVE_MS,
-        Math.max(1000, timeoutMs / 2),
-      );
+      const keepaliveEveryMs = Math.min(MAX_KEEPALIVE_MS, Math.max(1000, timeoutMs / 2));
       if (now - lastRefreshAtRef.current < keepaliveEveryMs) return;
       void refreshAccessToken().then((result) => {
         if (result === "expired") endSessionForInactivity();
@@ -281,6 +288,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         lastRefreshAtRef.current = Date.now();
         lastActivityAtRef.current = Date.now();
         setInactivityWarningSeconds(null);
+        setProfileLoading(true);
+        setProfileLoadError(false);
         setAccessToken(result.access);
         return { requiresOtp: false };
       }
@@ -299,6 +308,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     lastRefreshAtRef.current = Date.now();
     lastActivityAtRef.current = Date.now();
     setInactivityWarningSeconds(null);
+    setProfileLoading(true);
+    setProfileLoadError(false);
     setAccessToken(access);
   }, []);
 
@@ -315,6 +326,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setInactivityWarningSeconds(null);
     setAccessToken(null);
     setProfile(null);
+    setProfileLoading(false);
+    setProfileLoadError(false);
     setWorkingBranch("");
     if (token) {
       authApi
@@ -337,9 +350,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (!accessToken || !claims) return;
     const timeoutMinutes =
-      typeof claims.session_timeout_minutes === "number"
-        ? claims.session_timeout_minutes
-        : 30;
+      typeof claims.session_timeout_minutes === "number" ? claims.session_timeout_minutes : 30;
     const timeoutMs = timeoutMinutes * 60 * 1000;
     const warningMs = Math.min(60 * 1000, timeoutMs / 2);
     const checkInactivity = () => {
@@ -359,20 +370,22 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const refreshProfile = useCallback(async () => {
     if (!accessToken) return;
+    setProfileLoading(true);
+    setProfileLoadError(false);
     try {
       setProfile(await getMyProfile(accessToken));
-    } catch {
-      // Best-effort — a stale/missing profile just means the initials
-      // fallback and a loading organisation pill show instead, never worth
-      // surfacing as an app-wide error.
+    } catch (error) {
+      setProfile(null);
+      setProfileLoadError(true);
+      console.error("Could not refresh the signed-in user's profile", error);
+    } finally {
+      setProfileLoading(false);
     }
   }, [accessToken]);
 
   useEffect(() => {
-    // No "else clear profile" branch needed — it starts out `null` and
-    // `logout()` already resets it explicitly on that transition. Re-fetched
-    // on every token change (each silent refresh too), so a branch or role
-    // change made by an admin shows up without a fresh sign-in.
+    // Re-fetch on every token change (including silent refreshes) so branch
+    // or role changes made by an admin show up without a fresh sign-in.
     if (!accessToken) return;
     let ignore = false;
     getMyProfile(accessToken)
@@ -389,8 +402,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         if (working && !allowed) setWorkingBranch("");
         setProfile(fetched);
       })
-      .catch(() => {
-        // Best-effort — see refreshProfile's own comment.
+      .catch((error) => {
+        if (ignore) return;
+        setProfile(null);
+        setProfileLoadError(true);
+        console.error("Could not load the signed-in user's profile", error);
+      })
+      .finally(() => {
+        if (!ignore) setProfileLoading(false);
       });
     return () => {
       ignore = true;
@@ -409,6 +428,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       logout,
       avatarUrl,
       profile,
+      profileLoading,
+      profileLoadError,
       refreshProfile,
       sessionEndedMessage,
       sessionEndedEmail,
@@ -427,6 +448,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       logout,
       avatarUrl,
       profile,
+      profileLoading,
+      profileLoadError,
       refreshProfile,
       sessionEndedMessage,
       sessionEndedEmail,

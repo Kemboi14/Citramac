@@ -6,11 +6,7 @@ import { ForgotPasswordPage } from "./auth/ForgotPasswordPage";
 import { LoginPage } from "./auth/LoginPage";
 import { CookieNotice } from "./legal/CookieNotice";
 import { CookiesPage } from "./legal/CookiesPage";
-import {
-  ProtectedRoute,
-  ResumeAfterSignInCleanup,
-  RootRedirect,
-} from "./auth/ProtectedRoute";
+import { ProtectedRoute, ResumeAfterSignInCleanup, RootRedirect } from "./auth/ProtectedRoute";
 
 /** Remount a client page when only the client in the URL changes, so the
  * previous client's data is never shown under the new client's name. */
@@ -34,6 +30,10 @@ function lazyNamed<T extends ComponentType<any>>(
 const ClinicalWorkspaceShell = lazyNamed(
   () => import("./shells/ClinicalWorkspaceShell"),
   "ClinicalWorkspaceShell",
+);
+const ClinicalRouteGuard = lazyNamed(
+  () => import("./shells/ClinicalRouteGuard"),
+  "ClinicalRouteGuard",
 );
 const OrgAdminShell = lazyNamed(() => import("./shells/OrgAdminShell"), "OrgAdminShell");
 const SuperAdminShell = lazyNamed(() => import("./shells/SuperAdminShell"), "SuperAdminShell");
@@ -403,11 +403,12 @@ function App() {
         <Route element={<ProtectedRoute allowedRoles={["Org Admin", "Auditor"]} />}>
           <Route path="/org-admin" element={<OrgAdminShell />}>
             <Route path="audit-log" element={<OrgAuditLogPage />} />
-            <Route path="download-requests" element={<DownloadRequestsPage />} />
             <Route path="feedback" element={<FeedbackPage />} />
             <Route path="manual" element={<UserManualPage />} />
+            <Route path="notifications" element={<NotificationsPage />} />
             <Route element={<ProtectedRoute allowedRoles={["Org Admin"]} />}>
               <Route index element={<OrgDashboardPage />} />
+              <Route path="download-requests" element={<DownloadRequestsPage />} />
               <Route path="wards" element={<WardBedManagementPage />} />
               <Route path="branches" element={<BranchesAndDepartmentsPage />} />
               <Route path="staff" element={<StaffTeamPage />} />
@@ -427,138 +428,139 @@ function App() {
               <Route path="breach-incidents" element={<BreachIncidentsPage />} />
               <Route path="support-access" element={<SupportAccessPage />} />
               <Route path="data-protection" element={<DataProtectionPage />} />
-              <Route path="notifications" element={<NotificationsPage />} />
             </Route>
           </Route>
         </Route>
 
         {/* Everyone else authenticated (Doctor, Nurse, Therapist, etc.) — the frontline Clinical Workspace. */}
         <Route element={<ProtectedRoute />}>
-          <Route path="/clinical" element={<ClinicalWorkspaceShell />}>
-            <Route index element={<ClinicalHome />} />
-            <Route path="caseload" element={<CaseloadPage />} />
-            <Route path="tasks" element={<MyTasksPage />} />
-            <Route path="registration" element={<RegistrationPage />} />
-            <Route path="triage" element={<TriageWorklistPage />} />
-            <Route path="triage/:triageId" element={<TriageEncounterPage />} />
-            <Route path="psychiatry" element={<PsychiatryAssessmentsPage />} />
-            <Route path="psychiatry/queue" element={<PsychiatryQueuePage />} />
-            <Route
-              path="psychiatry/assessments/:patientId"
-              element={<PsychiatryAssessmentPage />}
-            />
-            <Route path="withdrawal/:patientId" element={<WithdrawalPage />} />
-            <Route path="clients/:patientId" element={<Navigate to="triage" replace />} />
-            <Route
-              path="clients/:patientId/actions/:actionKey"
-              element={<ByClient page={InterventionPage} />}
-            />
-            <Route path="clients/:patientId/report" element={<ClientReportPage />} />
-            <Route
-              path="clients/:patientId/allergies"
-              element={<ByClient page={AllergiesPage} />}
-            />
-            <Route path="clients/:patientId/registration" element={<RegistrationDetailsPage />} />
-            <Route path="clients/:patientId/:view" element={<ClientRecordPage />} />
-            <Route path="inpatient" element={<InpatientAdmissionsPage />} />
-            <Route path="inpatient/ward" element={<WardBoardPage />} />
-            <Route path="psychotherapy/individual" element={<PsychotherapyClientsPage />} />
-            <Route
-              path="psychotherapy/individual/session/:patientId"
-              element={<PsychotherapySessionPage />}
-            />
-            <Route
-              path="psychotherapy/individual/session/:patientId/:episodeId"
-              element={<PsychotherapySessionPage />}
-            />
-            <Route
-              path="psychotherapy/individual/session/:patientId/:episodeId/note/:noteId"
-              element={<PsychotherapySessionPage />}
-            />
-            <Route
-              path="psychotherapy/family"
-              element={<PsychotherapyClientsPage kind="family" />}
-            />
-            <Route
-              path="psychotherapy/family/session/:patientId"
-              element={<PsychotherapySessionPage kind="family" />}
-            />
-            <Route
-              path="psychotherapy/family/session/:patientId/:episodeId"
-              element={<PsychotherapySessionPage kind="family" />}
-            />
-            <Route
-              path="psychotherapy/family/session/:patientId/:episodeId/note/:noteId"
-              element={<PsychotherapySessionPage kind="family" />}
-            />
-            <Route path="psychotherapy/group" element={<GroupProgrammePage />} />
-            <Route path="documents" element={<DocumentsPage />} />
-            <Route path="referrals" element={<ReferralsPage />} />
-            <Route path="referrals/worklist" element={<PsychiatryQueuePage />} />
-            <Route path="referrals/documents" element={<DocumentsPage />} />
-            <Route path="discharge" element={<DischargePlanningPage />} />
-            <Route path="follow-up" element={<FollowUpPage />} />
-            <Route path="followup" element={<Navigate to="/clinical/follow-up" replace />} />
-            <Route
-              path="discharge/summary"
-              element={<Navigate to="/clinical/discharge" replace />}
-            />
-            <Route path="documents/new/:templateId" element={<NewDocumentPage />} />
-            <Route path="documents/generated/:id" element={<GeneratedDocumentPage />} />
-            <Route path="documents/:assessmentId" element={<SignedTriageDocumentPage />} />
-            <Route path="billing" element={<BillingPage />} />
-            <Route path="reports" element={<ReportsPage />} />
-            <Route path="reports/clinical" element={<ClinicalReportPage />} />
-            <Route path="reports/moh" element={<MohReportsPage />} />
-            <Route path="registry" element={<ClientRegistryPage />} />
-            {/* The v3 client workspace and Client History were retired (2026-11-26):
+          <Route element={<ClinicalRouteGuard />}>
+            <Route path="/clinical" element={<ClinicalWorkspaceShell />}>
+              <Route index element={<ClinicalHome />} />
+              <Route path="caseload" element={<CaseloadPage />} />
+              <Route path="tasks" element={<MyTasksPage />} />
+              <Route path="registration" element={<RegistrationPage />} />
+              <Route path="triage" element={<TriageWorklistPage />} />
+              <Route path="triage/:triageId" element={<TriageEncounterPage />} />
+              <Route path="psychiatry" element={<PsychiatryAssessmentsPage />} />
+              <Route path="psychiatry/queue" element={<PsychiatryQueuePage />} />
+              <Route
+                path="psychiatry/assessments/:patientId"
+                element={<PsychiatryAssessmentPage />}
+              />
+              <Route path="withdrawal/:patientId" element={<WithdrawalPage />} />
+              <Route path="clients/:patientId" element={<Navigate to="triage" replace />} />
+              <Route
+                path="clients/:patientId/actions/:actionKey"
+                element={<ByClient page={InterventionPage} />}
+              />
+              <Route path="clients/:patientId/report" element={<ClientReportPage />} />
+              <Route
+                path="clients/:patientId/allergies"
+                element={<ByClient page={AllergiesPage} />}
+              />
+              <Route path="clients/:patientId/registration" element={<RegistrationDetailsPage />} />
+              <Route path="clients/:patientId/:view" element={<ClientRecordPage />} />
+              <Route path="inpatient" element={<InpatientAdmissionsPage />} />
+              <Route path="inpatient/ward" element={<WardBoardPage />} />
+              <Route path="psychotherapy/individual" element={<PsychotherapyClientsPage />} />
+              <Route
+                path="psychotherapy/individual/session/:patientId"
+                element={<PsychotherapySessionPage />}
+              />
+              <Route
+                path="psychotherapy/individual/session/:patientId/:episodeId"
+                element={<PsychotherapySessionPage />}
+              />
+              <Route
+                path="psychotherapy/individual/session/:patientId/:episodeId/note/:noteId"
+                element={<PsychotherapySessionPage />}
+              />
+              <Route
+                path="psychotherapy/family"
+                element={<PsychotherapyClientsPage kind="family" />}
+              />
+              <Route
+                path="psychotherapy/family/session/:patientId"
+                element={<PsychotherapySessionPage kind="family" />}
+              />
+              <Route
+                path="psychotherapy/family/session/:patientId/:episodeId"
+                element={<PsychotherapySessionPage kind="family" />}
+              />
+              <Route
+                path="psychotherapy/family/session/:patientId/:episodeId/note/:noteId"
+                element={<PsychotherapySessionPage kind="family" />}
+              />
+              <Route path="psychotherapy/group" element={<GroupProgrammePage />} />
+              <Route path="documents" element={<DocumentsPage />} />
+              <Route path="referrals" element={<ReferralsPage />} />
+              <Route path="referrals/worklist" element={<PsychiatryQueuePage />} />
+              <Route path="referrals/documents" element={<DocumentsPage />} />
+              <Route path="discharge" element={<DischargePlanningPage />} />
+              <Route path="follow-up" element={<FollowUpPage />} />
+              <Route path="followup" element={<Navigate to="/clinical/follow-up" replace />} />
+              <Route
+                path="discharge/summary"
+                element={<Navigate to="/clinical/discharge" replace />}
+              />
+              <Route path="documents/new/:templateId" element={<NewDocumentPage />} />
+              <Route path="documents/generated/:id" element={<GeneratedDocumentPage />} />
+              <Route path="documents/:assessmentId" element={<SignedTriageDocumentPage />} />
+              <Route path="billing" element={<BillingPage />} />
+              <Route path="reports" element={<ReportsPage />} />
+              <Route path="reports/clinical" element={<ClinicalReportPage />} />
+              <Route path="reports/moh" element={<MohReportsPage />} />
+              <Route path="registry" element={<ClientRegistryPage />} />
+              {/* The v3 client workspace and Client History were retired (2026-11-26):
                 the client record and the v5 intake replace them. */}
-            <Route path="patient" element={<Navigate to="/clinical/registry" replace />} />
-            <Route path="attachments" element={<AttachmentsPage />} />
-            <Route path="appointments" element={<AppointmentsPage />} />
-            <Route path="client-history" element={<Navigate to="/clinical/registry" replace />} />
-            <Route path="ipd/nursing" element={<NursingCarePage />} />
-            {/* The v3 Triage & MSE and encounter (SOAP) screens were retired: triage is
+              <Route path="patient" element={<Navigate to="/clinical/registry" replace />} />
+              <Route path="attachments" element={<AttachmentsPage />} />
+              <Route path="appointments" element={<AppointmentsPage />} />
+              <Route path="client-history" element={<Navigate to="/clinical/registry" replace />} />
+              <Route path="ipd/nursing" element={<NursingCarePage />} />
+              {/* The v3 Triage & MSE and encounter (SOAP) screens were retired: triage is
                 the v5 worklist, notes are progress notes on the client record. */}
-            <Route path="triage-mse" element={<Navigate to="/clinical/triage" replace />} />
-            <Route path="review" element={<ClinicalReviewPage />} />
-            <Route path="encounter" element={<Navigate to="/clinical/registry" replace />} />
-            <Route path="lims" element={<LimsPage />} />
-            <Route path="pharmacy" element={<PharmacyPage />} />
-            <Route path="pharmacy/depots" element={<DepotsDuePage />} />
-            <Route path="pharmacy/requests" element={<PharmacyRequestsPage />} />
-            <Route path="pharmacy/stock" element={<PharmacyStockPage />} />
-            <Route path="pharmacy/controlled" element={<PharmacyControlledPage />} />
-            <Route path="pharmacy/ingredients" element={<MedicineIngredientsPage />} />
-            {/* One admission flow (legal status first): the old ADT screen redirects. */}
-            <Route path="ipd" element={<Navigate to="/clinical/inpatient" replace />} />
-            {/* The v3 session pages are retired: sessions are recorded in the
+              <Route path="triage-mse" element={<Navigate to="/clinical/triage" replace />} />
+              <Route path="review" element={<ClinicalReviewPage />} />
+              <Route path="encounter" element={<Navigate to="/clinical/registry" replace />} />
+              <Route path="lims" element={<LimsPage />} />
+              <Route path="pharmacy" element={<PharmacyPage />} />
+              <Route path="pharmacy/depots" element={<DepotsDuePage />} />
+              <Route path="pharmacy/requests" element={<PharmacyRequestsPage />} />
+              <Route path="pharmacy/stock" element={<PharmacyStockPage />} />
+              <Route path="pharmacy/controlled" element={<PharmacyControlledPage />} />
+              <Route path="pharmacy/ingredients" element={<MedicineIngredientsPage />} />
+              {/* One admission flow (legal status first): the old ADT screen redirects. */}
+              <Route path="ipd" element={<Navigate to="/clinical/inpatient" replace />} />
+              {/* The v3 session pages are retired: sessions are recorded in the
                 psychotherapy module, which enforces the therapy contract. */}
-            <Route
-              path="mhp/individual"
-              element={<Navigate to="/clinical/psychotherapy/individual" replace />}
-            />
-            <Route
-              path="mhp/family"
-              element={<Navigate to="/clinical/psychotherapy/family" replace />}
-            />
-            <Route
-              path="mhp/group"
-              element={<Navigate to="/clinical/psychotherapy/group" replace />}
-            />
-            <Route path="mhp/supervision" element={<SupervisionRequestsPage />} />
-            <Route path="mhp/supervision/:id" element={<SupervisionRequestDetailPage />} />
-            <Route path="mhp/nacada" element={<NacadaReportPage />} />
-            <Route path="profile" element={<MyProfilePage />} />
-            <Route path="feedback" element={<FeedbackPage />} />
-            <Route path="manual" element={<UserManualPage />} />
-            <Route path="notifications" element={<NotificationsPage showDecisionInbox />} />
+              <Route
+                path="mhp/individual"
+                element={<Navigate to="/clinical/psychotherapy/individual" replace />}
+              />
+              <Route
+                path="mhp/family"
+                element={<Navigate to="/clinical/psychotherapy/family" replace />}
+              />
+              <Route
+                path="mhp/group"
+                element={<Navigate to="/clinical/psychotherapy/group" replace />}
+              />
+              <Route path="mhp/supervision" element={<SupervisionRequestsPage />} />
+              <Route path="mhp/supervision/:id" element={<SupervisionRequestDetailPage />} />
+              <Route path="mhp/nacada" element={<NacadaReportPage />} />
+              <Route path="profile" element={<MyProfilePage />} />
+              <Route path="feedback" element={<FeedbackPage />} />
+              <Route path="manual" element={<UserManualPage />} />
+              <Route path="notifications" element={<NotificationsPage showDecisionInbox />} />
 
-            {/*
+              {/*
               Honest placeholders — nav leaves from the new mockup with no
               backing model/spec anywhere (docs/07-CLINICAL-MODULES-SPEC.md).
               See /home/nick/.claude/plans/drifting-baking-falcon.md.
             */}
+            </Route>
           </Route>
         </Route>
 

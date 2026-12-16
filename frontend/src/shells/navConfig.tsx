@@ -178,6 +178,10 @@ const REGISTRATION = "records.registration";
 const PHARMACY = "pharmacy.dispense";
 const LAB = ["laboratory.results.validate", "laboratory.results.unvalidated.view"];
 const FINANCE = "finance.manage";
+const DELIVER_PSYCHOTHERAPY = "clinical.psychotherapy.deliver";
+const SUPERVISION = "clinical.supervision.manage";
+const NACADA = "reports.nacada.send";
+const MOH = "reports.moh.compile";
 const DOCUMENTS = [
   CLINICAL,
   "documents.administrative",
@@ -218,13 +222,13 @@ export const CLINICAL_NAV: NavGroup[] = [
             to: "/clinical/psychotherapy/individual",
             matchPrefix: true,
             icon: MessageCircleHeart,
-            permission: "clinical.psychotherapy.deliver",
+            permission: DELIVER_PSYCHOTHERAPY,
           },
           {
             label: "Family Psychotherapy",
             to: "/clinical/psychotherapy/family",
             icon: House,
-            permission: "clinical.psychotherapy.deliver",
+            permission: DELIVER_PSYCHOTHERAPY,
           },
           // Every clinical member of staff runs group sessions; only the "Group
           // psychotherapy" category needs the deliver permission (server-checked).
@@ -295,7 +299,7 @@ export const CLINICAL_NAV: NavGroup[] = [
         label: "Supervision requests",
         to: "/clinical/mhp/supervision",
         icon: ShieldCheck,
-        permission: [CLINICAL, "clinical.supervision.manage"],
+        permission: [CLINICAL, SUPERVISION],
       },
       {
         label: "Reports & analytics",
@@ -317,13 +321,13 @@ export const CLINICAL_NAV: NavGroup[] = [
             label: "MOH reports",
             to: "/clinical/reports/moh",
             icon: FileBarChart,
-            permission: "reports.moh.compile",
+            permission: MOH,
           },
           {
             label: "NACADA report",
             to: "/clinical/mhp/nacada",
             icon: FileBarChart,
-            permission: [CLINICAL, "reports.nacada.send"],
+            permission: [CLINICAL, NACADA],
           },
         ],
       },
@@ -373,6 +377,89 @@ export function navForPermissions(
       // A group whose every child is hidden is hidden too.
       .filter((item) => !item.children || item.children.length > 0),
   }));
+}
+
+const OPEN_CLINICAL_ROUTES = [
+  "/clinical/tasks",
+  "/clinical/profile",
+  "/clinical/feedback",
+  "/clinical/manual",
+  "/clinical/notifications",
+];
+
+const CLINICAL_ROUTE_ACCESS: { path: string; permissions: readonly string[] }[] = [
+  { path: "/clinical/psychotherapy/individual", permissions: [DELIVER_PSYCHOTHERAPY] },
+  { path: "/clinical/psychotherapy/family", permissions: [DELIVER_PSYCHOTHERAPY] },
+  { path: "/clinical/mhp/individual", permissions: [DELIVER_PSYCHOTHERAPY] },
+  { path: "/clinical/mhp/family", permissions: [DELIVER_PSYCHOTHERAPY] },
+  { path: "/clinical/pharmacy/stock", permissions: [PHARMACY] },
+  { path: "/clinical/pharmacy/controlled", permissions: [PHARMACY] },
+  { path: "/clinical/pharmacy/ingredients", permissions: [PHARMACY] },
+  { path: "/clinical/pharmacy/depots", permissions: [CLINICAL] },
+  { path: "/clinical/pharmacy/requests", permissions: [CLINICAL, PHARMACY] },
+  { path: "/clinical/pharmacy", permissions: [CLINICAL, PHARMACY] },
+  { path: "/clinical/lims", permissions: [CLINICAL, ...LAB] },
+  { path: "/clinical/mhp/supervision", permissions: [CLINICAL, SUPERVISION] },
+  { path: "/clinical/mhp/nacada", permissions: [CLINICAL, NACADA] },
+  { path: "/clinical/reports/moh", permissions: [MOH] },
+  { path: "/clinical/reports", permissions: [CLINICAL] },
+  { path: "/clinical/referrals/documents", permissions: DOCUMENTS },
+  { path: "/clinical/documents", permissions: DOCUMENTS },
+  { path: "/clinical/billing", permissions: [FINANCE, CLINICAL] },
+  { path: "/clinical/registry", permissions: [REGISTRATION, CLINICAL] },
+  { path: "/clinical/registration", permissions: [REGISTRATION, CLINICAL] },
+  { path: "/clinical/appointments", permissions: [REGISTRATION, CLINICAL] },
+  { path: "/clinical/clients/:patientId/registration", permissions: [REGISTRATION, CLINICAL] },
+  { path: "/clinical/patient", permissions: [REGISTRATION, CLINICAL] },
+  { path: "/clinical/client-history", permissions: [REGISTRATION, CLINICAL] },
+  { path: "/clinical/encounter", permissions: [REGISTRATION, CLINICAL] },
+  { path: "/clinical/mhp/group", permissions: [CLINICAL] },
+  { path: "/clinical/psychotherapy/group", permissions: [CLINICAL] },
+  { path: "/clinical/referrals", permissions: [CLINICAL] },
+  { path: "/clinical/caseload", permissions: [CLINICAL] },
+  { path: "/clinical/triage", permissions: [CLINICAL] },
+  { path: "/clinical/triage-mse", permissions: [CLINICAL] },
+  { path: "/clinical/psychiatry", permissions: [CLINICAL] },
+  { path: "/clinical/withdrawal", permissions: [CLINICAL] },
+  { path: "/clinical/clients", permissions: [CLINICAL] },
+  { path: "/clinical/inpatient", permissions: [CLINICAL] },
+  { path: "/clinical/ipd", permissions: [CLINICAL] },
+  { path: "/clinical/ipd/nursing", permissions: [CLINICAL] },
+  { path: "/clinical/discharge", permissions: [CLINICAL] },
+  { path: "/clinical/follow-up", permissions: [CLINICAL] },
+  { path: "/clinical/followup", permissions: [CLINICAL] },
+  { path: "/clinical/attachments", permissions: [CLINICAL] },
+  { path: "/clinical/review", permissions: [CLINICAL] },
+];
+
+function routeMatches(pathname: string, route: string) {
+  const pathSegments = pathname.split("/").filter(Boolean)[Symbol.iterator]();
+  for (const routeSegment of route.split("/").filter(Boolean)) {
+    const pathSegment = pathSegments.next();
+    if (
+      pathSegment.done ||
+      (!routeSegment.startsWith(":") && routeSegment !== pathSegment.value)
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
+/**
+ * Required permissions for a clinical route. Null means the route is
+ * intentionally available to every signed-in staff member; undefined means
+ * the route has no explicit access policy and must not render.
+ */
+export function permissionsForClinicalRoute(pathname: string) {
+  const normalized = pathname.replace(/\/+$/, "") || "/";
+  if (normalized === "/clinical") return null;
+  if (OPEN_CLINICAL_ROUTES.some((route) => routeMatches(normalized, route))) return null;
+
+  const matchingRules = CLINICAL_ROUTE_ACCESS.filter((rule) => routeMatches(normalized, rule.path));
+  if (matchingRules.length === 0) return undefined;
+  return matchingRules.reduce((best, rule) => (rule.path.length > best.path.length ? rule : best))
+    .permissions;
 }
 
 /** The first page in the nav the person may open: where the workspace lands

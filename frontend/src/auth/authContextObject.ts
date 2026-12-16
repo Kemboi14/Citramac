@@ -32,6 +32,8 @@ export interface AuthContextValue {
    * (`GET /me/profile/`). Null until fetched, and for a moment after each
    * sign-in; drives the topbar organisation · branch pill. */
   profile: MyProfile | null;
+  profileLoading: boolean;
+  profileLoadError: boolean;
   /** Re-fetches the current user's profile (e.g. right after an avatar
    * upload elsewhere in the app) so every avatar on screen updates. */
   refreshProfile: () => Promise<void>;
