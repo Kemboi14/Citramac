@@ -103,10 +103,7 @@ describe("RootRedirect", () => {
           <Routes>
             <Route path="/" element={<RootRedirect />} />
             <Route path="/super-admin" element={<div>New user dashboard</div>} />
-            <Route
-              path="/super-admin/security-policies"
-              element={<div>Previous user page</div>}
-            />
+            <Route path="/super-admin/security-policies" element={<div>Previous user page</div>} />
           </Routes>
         </AuthProvider>
       </MemoryRouter>,
