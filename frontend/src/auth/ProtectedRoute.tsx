@@ -41,11 +41,7 @@ export function RootRedirect() {
       const stored = window.sessionStorage.getItem("citramac.resume_after_sign_in");
       if (stored) {
         const parsed = JSON.parse(stored) as ResumeAfterSignIn | null;
-        if (
-          parsed?.userId &&
-          parsed.path?.startsWith("/") &&
-          !parsed.path.startsWith("//")
-        ) {
+        if (parsed?.userId && parsed.path?.startsWith("/") && !parsed.path.startsWith("//")) {
           durableResume = parsed;
         }
       }
@@ -57,9 +53,7 @@ export function RootRedirect() {
   if (isLoading) return <FullPageSpinner />;
   if (!accessToken || !claims) return <Navigate to="/login" replace />;
   const resumePath =
-    durableResume && durableResume.userId === claims.user_id
-      ? durableResume.path
-      : null;
+    durableResume && durableResume.userId === claims.user_id ? durableResume.path : null;
   return <Navigate to={resumePath ?? shellPathForRole(claims.role)} replace />;
 }
 

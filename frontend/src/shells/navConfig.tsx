@@ -436,10 +436,7 @@ function routeMatches(pathname: string, route: string) {
   const pathSegments = pathname.split("/").filter(Boolean)[Symbol.iterator]();
   for (const routeSegment of route.split("/").filter(Boolean)) {
     const pathSegment = pathSegments.next();
-    if (
-      pathSegment.done ||
-      (!routeSegment.startsWith(":") && routeSegment !== pathSegment.value)
-    ) {
+    if (pathSegment.done || (!routeSegment.startsWith(":") && routeSegment !== pathSegment.value)) {
       return false;
     }
   }
