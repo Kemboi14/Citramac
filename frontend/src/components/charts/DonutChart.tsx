@@ -29,8 +29,8 @@ export function DonutChart({
       >
         <div className="absolute h-[70px] w-[70px] rounded-full bg-surface-card" />
         <div className="relative z-[1] text-center">
-          <div className="font-display text-lg font-bold text-ink-900">{total}</div>
           <div className="text-[9px] font-semibold uppercase text-ink-400">{centerLabel}</div>
+          <div className="font-display text-lg font-bold text-ink-900">{total}</div>
         </div>
       </div>
       <div className="flex flex-col gap-2.5">

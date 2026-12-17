@@ -43,10 +43,10 @@ export function StatCard({
           </span>
         )}
       </div>
-      <div className="mt-4 font-display text-[28px] font-bold leading-none text-brand-green-dark">
+      <div className="mt-3 text-[12.5px] font-medium text-ink-500">{label}</div>
+      <div className="mt-1.5 font-display text-[28px] font-bold leading-none text-brand-green-dark">
         {value}
       </div>
-      <div className="mt-1.5 text-[12.5px] font-medium text-ink-500">{label}</div>
     </div>
   );
 }

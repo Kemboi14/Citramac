@@ -25,6 +25,20 @@ vi.mock("../../lib/carePathwayApi", () => ({
 }));
 
 describe("DashboardPage", () => {
+  it("shows each metric label before its figure", async () => {
+    render(
+      <MemoryRouter initialEntries={["/clinical"]}>
+        <Routes>
+          <Route path="/clinical" element={<DashboardPage />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    const clientsCard = await screen.findByRole("link", { name: "My clients: open the list" });
+    const cardText = clientsCard.textContent ?? "";
+    expect(cardText.indexOf("My clients")).toBeLessThan(cardText.indexOf("2"));
+  });
+
   it.each(["My tasks", "Decisions waiting on me"])(
     "the %s card opens the task page",
     async (label) => {
