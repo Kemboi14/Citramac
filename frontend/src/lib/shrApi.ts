@@ -48,6 +48,9 @@ export interface ShrSend {
   detail: string;
   issues: ShrIssue[];
   at: string;
+  /** When the resources were read back from the SHR; null until confirmed. */
+  confirmed_at?: string | null;
+  resource_count?: number;
 }
 
 export interface ShrConsent {
@@ -158,6 +161,13 @@ export const previewShrSend = (accessToken: string, consentId: string) =>
 /** Irreversible: the bundle enters the national record and cannot be recalled. */
 export const sendShrVisit = (accessToken: string, consentId: string) =>
   consentAction(accessToken, consentId, "send");
+
+/**
+ * The SHR queues a bundle before storing it: read its resources back to confirm
+ * they landed. Also settles a send that got no answer (it may have arrived).
+ */
+export const confirmShrSend = (accessToken: string, consentId: string, sendId: string) =>
+  consentAction(accessToken, consentId, "confirm", { send: sendId });
 
 export const readShrRecords = (accessToken: string, consentId: string, resources: string[]) =>
   consentAction<{ records: ShrSearchset }>(accessToken, consentId, "records", { resources });

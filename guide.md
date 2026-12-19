@@ -173,7 +173,8 @@ does, the earlier entry carries an italic pointer. Read the latest entry on a to
 - DHA / HIE (2026-10-23): confirm `hie_spec/SOURCE.md` VERIFY list against UAT; report the Kenya
   Core Condition binding defect; DHA's FHIR server reporting 4.3.0; a destination FR code for
   referrals; Form HMIS 4 certification. Check the SHA / HIE disclosure audit for the five wrong
-  stub ICD-11 codes (2026-11-10).
+  stub ICD-11 codes (2026-11-10). UAT checklist workflows not built yet, and the coverage-status
+  vocabulary to confirm with `dha_uat_probe` against the sandbox (2026-12-19).
 - Terminology: SNOMED CT needs an MLDS licence; the LOINC Table File needs the owner's loinc.org
   download (2026-11-30, 2026-12-02); NACADA's NDO indicator codes and XLS templates (2026-11-03,
   2026-11-30); MOH templates, ICD-11 → 705 mapping and "new attendance" definition with the county
@@ -3187,3 +3188,101 @@ From the permission-catalogue audit:
 
 Not clinical data capture; no FHIR resource or record change. Reversibility: cheap. Route guards,
 permission metadata and a choices-only description migration.
+
+### 2026-12-19 — DHA HIE connectivity and error handling; UAT readiness
+
+On the owner's request ("improve connectivity and error handling, following DHA's guidelines")
+with sandbox access. Research first: the six live specs were compared with `hie_spec/openapi/` and
+found structurally identical (latest changelog entry 28 Sep 2026). Five guides vendored empty are
+real pages and were re-extracted, including `goLive.md` (the UAT checklist). The rest of the empty
+guides are placeholders on DHA's site too, so DHA publishes no error-handling or retry guidance.
+The rules below follow the error schemas in the specs and §4/§5 of this guide (`hie_spec/SOURCE.md`,
+"Re-check, 2026-12-19").
+
+1. **Transport** (`hie_api.py`). One pooled HTTPS session per process and thread. The connect and
+   read timeouts are separate (`HIE_API_CONNECT_TIMEOUT_SECONDS` 10, `HIE_API_TIMEOUT_SECONDS`).
+   Failures are classified as:
+   - *never sent*: connect timeout, DNS failure or refused connection;
+   - *sent, no answer*: read timeout, dropped connection, 502 or 504.
+
+   Only the second case leaves the outcome unknown (`HieError.sent` / `outcome_unknown`).
+2. **Retries (§5).**
+   - A GET or a `retry_safe` call makes up to `HIE_API_MAX_ATTEMPTS` attempts (3; it was 2) on a
+     transport failure, 408, 429, 500, 502, 503 or 504.
+   - Waits are backoff 0.5 / 1.5 / 3 s with jitter. `Retry-After` is honoured up to
+     `HIE_API_MAX_RETRY_WAIT_SECONDS`, all within `HIE_API_RETRY_DEADLINE_SECONDS`.
+   - A write is repeated only when it was never sent.
+   - A 401 refreshes the token once.
+3. **Connection guard.** After `HIE_API_BREAKER_THRESHOLD` (5) consecutive transport failures, 502s
+   or 504s, calls are refused at once for `HIE_API_BREAKER_COOLDOWN_SECONDS` (60), and each refusal
+   is logged. Staff see "not sent" rather than waiting out timeouts. A 503 does not count, because
+   biometrics answers 503 for "workstation not live". Saving the settings or a successful Test
+   Connection resets the guard.
+4. **DHA's error body is used in full.**
+   - Fields read: `error`, `message`, `details[]`, `code`, `source`, `trace_id`.
+   - Each status gets a plain hint (401/403/429/5xx).
+   - Staff see a reference: the DHA trace id, or `HIE log xxxxxxxx`. The Super Admin log can be
+     searched by it.
+   - A 2xx answer that is not JSON (a wrong base URL serving a web page) is a failure, not a
+     success.
+   - A sign-in answer that is not JSON is reported. A token without `expires_in` is reused for 5
+     minutes.
+   - Test Connection warns when the base URL is not https or does not end in `/api/v1`.
+5. **No HIE call inside a database transaction.** Ten SHA/SHR functions held row locks across
+   network calls, and they lost the HIE log row of a refused call on rollback. Those functions:
+   - OTP visit;
+   - biometric start, refresh and cancel;
+   - close visit;
+   - preauth request;
+   - SHR consent request, verify and close.
+
+   Each now takes a cache lock (`hie_api.exclusive`; a second click is told to wait) and writes in
+   short transactions, which is the pattern `submit_claim` already used.
+6. **A claim line that got no answer is not sent twice.** It is marked `unconfirmed`. The next sync,
+   or a removal, first reads SHA's claim (`POST /claims/preview`) and does one of two things:
+   - adopts SHA's line id when the intervention, price and quantity match;
+   - otherwise clears the mark so the line is sent again.
+
+   A submission that got no answer, or was retried, is checked on SHA's payer preview
+   (`GET /claims/preview/payer?provider_claim_no=`). If SHA has it, it is recorded as submitted,
+   not as failed.
+7. **Status callbacks are repaired, not duplicated.**
+   - `ShaCallbackRegistration` (new) keeps each branch's `endpoint_id` / `operation_id`, because the
+     HIE's list hides paused records.
+   - Registering again resumes a paused registration, PATCHes a changed address, FR code or
+     environment, and adds a missing `status_changed` operation. The guide allows one endpoint per
+     entity type per facility.
+   - "Check callbacks" (GET on the same route) reads the HIE's records and lists what the guide's
+     troubleshooting section says stops callbacks arriving.
+8. **SHR storage is confirmed.** `POST /shr/bundles` answers "accepted and queued", not "stored".
+   - "Confirm in national record" reads each resource back (`GET /shr/patient-records?_id=` under
+     the consent token and the practitioner's PUID) and sets `FhirResourceCache.confirmed_at`. The
+     read is audited.
+   - A send that got no answer and turns out to be stored is recorded as sent, and its
+     `HIE_DISCLOSURE` is audited.
+   - A bundle that never connected stays queued and is retried in 5 minutes without using an
+     attempt.
+9. **`dha_uat_probe`** (read-only) checks, in order:
+   - sign-in, with the configuration warnings;
+   - the Facility Registry per branch;
+   - callback health;
+   - the SHR R / PSY / SUD labels;
+   - with `--id-type/--id-number`: the Client Registry, eligibility and intervention lookups. It
+     prints the coverage statuses seen, which settles VERIFY item 3.
+
+Migration `dha_interop` 0013 (`0013_callback_registration_shr_confirmation`) adds one table and one
+nullable column. Not clinical data capture; no FHIR resource change. Reversibility: cheap. Remove the
+settings to return to the defaults. The migration is additive.
+
+**Not yet built — owner to schedule** (`goLive.md`, UAT checklist; all published in
+`eclaims.openapi.json`). These are not half-built here (§7):
+- add, retire and switch interventions on an active visit (`/claims/interventions`), for PHC and SHIF;
+- benefits and sub-benefits coverage (`/patients/benefits`);
+- specialized preauths (surgical, oncology, renal) and multi-session preauths
+  (`claims__process__preauths__multisessionPreauths.md`);
+- preauth cancellation (`/preauths/cancel`);
+- emergency claims for ECCIF (`/claims/emergency`);
+- claim doctors (`/claims/doctors`);
+- covers (`/authorizations/covers`).
+
+The UAT demo is booked with DHA's integration team (address in `goLive.md`) once these exist.

@@ -221,6 +221,52 @@ class ShaCallbackEvent(models.Model):
         return f"{self.entity_type} {self.subject_guid}: {self.from_state} → {self.to_state}"
 
 
+class ShaCallbackRegistration(models.Model):
+    """
+    What CITRAMAC registered with the HIE for one facility and one entity type
+    (claims__process__callbacks__manageCallbackEndpoints.md: "Keep the
+    endpoint_id and operation_id. They are the only way to reach a paused or
+    misconfigured record"). A facility holds at most one endpoint per entity
+    type, each with at most one status_changed operation, so registering again
+    repairs these records in place rather than creating new ones.
+
+    The callback URL carries the secret path token, so only its SHA-256 is
+    kept, to tell whether the HIE still posts to the current address.
+    Platform-level, like the other HIE logs: no RLS.
+    """
+
+    ENTITY_CHOICES = [
+        ("claim", "Claim"),
+        ("preauth", "Pre-authorisation"),
+        ("authorization", "Authorisation"),
+    ]
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    organization_id = models.UUIDField(db_index=True)
+    branch = models.ForeignKey("tenancy.Branch", on_delete=models.CASCADE, related_name="+")
+    entity_type = models.CharField(max_length=16, choices=ENTITY_CHOICES)
+    endpoint_id = models.CharField(max_length=64, blank=True)
+    operation_id = models.CharField(max_length=64, blank=True)
+    base_url_sha256 = models.CharField(max_length=64, blank=True)
+    environment = models.CharField(max_length=12, blank=True)
+    registered_at = models.DateTimeField(null=True, blank=True)
+    # The last read-back (GET /tenants/{fr}/endpoints) and what it found wrong.
+    checked_at = models.DateTimeField(null=True, blank=True)
+    healthy = models.BooleanField(null=True, blank=True)
+    problems = models.JSONField(default=list, blank=True)
+
+    class Meta:
+        ordering = ["branch_id", "entity_type"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["branch", "entity_type"], name="unique_sha_callback_registration"
+            )
+        ]
+
+    def __str__(self):
+        return f"{self.entity_type} callbacks for branch {self.branch_id}"
+
+
 class ShaRemittanceStatement(models.Model):
     """
     A remittance list (or one remittance's paid claims) fetched from the HIE,
@@ -284,6 +330,10 @@ class FhirResourceCache(models.Model):
     # OperationOutcome issues, as [{severity, code, expression, diagnostics}],
     # so whoever can fix the data sees which field to correct.
     issues = models.JSONField(default=list, blank=True)
+    # SHR processing is asynchronous: an accepted bundle is queued, not yet
+    # stored. Set when every resource in it was found by a read-back
+    # (GET /shr/patient-records?_id=…), as sharedhealthrecord.openapi.json advises.
+    confirmed_at = models.DateTimeField(null=True, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 

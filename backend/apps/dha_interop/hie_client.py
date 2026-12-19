@@ -245,10 +245,21 @@ def deliver(entry):
         entry.save(update_fields=["status", "attempts", "transmission_detail", "updated_at"])
         return entry
     except hie_api.HieError as exc:
+        if not exc.sent:
+            # Certainly never reached the SHR (no connection, sign-in failed,
+            # calls paused): not a delivery attempt, and safe to queue again
+            # even though a bundle POST is not idempotent.
+            return _held(entry, exc)
         entry.http_status = exc.http_status
         entry.issues = parse_operation_outcome(exc.body)
         if exc.transient:
-            return _after_transient(entry, exc.describe())
+            detail = exc.describe()
+            if exc.outcome_unknown and not entry.retry_safe:
+                detail += (
+                    " The SHR may have received the bundle: check it with Confirm before "
+                    "sending it again."
+                )
+            return _after_transient(entry, detail)
         entry.status = "REJECTED"
         entry.next_attempt_at = None
         entry.transmission_detail = describe_issues(entry.issues) or exc.describe()
@@ -260,11 +271,32 @@ def deliver(entry):
     entry.status = "SENT"
     entry.next_attempt_at = None
     mediator = (body or {}).get("mediator_id", "")
+    # "A success response means the bundle was accepted and queued, not that every
+    # resource in it was persisted" (sharedhealthrecord.openapi.json): stored is
+    # only known after a read-back (shr.confirm_send).
     entry.transmission_detail = (
-        f"Accepted by the SHR (mediator_id {mediator}). {(body or {}).get('message', '')}".strip()
-    )
+        f"Accepted and queued by the SHR (mediator_id {mediator}); not yet confirmed as stored. "
+        f"{(body or {}).get('message', '')}"
+    ).strip()
     entry.save()
     _audit_disclosure(entry, consent)
+    return entry
+
+
+HELD_RETRY_MINUTES = 5
+
+
+def _held(entry, exc):
+    """Not sent at all: queued again, without using up an attempt."""
+    entry.attempts = max(entry.attempts - 1, 0)
+    entry.status = "RETRY"
+    wait = timedelta(minutes=HELD_RETRY_MINUTES)
+    entry.next_attempt_at = timezone.now() + wait
+    entry.transmission_detail = (
+        f"{exc.describe()} Nothing was sent; queued to try again automatically."
+    )
+    logger.warning("SHR outbox %s not sent, queued again: %s", entry.id, exc.message)
+    entry.save()
     return entry
 
 

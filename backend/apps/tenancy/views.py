@@ -647,6 +647,10 @@ class PlatformHieSettingsView(APIView):
             cache.delete(platform_credentials().cache_key)
         except HieNotConfigured:
             pass
+        # New settings are a deliberate retry: calls paused after failures resume.
+        from apps.dha_interop.hie_api import reset_breaker
+
+        reset_breaker()
         return Response(PlatformHieSettingsSerializer(PlatformHieSettings.get_solo()).data)
 
 
@@ -699,10 +703,29 @@ class PlatformHieTestView(APIView):
 
 
 class PlatformHieCallbackRegistrationView(APIView):
-    """Register the claim / preauth / authorisation status callbacks with the
-    HIE for every SHA branch (idempotent)."""
+    """POST: register — or repair — the claim / preauth / authorisation status
+    callbacks with the HIE for every SHA branch (idempotent). GET: read every
+    branch's registration back from the HIE and report what would stop
+    callbacks arriving (claims__guides__status-callbacks.md, troubleshooting)."""
 
     permission_classes = [IsPlatformSuperAdmin]
+
+    def get(self, request):
+        from apps.insurance_claims.sha_callbacks import check_callbacks
+        from apps.insurance_claims.sha_eligibility import ShaError
+
+        report = []
+        with platform_admin_context():
+            for branch in (
+                Branch.objects.unscoped()
+                .filter(is_active=True, sha_claims_enabled=True)
+                .exclude(sha_fr_code="")
+            ):
+                try:
+                    report.append({"branch": branch.name, "checks": check_callbacks(branch)})
+                except ShaError as exc:
+                    report.append({"branch": branch.name, "error": exc.message})
+        return Response({"branches": report})
 
     def post(self, request):
         from apps.insurance_claims.sha_callbacks import register_callbacks
@@ -728,11 +751,42 @@ class PlatformHieLogView(APIView):
     permission_classes = [IsPlatformSuperAdmin]
 
     def get(self, request):
+        from django.db.models import Q
+
+        from apps.dha_interop.hie_api import (
+            HieNotConfigured,
+            breaker_state,
+            platform_credentials_base_url,
+        )
         from apps.dha_interop.models import ShaTransactionLog
 
-        rows = ShaTransactionLog.objects.all()[:100]
+        rows = ShaTransactionLog.objects.all()
+        status_filter = (request.query_params.get("status") or "").strip().upper()
+        if status_filter:
+            rows = rows.filter(status=status_filter)
+        type_filter = (request.query_params.get("type") or "").strip().upper()
+        if type_filter:
+            rows = rows.filter(transaction_type=type_filter)
+        # A trace id from DHA, or the "HIE log xxxxxxxx" reference shown to staff.
+        query = (request.query_params.get("q") or "").strip()
+        if query:
+            rows = rows.filter(
+                Q(trace_id__icontains=query)
+                | Q(id__istartswith=query)
+                | Q(endpoint__icontains=query)
+            )
+        rows = rows[:100]
+        try:
+            breaker = breaker_state(platform_credentials_base_url())
+        except HieNotConfigured:
+            breaker = {"failures": 0, "open_until": 0}
+        paused = max(int(breaker["open_until"] - timezone.now().timestamp()), 0)
         return Response(
             {
+                "connection": {
+                    "recent_failures": breaker["failures"],
+                    "paused_for_seconds": paused,
+                },
                 "transactions": [
                     {
                         "id": str(r.id),
@@ -745,9 +799,10 @@ class PlatformHieLogView(APIView):
                         "trace_id": r.trace_id,
                         "error": r.error_detail,
                         "duration_ms": r.duration_ms,
+                        "retries": r.retry_count,
                     }
                     for r in rows
-                ]
+                ],
             }
         )
 

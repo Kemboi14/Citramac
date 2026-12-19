@@ -652,8 +652,34 @@ def request_preauth(user, claim, line, data=None):
     if is_sha(claim):
         # One request to SHA at a time: a double click raised two preauths there.
         with sha_claims.sending(claim, error=BillingError):
-            return _request_preauth(user, claim, line, data)
+            return _request_sha_preauth(user, claim, line, data)
     return _request_preauth(user, claim, line, data)
+
+
+def _request_sha_preauth(user, claim, line, data=None):
+    """Under the claim's send lock and outside any transaction: the HIE call's
+    log must survive a refusal, and no row lock is held across the network."""
+    _draft(claim)
+    line = ClaimLine.objects.select_related("pre_authorization").get(pk=line.pk)
+    data = data or {}
+    if line.requires_preauth is not True:
+        raise BillingError(
+            "SHA does not require pre-authorisation for this intervention.", field="preauth"
+        )
+    current = line.pre_authorization
+    if current and current.status in ("SUBMITTED", "APPROVED", "PARTIALLY_APPROVED"):
+        raise BillingError("Pre-authorisation has already been requested for this line.")
+    try:
+        return sha_claims.create_preauth(
+            claim,
+            line,
+            user,
+            service_start=data.get("service_start") or "",
+            service_end=data.get("service_end") or "",
+            notification_email=data.get("notification_email") or "",
+        )
+    except ShaError as exc:
+        raise BillingError(exc.message, field=exc.field or "gateway") from None
 
 
 @transaction.atomic
@@ -664,26 +690,6 @@ def _request_preauth(user, claim, line, data=None):
         .select_related("pre_authorization")
         .get(pk=line.pk)
     )
-    if is_sha(claim):
-        data = data or {}
-        if line.requires_preauth is not True:
-            raise BillingError(
-                "SHA does not require pre-authorisation for this intervention.", field="preauth"
-            )
-        current = line.pre_authorization
-        if current and current.status in ("SUBMITTED", "APPROVED", "PARTIALLY_APPROVED"):
-            raise BillingError("Pre-authorisation has already been requested for this line.")
-        try:
-            return sha_claims.create_preauth(
-                claim,
-                line,
-                user,
-                service_start=data.get("service_start") or "",
-                service_end=data.get("service_end") or "",
-                notification_email=data.get("notification_email") or "",
-            )
-        except ShaError as exc:
-            raise BillingError(exc.message, field=exc.field or "gateway") from None
     if line.requires_preauth is not True:
         raise BillingError(
             "This service is not configured as needing pre-authorisation for this payer.",
