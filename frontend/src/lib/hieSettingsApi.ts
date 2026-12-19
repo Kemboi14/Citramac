@@ -94,19 +94,36 @@ export type HieCallbackCheckBranch =
 export type HieCallbackBranchResult =
   { branch: string; results: HieCallbackEntityResult[] } | { branch: string; error: string };
 
+/** A DHA service, as the log groups its calls (ShaTransactionLog.SERVICES). */
+export interface HieService {
+  key: string;
+  label: string;
+}
+
 export interface HieTransaction {
   id: string;
+  /** "HIE log xxxxxxxx" — what staff are shown in an error message. */
+  reference?: string;
   at: string;
+  /** Key of the DHA service the call belongs to (HieService.key). */
+  service?: string;
   type: string;
   method: string;
   endpoint: string;
-  status: "SUCCESS" | "FAILED" | "PENDING";
+  /** INTERRUPTED: still pending long after the process stopped — outcome unknown. */
+  status: "SUCCESS" | "FAILED" | "PENDING" | "INTERRUPTED";
   http_status: number | null;
   trace_id: string;
   error: string;
   duration_ms: number | null;
   /** Automatic repeats of this call after a connection failure or retryable answer. */
   retries?: number;
+  organization?: string;
+  branch?: string;
+  /** Who made the call; empty for scheduled work (the SHR outbox). */
+  actor?: string;
+  /** The API request (X-Request-ID) the call was made in; matches the audit log. */
+  request_id?: string;
 }
 
 /** The connection guard: after repeated connection failures HIE calls pause briefly. */
@@ -116,7 +133,10 @@ export interface HieConnectionState {
 }
 
 export interface HieLogFilters {
-  status?: "SUCCESS" | "FAILED" | "PENDING" | "";
+  service?: string;
+  status?: "SUCCESS" | "FAILED" | "PENDING" | "INTERRUPTED" | "";
+  /** Only the last N days. */
+  days?: string;
   /** A DHA trace id, the "HIE log xxxxxxxx" reference shown to staff, or part of an endpoint. */
   q?: string;
 }
@@ -159,12 +179,18 @@ export function checkHieCallbacks(accessToken: string) {
 
 export function getHieTransactionLog(accessToken: string, filters: HieLogFilters = {}) {
   const params = new URLSearchParams();
+  if (filters.service) params.set("service", filters.service);
   if (filters.status) params.set("status", filters.status);
+  if (filters.days) params.set("days", filters.days);
   const q = (filters.q ?? "").trim().replace(/^HIE log\s+/i, "");
   if (q) params.set("q", q);
   const query = params.toString();
-  return apiRequest<{ connection?: HieConnectionState; transactions: HieTransaction[] }>(
-    `/platform/hie-settings/log/${query ? `?${query}` : ""}`,
-    { accessToken },
-  );
+  return apiRequest<{
+    connection?: HieConnectionState;
+    services?: HieService[];
+    /** How many calls match; at most `limit` are returned, newest first. */
+    count?: number;
+    limit?: number;
+    transactions: HieTransaction[];
+  }>(`/platform/hie-settings/log/${query ? `?${query}` : ""}`, { accessToken });
 }

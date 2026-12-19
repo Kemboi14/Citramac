@@ -52,6 +52,7 @@ import os
 import random
 import threading
 import time
+import uuid
 from contextlib import contextmanager
 from dataclasses import dataclass
 from email.utils import parsedate_to_datetime
@@ -293,10 +294,14 @@ def _session():
     return session
 
 
-def _timeout():
-    """(connect, read) seconds."""
+def _timeout(remaining=None):
+    """(connect, read) seconds. A repeat is held to what is left of the call's
+    retry deadline, so retries can't outlast the web worker and the proxies in
+    front of it (gunicorn.conf.py `timeout`, the ingress proxy timeouts)."""
     read = float(getattr(settings, "HIE_API_TIMEOUT_SECONDS", 30))
     connect = float(getattr(settings, "HIE_API_CONNECT_TIMEOUT_SECONDS", 10))
+    if remaining is not None:
+        read = max(min(read, remaining), 1.0)
     return (min(connect, read), read)
 
 
@@ -546,6 +551,26 @@ def _log_response(body, hide):
     return redact(body)
 
 
+def _new_log(**fields):
+    """An unsaved PENDING log row naming who made the call and in which request
+    (apps.sysadmin_audit.context: the signed-in user and the request's
+    X-Request-ID); both are empty for scheduled work."""
+    from apps.sysadmin_audit.context import get_audit_context
+
+    context = get_audit_context()
+    actor = context.get("actor_user_id")
+    try:
+        actor = uuid.UUID(str(actor)) if actor else None
+    except ValueError:
+        actor = None
+    return ShaTransactionLog(
+        status="PENDING",
+        actor_user_id=actor,
+        request_id=str(context.get("request_id") or "")[:64],
+        **fields,
+    )
+
+
 def _fail(log, started, exc, *, http_status=None):
     log.status = "FAILED"
     log.http_status = http_status if http_status is not None else exc.http_status
@@ -587,14 +612,13 @@ def call(
     log of the call with it.
     """
     hide = fingerprinted(transaction_type, path)
-    log = ShaTransactionLog(
+    log = _new_log(
         organization_id=organization_id,
         branch_id=getattr(branch, "id", None),
         transaction_type=transaction_type,
         method=method,
         endpoint=path[:255],
         request_payload=_log_body(json_body, data, files, params, hide),
-        status="PENDING",
     )
     started = time.monotonic()
     try:
@@ -604,9 +628,14 @@ def call(
             creds, facility_headers = branch_credentials(branch)
     except HieNotConfigured as exc:
         log.status = "FAILED"
-        log.error_detail = str(exc)
+        log.error_detail = f"Not sent: {exc}"
+        log.duration_ms = int((time.monotonic() - started) * 1000)
         log.save()
         raise
+    # Written before anything is sent: a call whose process stops before the
+    # HIE answers (a worker restart, a timeout upstream) stays in the log as
+    # PENDING, and the log view reports it as interrupted, outcome unknown.
+    log.save()
 
     paused = _breaker_open_for(creds.base_url)
     if paused:
@@ -630,11 +659,14 @@ def call(
     refreshed = False
     response = None
 
+    connect_timeout = _timeout()[0]
+
     def may_retry(wait=0.0):
+        # A repeat needs at least enough of the deadline left to connect.
         return (
             attempt < max_attempts
             and wait <= max_wait
-            and (time.monotonic() - started) + wait < deadline
+            and (time.monotonic() - started) + wait + connect_timeout < deadline
         )
 
     while True:
@@ -663,7 +695,11 @@ def call(
                 data=data,
                 files=files,
                 headers=request_headers,
-                timeout=_timeout(),
+                timeout=(
+                    _timeout()
+                    if attempt == 1
+                    else _timeout(deadline - (time.monotonic() - started))
+                ),
             )
         except requests.RequestException as exc:
             never_sent = _never_sent(exc)
@@ -803,9 +839,7 @@ def test_connection():
             "The base URL does not end in /api/v1, as every DHA HIE specification's server URL "
             "does."
         )
-    log = ShaTransactionLog(
-        transaction_type="CONNECTION_TEST", method="POST", endpoint=TOKEN_PATH, status="PENDING"
-    )
+    log = _new_log(transaction_type="CONNECTION_TEST", method="POST", endpoint=TOKEN_PATH)
     started = time.monotonic()
     try:
         get_token(creds, force=True)

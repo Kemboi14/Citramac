@@ -14,6 +14,10 @@ metadata:
     kubernetes.io/ingress.class: "nginx"
     cert-manager.io/cluster-issuer: "letsencrypt-production"
     nginx.ingress.kubernetes.io/proxy-body-size: "30m"
+    # Above gunicorn's 120 s worker timeout (backend/gunicorn.conf.py): a DHA
+    # HIE call with its retries can take ~75 s, and the 60 s default cut it off.
+    nginx.ingress.kubernetes.io/proxy-read-timeout: "150"
+    nginx.ingress.kubernetes.io/proxy-send-timeout: "150"
 spec:
   tls:
     - hosts:

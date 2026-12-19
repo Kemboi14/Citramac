@@ -1,3 +1,4 @@
+import uuid
 from datetime import timedelta
 
 from django.conf import settings
@@ -746,13 +747,20 @@ class PlatformHieCallbackRegistrationView(APIView):
 
 
 class PlatformHieLogView(APIView):
-    """The latest HIE transactions, for troubleshooting (redacted bodies)."""
+    """The latest HIE calls, for troubleshooting (bodies stay redacted on the
+    server and are not returned). Filters: `service` (a key of
+    ShaTransactionLog.SERVICES), `type`, `status` (SUCCESS / FAILED / PENDING /
+    INTERRUPTED), `organization`, `days`, and `q` — a DHA trace id, the
+    "HIE log xxxxxxxx" reference staff are shown, a request id or part of an
+    endpoint."""
 
     permission_classes = [IsPlatformSuperAdmin]
+    LIMIT = 200
+    # A call still PENDING after this long had its process stop before the HIE
+    # answered (the web worker's own limit is 120 s, gunicorn.conf.py).
+    INTERRUPTED_AFTER = timedelta(minutes=5)
 
     def get(self, request):
-        from django.db.models import Q
-
         from apps.dha_interop.hie_api import (
             HieNotConfigured,
             breaker_state,
@@ -760,46 +768,113 @@ class PlatformHieLogView(APIView):
         )
         from apps.dha_interop.models import ShaTransactionLog
 
-        rows = ShaTransactionLog.objects.all()
-        status_filter = (request.query_params.get("status") or "").strip().upper()
-        if status_filter:
-            rows = rows.filter(status=status_filter)
-        type_filter = (request.query_params.get("type") or "").strip().upper()
-        if type_filter:
-            rows = rows.filter(transaction_type=type_filter)
-        # A trace id from DHA, or the "HIE log xxxxxxxx" reference shown to staff.
-        query = (request.query_params.get("q") or "").strip()
-        if query:
-            rows = rows.filter(
-                Q(trace_id__icontains=query)
-                | Q(id__istartswith=query)
-                | Q(endpoint__icontains=query)
+        params = request.query_params
+        now = timezone.now()
+        stale = now - self.INTERRUPTED_AFTER
+        with platform_admin_context():
+            rows = ShaTransactionLog.objects.all()
+            service = (params.get("service") or "").strip().upper()
+            if service:
+                if service not in ShaTransactionLog.SERVICES:
+                    raise ValidationError({"service": ["Unknown DHA service."]})
+                rows = rows.filter(transaction_type__in=ShaTransactionLog.SERVICES[service][1])
+            type_filter = (params.get("type") or "").strip().upper()
+            if type_filter:
+                rows = rows.filter(transaction_type=type_filter)
+            status_filter = (params.get("status") or "").strip().upper()
+            if status_filter == "INTERRUPTED":
+                rows = rows.filter(status="PENDING", created_at__lt=stale)
+            elif status_filter == "PENDING":
+                rows = rows.filter(status="PENDING", created_at__gte=stale)
+            elif status_filter:
+                rows = rows.filter(status=status_filter)
+            organization = (params.get("organization") or "").strip()
+            if organization:
+                try:
+                    rows = rows.filter(organization_id=uuid.UUID(organization))
+                except ValueError:
+                    raise ValidationError({"organization": ["Not an organisation id."]}) from None
+            days = (params.get("days") or "").strip()
+            if days:
+                try:
+                    rows = rows.filter(created_at__gte=now - timedelta(days=max(int(days), 1)))
+                except ValueError:
+                    raise ValidationError({"days": ["Enter a number of days."]}) from None
+            query = (params.get("q") or "").strip()
+            if query.lower().startswith("hie log "):
+                query = query[8:].strip()
+            if query:
+                rows = rows.filter(
+                    Q(trace_id__icontains=query)
+                    | Q(id__istartswith=query)
+                    | Q(request_id__istartswith=query)
+                    | Q(endpoint__icontains=query)
+                )
+            total = rows.count()
+            rows = list(rows[: self.LIMIT])
+            organizations = dict(
+                Organization.objects.filter(
+                    id__in={r.organization_id for r in rows if r.organization_id}
+                ).values_list("id", "name")
             )
-        rows = rows[:100]
+            branches = dict(
+                Branch.objects.unscoped()
+                .filter(id__in={r.branch_id for r in rows if r.branch_id})
+                .values_list("id", "name")
+            )
+            actors = {
+                u.id: (u.get_full_name() or u.email)
+                for u in User.objects.filter(
+                    id__in={r.actor_user_id for r in rows if r.actor_user_id}
+                )
+            }
         try:
             breaker = breaker_state(platform_credentials_base_url())
         except HieNotConfigured:
             breaker = {"failures": 0, "open_until": 0}
-        paused = max(int(breaker["open_until"] - timezone.now().timestamp()), 0)
+        paused = max(int(breaker["open_until"] - now.timestamp()), 0)
+
+        def status_of(r):
+            if r.status == "PENDING" and r.created_at < stale:
+                return "INTERRUPTED"
+            return r.status
+
         return Response(
             {
                 "connection": {
                     "recent_failures": breaker["failures"],
                     "paused_for_seconds": paused,
                 },
+                "services": [
+                    {"key": key, "label": label}
+                    for key, (label, _) in ShaTransactionLog.SERVICES.items()
+                ],
+                "count": total,
+                "limit": self.LIMIT,
                 "transactions": [
                     {
                         "id": str(r.id),
+                        "reference": f"HIE log {str(r.id)[:8]}",
                         "at": r.created_at.isoformat(),
+                        "service": ShaTransactionLog.service_of(r.transaction_type),
                         "type": r.get_transaction_type_display(),
                         "method": r.method,
                         "endpoint": r.endpoint,
-                        "status": r.status,
+                        "status": status_of(r),
                         "http_status": r.http_status,
                         "trace_id": r.trace_id,
-                        "error": r.error_detail,
+                        "error": (
+                            "The process stopped before the HIE answered, so the outcome is "
+                            "unknown: check the record at the HIE before repeating it."
+                            if status_of(r) == "INTERRUPTED"
+                            else r.error_detail
+                        ),
                         "duration_ms": r.duration_ms,
                         "retries": r.retry_count,
+                        "organization": organizations.get(r.organization_id, ""),
+                        "branch": branches.get(r.branch_id, ""),
+                        "actor": actors.get(r.actor_user_id, ""),
+                        "request_id": r.request_id,
                     }
                     for r in rows
                 ],
