@@ -5,14 +5,18 @@ import { useAuth } from "../../auth/useAuth";
 import { ApiError } from "../../lib/apiClient";
 import { SaveButton } from "../../components/SaveButton";
 import {
+  checkHieCallbacks,
   getHieTransactionLog,
   getPlatformHieSettings,
   registerHieCallbacks,
   testPlatformHieSettings,
   updatePlatformHieSettings,
   type HieCallbackBranchResult,
+  type HieCallbackCheckBranch,
+  type HieConnectionState,
   type HieEnvironment,
   type HieTestResult,
+  type HieLogFilters,
   type HieTransaction,
   type PlatformHieSettings,
 } from "../../lib/hieSettingsApi";
@@ -109,6 +113,10 @@ export function PlatformHieSettingsPage() {
   const [transactions, setTransactions] = useState<HieTransaction[] | null>(null);
   const { rows: transactionRows, pager: transactionPager } = usePaged(transactions ?? []);
   const [logError, setLogError] = useState<string | null>(null);
+  const [connection, setConnection] = useState<HieConnectionState | null>(null);
+  const [logFilters, setLogFilters] = useState<HieLogFilters>({ status: "", q: "" });
+  const [health, setHealth] = useState<HieCallbackCheckBranch[] | null>(null);
+  const [healthError, setHealthError] = useState<string | null>(null);
 
   const apply = (s: PlatformHieSettings) => {
     setSettings(s);
@@ -119,8 +127,9 @@ export function PlatformHieSettingsPage() {
     if (!accessToken) return;
     setLogError(null);
     try {
-      const result = await getHieTransactionLog(accessToken);
+      const result = await getHieTransactionLog(accessToken, logFilters);
       setTransactions(result.transactions);
+      setConnection(result.connection ?? null);
     } catch (err) {
       setLogError(err instanceof ApiError ? err.message : "Couldn't load the HIE transaction log.");
       throw err;
@@ -138,7 +147,10 @@ export function PlatformHieSettingsPage() {
       )
       .finally(() => setLoading(false));
     getHieTransactionLog(accessToken)
-      .then((result) => setTransactions(result.transactions))
+      .then((result) => {
+        setTransactions(result.transactions);
+        setConnection(result.connection ?? null);
+      })
       .catch((err) =>
         setLogError(
           err instanceof ApiError ? err.message : "Couldn't load the HIE transaction log.",
@@ -254,6 +266,24 @@ export function PlatformHieSettingsPage() {
       }
     } catch (err) {
       if (err instanceof ApiError) setRegistrationError(err.message);
+      throw err;
+    } finally {
+      void loadLog().catch(() => undefined);
+    }
+  };
+
+  const runHealthCheck = async () => {
+    if (!accessToken) return;
+    setHealth(null);
+    setHealthError(null);
+    try {
+      const result = await checkHieCallbacks(accessToken);
+      setHealth(result.branches);
+      if (result.branches.some((b) => "error" in b || b.checks.some((check) => !check.healthy))) {
+        throw new Error("Some callbacks need attention.");
+      }
+    } catch (err) {
+      if (err instanceof ApiError) setHealthError(err.message);
       throw err;
     } finally {
       void loadLog().catch(() => undefined);
@@ -469,7 +499,19 @@ export function PlatformHieSettingsPage() {
                       }`}
                     >
                       {testResult.message}
+                      {testResult.duration_ms !== undefined && (
+                        <span className="ml-1 text-xs opacity-75">
+                          ({testResult.duration_ms} ms)
+                        </span>
+                      )}
                     </p>
+                  )}
+                  {testResult?.warnings && testResult.warnings.length > 0 && (
+                    <ul className="mt-2 flex flex-col gap-1 rounded-sm bg-status-amber-tint px-3 py-2 text-sm text-ink-900">
+                      {testResult.warnings.map((warning) => (
+                        <li key={warning}>{warning}</li>
+                      ))}
+                    </ul>
                   )}
                   {testResult?.success && testResult.facilities.length === 0 && (
                     <p className="mt-2 text-xs text-ink-500">
@@ -591,11 +633,23 @@ export function PlatformHieSettingsPage() {
                   >
                     Rotate callback token
                   </SaveButton>
+                  <SaveButton
+                    onSave={runHealthCheck}
+                    variant="ghost"
+                    disabled={settings.source === "none"}
+                    savingLabel="Checking…"
+                    savedLabel="All healthy"
+                  >
+                    Check callbacks
+                  </SaveButton>
                 </div>
                 <p className={HELP_CLASS}>
                   Registers the claim, pre-authorisation and authorisation status callbacks with the
                   HIE for every active branch with SHA claims turned on and an SHA FR code. Safe to
-                  repeat — callbacks already registered at this URL are left as they are.
+                  repeat — callbacks already registered at this URL are left as they are, and a
+                  paused, moved or incomplete registration is repaired rather than duplicated.
+                  “Check callbacks” only reads the HIE’s records and lists anything that would stop
+                  callbacks arriving.
                 </p>
                 {callbackError && <p className={ERROR_CLASS}>{callbackError}</p>}
                 {registrationError && <p className={ERROR_CLASS}>{registrationError}</p>}
@@ -619,9 +673,62 @@ export function PlatformHieSettingsPage() {
                           <ul className="mt-1 flex flex-col gap-0.5 text-xs text-ink-700">
                             {b.results.map((r) => (
                               <li key={r.entity_type}>
-                                <span className="font-mono">{r.entity_type}</span>: {r.status}
+                                <span className="font-mono">{r.entity_type}</span>:{" "}
+                                <span className={r.error ? "text-status-red" : undefined}>
+                                  {r.status}
+                                </span>
                                 {r.endpoint_id && (
                                   <span className="text-ink-500"> · endpoint {r.endpoint_id}</span>
+                                )}
+                                {r.actions && r.actions.length > 0 && r.status === "repaired" && (
+                                  <span className="text-ink-500"> · {r.actions.join("; ")}</span>
+                                )}
+                                {r.error && <div className="text-status-red">{r.error}</div>}
+                              </li>
+                            ))}
+                          </ul>
+                        )}
+                      </li>
+                    ))}
+                  </ul>
+                )}
+                {healthError && <p className={ERROR_CLASS}>{healthError}</p>}
+                {health && health.length === 0 && (
+                  <p className="text-xs text-ink-500">
+                    No active branch has SHA claims turned on with an SHA FR code, so nothing was
+                    checked.
+                  </p>
+                )}
+                {health && health.length > 0 && (
+                  <ul className="flex flex-col gap-2">
+                    {health.map((b, index) => (
+                      <li
+                        key={`health-${b.branch}-${index}`}
+                        className="rounded-md border border-surface-border px-3 py-2 text-sm"
+                      >
+                        <div className="font-medium text-ink-900">{b.branch}</div>
+                        {"error" in b ? (
+                          <p className="mt-1 text-status-red">{b.error}</p>
+                        ) : (
+                          <ul className="mt-1 flex flex-col gap-1 text-xs text-ink-700">
+                            {b.checks.map((check) => (
+                              <li key={check.entity_type}>
+                                <span className="font-mono">{check.entity_type}</span>:{" "}
+                                {check.healthy ? (
+                                  <span className="font-semibold text-brand-green-dark">
+                                    healthy
+                                  </span>
+                                ) : (
+                                  <span className="font-semibold text-status-red">
+                                    needs attention
+                                  </span>
+                                )}
+                                {check.problems.length > 0 && (
+                                  <ul className="ml-4 mt-0.5 list-disc text-status-red">
+                                    {check.problems.map((problem) => (
+                                      <li key={problem}>{problem}</li>
+                                    ))}
+                                  </ul>
                                 )}
                               </li>
                             ))}
@@ -678,11 +785,70 @@ export function PlatformHieSettingsPage() {
         </div>
         <p className="mb-3 text-xs text-ink-500">
           The latest 100 calls to the HIE, newest first. Request and response bodies are kept
-          redacted on the server and are not shown here.
+          redacted on the server and are not shown here. Search by a DHA trace ID, the “HIE log”
+          reference staff see in an error, or part of an endpoint.
         </p>
+        {connection && connection.paused_for_seconds > 0 && (
+          <p className="mb-3 rounded-sm bg-status-amber-tint px-3 py-2 text-sm text-ink-900">
+            The HIE could not be reached {connection.recent_failures} times in a row, so calls are
+            paused for {connection.paused_for_seconds} more seconds instead of making staff wait on
+            timeouts. Saving the settings or a successful Test Connection resumes them at once.
+          </p>
+        )}
+        {connection && connection.paused_for_seconds === 0 && connection.recent_failures > 0 && (
+          <p className="mb-3 text-xs text-ink-500">
+            {connection.recent_failures} recent connection failure
+            {connection.recent_failures === 1 ? "" : "s"} since the last successful call.
+          </p>
+        )}
+        <form
+          className="mb-3 flex flex-wrap items-end gap-2"
+          onSubmit={(event) => {
+            event.preventDefault();
+            void loadLog().catch(() => undefined);
+          }}
+        >
+          <label className={LABEL_CLASS}>
+            Status
+            <select
+              className={FIELD_CLASS}
+              value={logFilters.status ?? ""}
+              onChange={(event) =>
+                setLogFilters((prev) => ({
+                  ...prev,
+                  status: event.target.value as HieLogFilters["status"],
+                }))
+              }
+            >
+              <option value="">All</option>
+              <option value="FAILED">Failed</option>
+              <option value="SUCCESS">Succeeded</option>
+              <option value="PENDING">Pending</option>
+            </select>
+          </label>
+          <label className={`${LABEL_CLASS} min-w-[16rem] flex-1`}>
+            Search
+            <input
+              className={FIELD_CLASS}
+              value={logFilters.q ?? ""}
+              placeholder="Trace ID, HIE log reference or endpoint"
+              onChange={(event) => setLogFilters((prev) => ({ ...prev, q: event.target.value }))}
+            />
+          </label>
+          <button
+            type="submit"
+            className="rounded-md border border-surface-border px-3 py-2 text-sm font-semibold text-ink-700 hover:bg-surface-bg"
+          >
+            Search
+          </button>
+        </form>
         {logError && <p className={ERROR_CLASS}>{logError}</p>}
         {transactions && transactions.length === 0 && (
-          <p className="text-sm text-ink-500">No HIE transactions yet.</p>
+          <p className="text-sm text-ink-500">
+            {logFilters.status || logFilters.q
+              ? "No HIE transactions match this search."
+              : "No HIE transactions yet."}
+          </p>
         )}
         {transactions && transactions.length > 0 && (
           <div className="mb-2 flex justify-end">
@@ -711,6 +877,11 @@ export function PlatformHieSettingsPage() {
                       {new Date(t.at).toLocaleString()}
                       {t.duration_ms !== null && (
                         <div className="text-xs text-ink-500">{t.duration_ms} ms</div>
+                      )}
+                      {!!t.retries && (
+                        <div className="text-xs text-ink-500">
+                          {t.retries} automatic retr{t.retries === 1 ? "y" : "ies"}
+                        </div>
                       )}
                     </td>
                     <td className={TD_CLASS}>{t.type}</td>

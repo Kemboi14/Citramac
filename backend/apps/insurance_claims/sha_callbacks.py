@@ -312,11 +312,206 @@ def apply_pending(limit=200):
 
 
 # ── Registering ──
+#
+# claims__guides__status-callbacks.md and
+# claims__process__callbacks__manageCallbackEndpoints.md: a facility holds at
+# most one endpoint per entity type and each endpoint at most one operation per
+# action, so a second POST for an entity type that already has an endpoint is
+# not a fix. Registering again therefore repairs what is there: a paused record
+# is resumed (PATCH is_active), a new address is a base_url PATCH ("Rotating a
+# destination is a partial update"), a missing operation is added to the
+# existing endpoint, and the endpoint_id / operation_id are kept, because the
+# list route hides paused records and only those ids reach them.
+
+
+def _url_digest(url):
+    import hashlib
+
+    return hashlib.sha256((url or "").encode()).hexdigest()
+
+
+def _hie(method, path, branch, **kwargs):
+    return hie_api.call(
+        method,
+        path,
+        transaction_type="CALLBACK_REGISTRATION",
+        organization_id=branch.organization_id,
+        platform=True,
+        **kwargs,
+    )
+
+
+def _not_found(exc):
+    return isinstance(exc, hie_api.HieError) and exc.http_status == 404
+
+
+def _listed_endpoints(branch):
+    """{entity_type: endpoint} of the facility's *active* endpoints. Listed by FR
+    code, which this route resolves (a tenant_code here returns [] from a healthy
+    configuration)."""
+    try:
+        existing = _hie("GET", f"/tenants/{branch.sha_fr_code}/endpoints", branch)
+    except hie_api.HieError as exc:
+        if not _not_found(exc):
+            raise
+        existing = []
+    if isinstance(existing, dict):
+        existing = existing.get("results") or existing.get("data") or []
+    listed = {}
+    for endpoint in existing or []:
+        if isinstance(endpoint, dict) and endpoint.get("entity_type") in ENTITY_TYPES:
+            listed.setdefault(endpoint["entity_type"], endpoint)
+    return listed
+
+
+def _status_operation(endpoint):
+    for operation in (endpoint or {}).get("operations") or []:
+        if isinstance(operation, dict) and operation.get("action") == "status_changed":
+            return operation
+    return None
+
+
+def _read_operation(branch, operation_id):
+    """One operation by id, paused or not; None when it no longer exists."""
+    try:
+        body = _hie("GET", f"/tenants/endpoints/operations/{operation_id}", branch)
+    except hie_api.HieError as exc:
+        if _not_found(exc):
+            return None
+        raise
+    return body if isinstance(body, dict) and body else None
+
+
+def _registration(branch, entity):
+    from apps.dha_interop.models import ShaCallbackRegistration
+
+    record, _ = ShaCallbackRegistration.objects.get_or_create(
+        branch=branch,
+        entity_type=entity,
+        defaults={"organization_id": branch.organization_id},
+    )
+    return record
+
+
+def _endpoint_body(entity, branch, base_url, saved):
+    body = {
+        "name": f"CITRAMAC {entity} status",
+        "entity_type": entity,
+        "base_url": base_url,
+        "auth_type": "none",
+        "environment": saved.environment,
+        "facility_fr_code": branch.sha_fr_code,
+    }
+    if saved.tenant_code:
+        body["tenant_code"] = saved.tenant_code
+    return body
+
+
+def _ensure_endpoint(entity, branch, base_url, saved, listed, record, actions):
+    tenant = saved.tenant_id or saved.tenant_code
+    endpoint = listed.get(entity)
+    if endpoint is None and record.endpoint_id:
+        # Not listed: paused, or deleted upstream. Resuming keeps its id.
+        try:
+            endpoint = _hie(
+                "PATCH",
+                f"/tenants/endpoints/{record.endpoint_id}",
+                branch,
+                json_body={"is_active": True},
+            )
+            actions.append("resumed the paused endpoint")
+        except hie_api.HieError as exc:
+            if not _not_found(exc):
+                raise
+            endpoint = None
+            record.endpoint_id = record.operation_id = ""
+    if endpoint is None:
+        endpoint = _hie(
+            "POST",
+            f"/tenants/{tenant}/endpoints",
+            branch,
+            json_body=_endpoint_body(entity, branch, base_url, saved),
+        )
+        if not (endpoint or {}).get("endpoint_id"):
+            raise ShaError("The HIE returned no endpoint_id for the callback endpoint.")
+        actions.append("registered the endpoint")
+        return endpoint
+    changes = {}
+    if endpoint.get("base_url") and endpoint.get("base_url") != base_url:
+        changes["base_url"] = base_url
+    if endpoint.get("facility_fr_code") != branch.sha_fr_code:
+        # Includes "_" or another value written in by an operation registered
+        # before the endpoint had a facility code — the broken fallback selector.
+        changes["facility_fr_code"] = branch.sha_fr_code
+    if endpoint.get("environment") and endpoint.get("environment") != saved.environment:
+        changes["environment"] = saved.environment
+    if endpoint.get("is_active") is False:
+        changes["is_active"] = True
+    if changes:
+        endpoint_id = endpoint.get("endpoint_id") or record.endpoint_id
+        patched = _hie("PATCH", f"/tenants/endpoints/{endpoint_id}", branch, json_body=changes)
+        # The PATCH answers with the complete record; keep the listed operations
+        # if it does not repeat them.
+        if isinstance(patched, dict) and patched:
+            patched.setdefault("operations", endpoint.get("operations") or [])
+            endpoint = patched
+        actions.append("updated " + ", ".join(sorted(k.replace("_", " ") for k in changes)))
+    return endpoint
+
+
+def _ensure_operation(entity, branch, endpoint, record, actions):
+    endpoint_id = endpoint.get("endpoint_id") or record.endpoint_id
+    operation = _status_operation(endpoint)
+    if operation is None and record.operation_id and record.endpoint_id == endpoint_id:
+        # The list hides a paused operation; read it by id to tell paused from deleted.
+        operation = _read_operation(branch, record.operation_id)
+        if operation is not None and operation.get("is_active") is False:
+            operation = _hie(
+                "PATCH",
+                f"/tenants/endpoints/operations/{record.operation_id}",
+                branch,
+                json_body={"is_active": True},
+            ) or {**operation, "is_active": True}
+            actions.append("resumed the paused operation")
+    if operation is None:
+        # First path segment is the facility FR code, never a placeholder.
+        operation = _hie(
+            "POST",
+            f"/tenants/{branch.sha_fr_code}/endpoints/{endpoint_id}/operations",
+            branch,
+            json_body={
+                "name": f"CITRAMAC {entity} status changed",
+                "action": "status_changed",
+                "method": "POST",
+                "path": CALLBACK_PATHS[entity],
+            },
+        )
+        actions.append("registered the status_changed operation")
+        return operation or {}
+    changes = {}
+    if str(operation.get("method") or "POST").upper() != "POST":
+        changes["method"] = "POST"
+    if operation.get("path") and operation.get("path") != CALLBACK_PATHS[entity]:
+        changes["path"] = CALLBACK_PATHS[entity]
+    if changes:
+        operation_id = operation.get("operation_id") or record.operation_id
+        operation = (
+            _hie(
+                "PATCH",
+                f"/tenants/endpoints/operations/{operation_id}",
+                branch,
+                json_body=changes,
+            )
+            or operation
+        )
+        actions.append("updated the operation's " + ", ".join(sorted(changes)))
+    return operation
 
 
 def register_callbacks(branch):
-    """Register the three status_changed endpoints for one facility. Idempotent:
-    an entity type already registered for this facility is left alone."""
+    """Register — or repair — the three status_changed callbacks for one facility.
+    Idempotent: a healthy registration is left alone. Each entity type is done
+    on its own, so one refusal does not stop the others; its error is reported."""
     saved = hie_api.platform_settings()
     if not (saved.tenant_id or saved.tenant_code):
         raise ShaError(
@@ -326,71 +521,154 @@ def register_callbacks(branch):
     if not branch.sha_fr_code:
         raise ShaError(f"{branch.name} has no SHA FR code.", field="sha_fr_code")
     base_url = callback_base_url()
-    tenant = saved.tenant_id or saved.tenant_code
     try:
-        existing = hie_api.call(
-            "GET",
-            f"/tenants/{branch.sha_fr_code}/endpoints",
-            transaction_type="CALLBACK_REGISTRATION",
-            organization_id=branch.organization_id,
-            platform=True,
-        )
-    except hie_api.HieError as exc:
-        if exc.http_status == 404:
-            existing = []
-        else:
-            raise_from(exc)
-    except hie_api.HieNotConfigured as exc:
+        listed = _listed_endpoints(branch)
+    except (hie_api.HieError, hie_api.HieNotConfigured) as exc:
         raise_from(exc)
-    if isinstance(existing, dict):
-        existing = existing.get("results") or existing.get("data") or []
-    registered = {
-        e.get("entity_type")
-        for e in existing
-        if isinstance(e, dict) and e.get("operations") and e.get("base_url") == base_url
-    }
     results = []
     for entity in ENTITY_TYPES:
-        if entity in registered:
-            results.append({"entity_type": entity, "status": "already registered"})
-            continue
-        body = {
-            "name": f"CITRAMAC {entity} status",
-            "entity_type": entity,
-            "base_url": base_url,
-            "auth_type": "none",
-            "environment": saved.environment,
-            "facility_fr_code": branch.sha_fr_code,
-        }
-        if saved.tenant_code:
-            body["tenant_code"] = saved.tenant_code
+        record = _registration(branch, entity)
+        actions = []
         try:
-            endpoint = hie_api.call(
-                "POST",
-                f"/tenants/{tenant}/endpoints",
-                transaction_type="CALLBACK_REGISTRATION",
-                organization_id=branch.organization_id,
-                platform=True,
-                json_body=body,
-            )
-            endpoint_id = (endpoint or {}).get("endpoint_id")
-            if not endpoint_id:
-                raise ShaError("The HIE returned no endpoint_id for the callback endpoint.")
-            # First path segment is the facility FR code, never a placeholder.
-            hie_api.call(
-                "POST",
-                f"/tenants/{branch.sha_fr_code}/endpoints/{endpoint_id}/operations",
-                transaction_type="CALLBACK_REGISTRATION",
-                organization_id=branch.organization_id,
-                platform=True,
-                json_body={
-                    "name": f"CITRAMAC {entity} status changed",
-                    "action": "status_changed",
-                    "method": "POST",
-                    "path": CALLBACK_PATHS[entity],
-                },
-            )
+            endpoint = _ensure_endpoint(entity, branch, base_url, saved, listed, record, actions)
+            operation = _ensure_operation(entity, branch, endpoint, record, actions)
         except (hie_api.HieError, hie_api.HieNotConfigured) as exc:
-            raise_from(exc)
-        results.append({"entity_type": entity, "status": "registered", "endpoint_id": endpoint_id})
+            message = exc.describe() if isinstance(exc, hie_api.HieError) else str(exc)
+            record.healthy = False
+            record.problems = [message]
+            record.checked_at = timezone.now()
+            record.save(update_fields=["healthy", "problems", "checked_at"])
+            results.append({"entity_type": entity, "status": "failed", "error": message})
+            continue
+        except ShaError as exc:
+            results.append({"entity_type": entity, "status": "failed", "error": exc.message})
+            continue
+        record.endpoint_id = str(endpoint.get("endpoint_id") or record.endpoint_id)[:64]
+        record.operation_id = str((operation or {}).get("operation_id") or record.operation_id)[:64]
+        record.base_url_sha256 = _url_digest(base_url)
+        record.environment = saved.environment
+        record.healthy = True
+        record.problems = []
+        record.checked_at = timezone.now()
+        if actions:
+            record.registered_at = record.checked_at
+        record.save()
+        if not actions:
+            status = "already registered"
+        elif actions == ["registered the endpoint", "registered the status_changed operation"]:
+            status = "registered"
+        else:
+            status = "repaired"
+        results.append(
+            {
+                "entity_type": entity,
+                "status": status,
+                "actions": actions,
+                "endpoint_id": record.endpoint_id,
+                "operation_id": record.operation_id,
+            }
+        )
     return results
+
+
+def check_callbacks(branch):
+    """Read-only health check of one facility's callbacks, following the
+    guide's "nothing is arriving" list in order: is there an operation, are both
+    records active, entity_type and action exact, the delivery selectors
+    (tenant_code, facility_fr_code), the composed URL, and the environment.
+    Records what it found on ShaCallbackRegistration and returns it."""
+    saved = hie_api.platform_settings()
+    try:
+        expected_url = callback_base_url()
+    except ShaError as exc:
+        return [
+            {"entity_type": e, "healthy": False, "problems": [exc.message]} for e in ENTITY_TYPES
+        ]
+    try:
+        listed = _listed_endpoints(branch)
+    except (hie_api.HieError, hie_api.HieNotConfigured) as exc:
+        raise_from(exc)
+    report = []
+    for entity in ENTITY_TYPES:
+        record = _registration(branch, entity)
+        problems = []
+        endpoint = listed.get(entity)
+        if endpoint is None:
+            if record.endpoint_id:
+                problems.append(
+                    "The endpoint is not listed: it is paused or was deleted at the HIE. "
+                    "Register callbacks again to resume or replace it."
+                )
+            else:
+                problems.append("No endpoint is registered for this entity type.")
+        else:
+            operation = _status_operation(endpoint)
+            if operation is None:
+                problems.append(
+                    "The endpoint has no active status_changed operation (the most common "
+                    "cause of missing callbacks) — register callbacks again to add it."
+                )
+            else:
+                if operation.get("path_url_override"):
+                    problems.append(
+                        "The operation has a path_url_override, so the HIE posts somewhere other "
+                        "than this deployment's callback address."
+                    )
+                elif operation.get("path") != CALLBACK_PATHS[entity]:
+                    problems.append(
+                        f"The operation posts to {operation.get('path')!r}, not "
+                        f"{CALLBACK_PATHS[entity]!r}."
+                    )
+                if str(operation.get("method") or "POST").upper() != "POST":
+                    problems.append("The operation's method is not POST.")
+            base = str(endpoint.get("base_url") or "")
+            if base != expected_url:
+                problems.append(
+                    "The endpoint posts to a different address than this deployment's current "
+                    "callback URL (the public address or the secret path changed)."
+                )
+            if base.endswith("/"):
+                problems.append("The endpoint's base_url ends in '/', so the URL has a '//'.")
+            if endpoint.get("facility_fr_code") != branch.sha_fr_code:
+                problems.append(
+                    f"The endpoint's facility_fr_code is {endpoint.get('facility_fr_code')!r}, "
+                    f"not {branch.sha_fr_code!r}: delivery's fallback selector is broken."
+                )
+            if saved.tenant_code and endpoint.get("tenant_code") not in (
+                None,
+                "",
+                saved.tenant_code,
+            ):
+                problems.append(
+                    "The endpoint's tenant_code differs from the one saved under DHA / SHA "
+                    "Integration."
+                )
+            if endpoint.get("environment") and endpoint.get("environment") != saved.environment:
+                problems.append(
+                    f"The endpoint is registered for {endpoint.get('environment')}, but this "
+                    f"deployment is set to {saved.environment}."
+                )
+            if endpoint.get("auth_type") not in (None, "", "none"):
+                problems.append(
+                    f"The endpoint expects auth_type {endpoint.get('auth_type')!r}; CITRAMAC "
+                    "receives callbacks behind an unguessable path with auth_type none."
+                )
+            if endpoint.get("endpoint_id"):
+                record.endpoint_id = str(endpoint["endpoint_id"])[:64]
+            if operation is not None and operation.get("operation_id"):
+                record.operation_id = str(operation["operation_id"])[:64]
+        record.healthy = not problems
+        record.problems = problems
+        record.checked_at = timezone.now()
+        record.save()
+        report.append(
+            {
+                "entity_type": entity,
+                "healthy": record.healthy,
+                "problems": problems,
+                "endpoint_id": record.endpoint_id,
+                "operation_id": record.operation_id,
+                "checked_at": record.checked_at.isoformat(),
+            }
+        )
+    return report

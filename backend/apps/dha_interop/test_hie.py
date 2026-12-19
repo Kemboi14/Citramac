@@ -258,7 +258,180 @@ class HieTransportTests(HieFixture):
                     branch=self.branch,
                     retry_safe=True,
                 )
-        self.assertEqual(len(hie.call("POST", "/claims/submit")), 2)
+        # HIE_API_MAX_ATTEMPTS (3), with a pause between attempts.
+        self.assertEqual(len(hie.call("POST", "/claims/submit")), 3)
+        self.assertEqual(len(hie.sleeps), 2)
+
+
+class HieConnectivityTests(HieFixture):
+    """Connection handling: what is retried, how errors read, the circuit breaker."""
+
+    def get_facility(self, **kwargs):
+        with platform_admin_context():
+            return hie_api.call(
+                "GET",
+                "/facilities/search",
+                transaction_type="FACILITY_LOOKUP",
+                platform=True,
+                **kwargs,
+            )
+
+    def test_never_connected_is_told_apart_from_no_answer(self):
+        from urllib3.exceptions import NameResolutionError, NewConnectionError
+
+        refused = requests.ConnectionError(NewConnectionError(None, "refused"))
+        dns = requests.ConnectionError(NameResolutionError("hie.test", None, "no such host"))
+        self.assertTrue(hie_api._never_sent(requests.ConnectTimeout("slow to connect")))
+        self.assertTrue(hie_api._never_sent(refused))
+        self.assertTrue(hie_api._never_sent(dns))
+        self.assertFalse(hie_api._never_sent(requests.ReadTimeout("slow to answer")))
+        self.assertFalse(hie_api._never_sent(requests.ConnectionError("Connection aborted")))
+
+    def test_a_write_that_never_connected_is_sent_again(self):
+        with FakeHie() as hie:
+            hie.sequence(
+                "POST",
+                "/claims/otp",
+                (0, requests.ConnectTimeout("connect timeout")),
+                (200, {"message": "sent"}),
+            )
+            with platform_admin_context():
+                body = hie_api.call(
+                    "POST", "/claims/otp", transaction_type="CLAIM_CONSENT", branch=self.branch
+                )
+                log = ShaTransactionLog.objects.get()
+        self.assertEqual(body, {"message": "sent"})
+        self.assertEqual(len(hie.call("POST", "/claims/otp")), 2)
+        self.assertEqual((log.status, log.retry_count), ("SUCCESS", 1))
+
+    def test_a_write_with_no_answer_is_not_repeated_and_says_so(self):
+        with FakeHie() as hie:
+            hie.on("POST", "/claims/lines", requests.ReadTimeout("read timed out"))
+            with platform_admin_context(), self.assertRaises(hie_api.HieError) as raised:
+                hie_api.call(
+                    "POST", "/claims/lines", transaction_type="E_CLAIM", branch=self.branch
+                )
+        self.assertEqual(len(hie.calls), 1)
+        self.assertTrue(raised.exception.sent)
+        self.assertTrue(raised.exception.outcome_unknown)
+        self.assertIn("may have carried this out", raised.exception.describe())
+
+    def test_a_read_waits_for_retry_after_and_a_long_wait_is_not_held(self):
+        with FakeHie() as hie:
+            hie.sequence(
+                "GET",
+                "/facilities/search",
+                (503, {"message": "busy"}, {"Retry-After": "2"}),
+                (200, {"frCode": FR}),
+            )
+            self.assertEqual(self.get_facility(), {"frCode": FR})
+            self.assertEqual(hie.sleeps, [2.0])
+            hie.on("GET", "/facilities/search", {"message": "busy"}, 503, {"Retry-After": "120"})
+            with self.assertRaises(hie_api.HieError) as raised:
+                self.get_facility()
+        self.assertEqual(len(hie.call("GET", "/facilities/search")), 3)
+        self.assertIn("unavailable", raised.exception.describe())
+
+    def test_a_write_is_not_repeated_after_a_server_error(self):
+        with FakeHie() as hie:
+            hie.on("POST", "/claims/lines", {"message": "boom"}, 500)
+            with platform_admin_context(), self.assertRaises(hie_api.HieError):
+                hie_api.call(
+                    "POST", "/claims/lines", transaction_type="E_CLAIM", branch=self.branch
+                )
+        self.assertEqual(len(hie.calls), 1)
+        self.assertEqual(hie.sleeps, [])
+
+    def test_dha_details_and_who_can_fix_it_reach_the_message(self):
+        with FakeHie() as hie:
+            hie.on(
+                "POST",
+                "/claims/lines",
+                {
+                    "code": 400,
+                    "error": "Bad Request",
+                    "message": "validation failed",
+                    "details": ["unit_price must be positive", "quantity is required"],
+                    "source": "claims",
+                },
+                400,
+            )
+            hie.on("GET", "/patients/eligibility", {"error": "Forbidden", "message": "no"}, 403)
+            with platform_admin_context():
+                with self.assertRaises(hie_api.HieError) as bad:
+                    hie_api.call(
+                        "POST", "/claims/lines", transaction_type="E_CLAIM", branch=self.branch
+                    )
+                with self.assertRaises(hie_api.HieError) as forbidden:
+                    hie_api.call(
+                        "GET",
+                        "/patients/eligibility",
+                        transaction_type="MEMBER_VERIFICATION",
+                        branch=self.branch,
+                    )
+                logs = list(ShaTransactionLog.objects.order_by("created_at"))
+        self.assertEqual(bad.exception.message, "validation failed")
+        self.assertIn("unit_price must be positive; quantity is required", bad.exception.describe())
+        self.assertIn("HIE log", bad.exception.describe())  # a reference with no DHA trace id
+        self.assertIn("FR code", forbidden.exception.describe())
+        self.assertIn("unit_price must be positive", logs[0].error_detail)
+
+    def test_a_success_that_is_not_json_is_an_error(self):
+        from .test_support import RawBody
+
+        with FakeHie() as hie:
+            hie.on("GET", "/facilities/search", RawBody("<html>docs</html>"))
+            with self.assertRaises(hie_api.HieError) as raised:
+                self.get_facility()
+            with platform_admin_context():
+                log = ShaTransactionLog.objects.get()
+        self.assertIn("/api/v1", raised.exception.describe())
+        self.assertEqual(log.status, "FAILED")
+
+    def test_a_sign_in_page_instead_of_json_is_explained_and_nothing_is_sent(self):
+        from .test_support import RawBody
+
+        with FakeHie() as hie:
+            hie.tokens((200, RawBody("<html>login</html>")))
+            with self.assertRaises(hie_api.HieError) as raised:
+                self.get_facility()
+        self.assertFalse(raised.exception.sent)
+        self.assertIn("not JSON", raised.exception.message)
+        self.assertEqual(hie.calls, [])
+
+    def test_a_token_without_a_lifetime_is_still_reused(self):
+        with FakeHie() as hie:
+            hie.tokens((200, {"access_token": "short"}))
+            hie.on("GET", "/facilities/search", {"frCode": FR})
+            self.get_facility()
+            self.get_facility()
+        self.assertEqual(hie.token_calls, 1)
+
+    def test_repeated_failures_pause_calls_and_a_connection_test_resumes_them(self):
+        with self.settings(HIE_API_BREAKER_THRESHOLD=2, HIE_API_MAX_ATTEMPTS=1):
+            with FakeHie() as hie:
+                hie.on("GET", "/facilities/search", requests.ConnectionError("reset"))
+                for _ in range(2):
+                    with self.assertRaises(hie_api.HieError):
+                        self.get_facility()
+                with self.assertRaises(hie_api.HieUnavailable) as paused:
+                    self.get_facility()
+                self.assertEqual(len(hie.calls), 2)  # the third was never sent
+                self.assertFalse(paused.exception.sent)
+                with platform_admin_context():
+                    refused = ShaTransactionLog.objects.order_by("-created_at").first()
+                self.assertTrue(refused.error_detail.startswith("Not sent"))
+                with platform_admin_context():
+                    self.assertTrue(hie_api.test_connection()["success"])
+                hie.on("GET", "/facilities/search", {"frCode": FR})
+                self.assertEqual(self.get_facility(), {"frCode": FR})
+
+    def test_the_connection_test_flags_a_base_url_that_is_not_the_api(self):
+        with FakeHie():
+            with self.settings(HIE_API_BASE_URL="http://hie.example.test"):
+                with platform_admin_context():
+                    result = hie_api.test_connection()
+        self.assertEqual(len(result["warnings"]), 2)
 
 
 # ── Registries ──
@@ -402,6 +575,52 @@ class PlatformHieSettingsApiTests(APITestCase):
                 result = self.client.post(reverse("platform-hie-settings-test"), {}, **self.auth)
         self.assertFalse(result.data["success"])
         self.assertIn("not configured", result.data["message"])
+
+    def test_log_is_searchable_by_the_reference_staff_see_and_shows_the_pause(self):
+        with platform_admin_context():
+            failed = ShaTransactionLog.objects.create(
+                transaction_type="E_CLAIM",
+                method="POST",
+                endpoint="/claims",
+                status="FAILED",
+                http_status=504,
+                trace_id="trace-abc-123",
+                retry_count=2,
+            )
+            ShaTransactionLog.objects.create(
+                transaction_type="FACILITY_LOOKUP",
+                method="GET",
+                endpoint="/registry/facilities",
+                status="SUCCESS",
+                http_status=200,
+            )
+        url = reverse("platform-hie-log")
+        with FakeHie():
+            for _ in range(settings.HIE_API_BREAKER_THRESHOLD):
+                hie_api._breaker_failure(hie_api.platform_credentials_base_url())
+            response = self.client.get(url, {"status": "FAILED"}, **self.auth)
+            by_trace = self.client.get(url, {"q": "trace-abc"}, **self.auth)
+            by_reference = self.client.get(url, {"q": str(failed.id)[:8]}, **self.auth)
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertEqual([t["id"] for t in response.data["transactions"]], [str(failed.id)])
+        self.assertEqual(response.data["transactions"][0]["retries"], 2)
+        self.assertEqual([t["id"] for t in by_trace.data["transactions"]], [str(failed.id)])
+        self.assertEqual([t["id"] for t in by_reference.data["transactions"]], [str(failed.id)])
+        connection = response.data["connection"]
+        self.assertEqual(connection["recent_failures"], settings.HIE_API_BREAKER_THRESHOLD)
+        self.assertGreater(connection["paused_for_seconds"], 0)
+
+    def test_saving_the_settings_lifts_the_pause(self):
+        with FakeHie():
+            base_url = hie_api.platform_credentials_base_url()
+            for _ in range(settings.HIE_API_BREAKER_THRESHOLD):
+                hie_api._breaker_failure(base_url)
+            self.assertGreater(hie_api._breaker_open_for(base_url), 0)
+            response = self.client.patch(
+                reverse("platform-hie-settings"), {"tenant_code": "T1"}, format="json", **self.auth
+            )
+            self.assertEqual(response.status_code, 200, response.data)
+            self.assertEqual(hie_api._breaker_open_for(base_url), 0)
 
 
 # ── Kenya Core ──
@@ -780,6 +999,73 @@ class ShrTests(HieFixture):
                 ).exists()
             )
 
+    def test_a_sent_bundle_is_confirmed_by_reading_its_resources_back(self):
+        self.consent_yes(HIE_GENERAL, HIE_MENTAL_HEALTH)
+        with platform_admin_context():
+            PractitionerCredential.objects.create(
+                organization=self.org, user=self.clinician, hwr_puid="TEST-PUID-1"
+            )
+        with FakeHie() as hie:
+            consent_id = self.open_visit(hie)
+            hie.on("POST", "/shr/bundles", {"mediator_id": "m-1", "status": "accepted"})
+            sent = self.send(consent_id)
+            send = sent.data["sends"][0]
+            self.assertIn("not yet confirmed", send["detail"])
+            bundle = hie.call("POST", "/shr/bundles")[0][2]["json"]
+            stored = {
+                "resourceType": "Bundle",
+                "type": "searchset",
+                "entry": [{"resource": e["resource"]} for e in bundle["entry"]],
+            }
+            hie.on("GET", "/shr/patient-records", stored)
+            confirmed = self.client.post(
+                reverse("shr-consent-action", args=[consent_id, "confirm"]),
+                {"send": send["id"]},
+                format="json",
+                **self.auth,
+            )
+        self.assertEqual(confirmed.status_code, 200, confirmed.data)
+        self.assertIsNotNone(confirmed.data["sends"][0]["confirmed_at"])
+        reads = hie.call("GET", "/shr/patient-records")
+        self.assertEqual(
+            sorted(r[2]["params"]["resources"] for r in reads),
+            ["Condition", "Encounter", "EpisodeOfCare"],
+        )
+        for read in reads:
+            self.assertEqual(read[2]["params"]["practitioner_id"], "TEST-PUID-1")
+            self.assertEqual(read[2]["headers"]["X-Consent-Token"], "token-1")
+            self.assertTrue(read[2]["params"]["_id"])
+
+    def test_a_send_with_no_answer_that_did_arrive_is_recorded_and_audited(self):
+        self.consent_yes(HIE_GENERAL, HIE_MENTAL_HEALTH)
+        with platform_admin_context():
+            PractitionerCredential.objects.create(
+                organization=self.org, user=self.clinician, hwr_puid="TEST-PUID-1"
+            )
+        with FakeHie() as hie:
+            consent_id = self.open_visit(hie)
+            hie.on("POST", "/shr/bundles", requests.ReadTimeout("no answer"))
+            failed = self.send(consent_id).data["sends"][0]
+            self.assertEqual(failed["status"], "FAILED")
+            bundle = hie.call("POST", "/shr/bundles")[0][2]["json"]
+            hie.on(
+                "GET",
+                "/shr/patient-records",
+                {"entry": [{"resource": e["resource"]} for e in bundle["entry"]]},
+            )
+            checked = self.client.post(
+                reverse("shr-consent-action", args=[consent_id, "confirm"]),
+                {"send": failed["id"]},
+                format="json",
+                **self.auth,
+            )
+        self.assertEqual(checked.data["sends"][0]["status"], "SENT", checked.data)
+        with platform_admin_context():
+            self.assertEqual(
+                AuditLogEntry.objects.filter(action=AuditLogEntry.ACTION_HIE_DISCLOSURE).count(),
+                1,
+            )
+
     def test_only_the_care_team_may_use_the_shr(self):
         with platform_admin_context():
             outsider = User.objects.create_user(
@@ -837,6 +1123,59 @@ class ShrOutboxTests(HieFixture):
         self.assertIn("not configured", entry.transmission_detail)
         with platform_admin_context():
             self.assertEqual(FhirResourceCache.objects.get(pk=entry.pk).attempts, 0)
+
+
+class ShrOutboxConnectivityTests(HieFixture):
+    def queued(self, key):
+        with platform_admin_context():
+            consent = ShrConsent.objects.create(
+                organization=self.org,
+                patient=self.patient,
+                branch=self.branch,
+                episode=self.episode,
+                cr_id=CR,
+                visit_type="OP",
+                requested_by=self.clinician,
+                status=ShrConsent.STATUS_APPROVED,
+            )
+            for consent_type in (HIE_GENERAL, HIE_MENTAL_HEALTH):
+                capture_consent(
+                    self.patient,
+                    self.clinician,
+                    True,
+                    "v1",
+                    "wording",
+                    consent_type=consent_type,
+                    decision="YES",
+                )
+            return hie_client.enqueue(
+                self.org.id,
+                hie_client.SHR_BUNDLE,
+                {"resourceType": "Bundle", "id": key},
+                key,
+                related=("ShrConsent", consent.id),
+            )
+
+    def test_a_bundle_that_never_left_is_queued_again_not_failed(self):
+        entry = self.queued("b-unreachable")
+        with FakeHie() as hie:
+            hie.on("POST", "/shr/bundles", requests.ConnectTimeout("no route"))
+            with platform_admin_context():
+                hie_client.deliver(entry)
+        self.assertEqual(entry.status, "RETRY")
+        self.assertEqual(entry.attempts, 0)
+        self.assertIsNotNone(entry.next_attempt_at)
+        self.assertIn("Nothing was sent", entry.transmission_detail)
+
+    def test_a_bundle_with_no_answer_asks_for_a_check_before_a_resend(self):
+        entry = self.queued("b-no-answer")
+        with FakeHie() as hie:
+            hie.on("POST", "/shr/bundles", requests.ReadTimeout("no answer"))
+            with platform_admin_context():
+                hie_client.deliver(entry)
+        self.assertEqual(len(hie.call("POST", "/shr/bundles")), 1)  # never repeated blind
+        self.assertEqual(entry.status, "FAILED")
+        self.assertIn("Confirm", entry.transmission_detail)
 
 
 class ShrClaimTests(HieFixture):

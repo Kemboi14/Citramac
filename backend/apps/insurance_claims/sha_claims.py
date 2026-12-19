@@ -304,6 +304,31 @@ def send_visit_otp(patient, branch, intervention_codes, contact_id=None):
     return (body or {}).get("message", "The OTP has been sent to the client.")
 
 
+# The HIE calls below run outside any database transaction: a rollback would
+# take the HIE call's log with it, and a row lock would be held across a network
+# round trip. A shared lock (hie_api.exclusive) keeps a double click or a second
+# clerk from doing the same thing twice at SHA instead.
+
+
+def _opening(patient):
+    return hie_api.exclusive(
+        f"sha-visit-open:{patient.pk}",
+        ShaError(
+            "An SHA visit for this client is already being opened. Wait for that to finish.",
+            field="visit",
+        ),
+        seconds=SEND_LOCK_SECONDS,
+    )
+
+
+def _updating(visit):
+    return hie_api.exclusive(
+        f"sha-visit:{visit.pk}",
+        ShaError("This SHA visit is already being updated. Try again in a moment.", field="visit"),
+        seconds=SEND_LOCK_SECONDS,
+    )
+
+
 def _visit_from_response(visit, body, user, note):
     visit.consent_token = str(body.get("authorization_code") or "")[:64]
     if not visit.consent_token:
@@ -319,7 +344,6 @@ def _visit_from_response(visit, body, user, note):
     return visit
 
 
-@transaction.atomic
 def open_visit_with_otp(patient, branch, user, service_type, intervention_codes, otp, episode=None):
     _branch_ready(branch)
     cr_id = _require_cr_id(patient)
@@ -334,35 +358,38 @@ def open_visit_with_otp(patient, branch, user, service_type, intervention_codes,
     otp = (otp or "").strip()
     if not otp:
         raise ShaError("Enter the OTP the client received.", field="otp")
-    body = _call(
-        "POST",
-        "/claims/visit",
-        transaction_type="CLAIM_VISIT",
-        branch=branch,
-        organization_id=patient.organization_id,
-        json_body={
-            "intervention_codes": codes,
-            "patient_id": cr_id,
-            "service_type": service_type,
-            "otp": otp,
-            **claim_practitioner_fields(user),
-        },
-    )
-    visit = ShaVisit(
-        organization=patient.organization,
-        patient=patient,
-        branch=branch,
-        episode=episode,
-        cr_id=cr_id,
-        service_type=service_type,
-        intervention_codes=codes,
-        consent_method="OTP",
-        opened_by=user,
-    )
-    return _visit_from_response(visit, body or {}, user, "Visit opened with the client's OTP")
+    with _opening(patient):
+        body = _call(
+            "POST",
+            "/claims/visit",
+            transaction_type="CLAIM_VISIT",
+            branch=branch,
+            organization_id=patient.organization_id,
+            json_body={
+                "intervention_codes": codes,
+                "patient_id": cr_id,
+                "service_type": service_type,
+                "otp": otp,
+                **claim_practitioner_fields(user),
+            },
+        )
+        visit = ShaVisit(
+            organization=patient.organization,
+            patient=patient,
+            branch=branch,
+            episode=episode,
+            cr_id=cr_id,
+            service_type=service_type,
+            intervention_codes=codes,
+            consent_method="OTP",
+            opened_by=user,
+        )
+        with transaction.atomic():
+            return _visit_from_response(
+                visit, body or {}, user, "Visit opened with the client's OTP"
+            )
 
 
-@transaction.atomic
 def start_biometric_consent(
     patient,
     branch,
@@ -393,6 +420,33 @@ def start_biometric_consent(
         )
     if device_os not in DEVICE_OS:
         raise ShaError("Choose the device's operating system.", field="device_os")
+    with _opening(patient):
+        return _start_biometric_consent(
+            patient,
+            branch,
+            user,
+            service_type,
+            codes,
+            cr_id,
+            agent_id,
+            work_station_id,
+            device_os,
+            episode,
+        )
+
+
+def _start_biometric_consent(
+    patient,
+    branch,
+    user,
+    service_type,
+    codes,
+    cr_id,
+    agent_id,
+    work_station_id,
+    device_os,
+    episode,
+):
     body = _call(
         "POST",
         "/claims/authorize",
@@ -416,6 +470,15 @@ def start_biometric_consent(
     )
     body = body or {}
     verification = body.get("shaVerificationRequest") or {}
+    with transaction.atomic():
+        return _record_biometric_request(
+            patient, branch, user, service_type, codes, cr_id, episode, body, verification
+        )
+
+
+def _record_biometric_request(
+    patient, branch, user, service_type, codes, cr_id, episode, body, verification
+):
     visit = ShaVisit.objects.create(
         organization=patient.organization,
         patient=patient,
@@ -455,10 +518,14 @@ def _fetch_authorization(visit):
     return body if isinstance(body, dict) else {}
 
 
-@transaction.atomic
 def refresh_biometric_consent(visit, user):
     """Poll the authorisation; once AUTHORIZED, open the visit with auth_guid."""
-    visit = ShaVisit.objects.select_for_update().get(pk=visit.pk)
+    with _updating(visit):
+        return _refresh_biometric_consent(visit, user)
+
+
+def _refresh_biometric_consent(visit, user):
+    visit = ShaVisit.objects.get(pk=visit.pk)
     if visit.status != ShaVisit.STATUS_AWAITING_CONSENT or visit.consent_method != "BIOMETRIC":
         return visit
     record = _fetch_authorization(visit)
@@ -483,9 +550,10 @@ def refresh_biometric_consent(visit, user):
                 **claim_practitioner_fields(user),
             },
         )
-        return _visit_from_response(
-            visit, body or {}, user, "Visit opened with fingerprint consent"
-        )
+        with transaction.atomic():
+            return _visit_from_response(
+                visit, body or {}, user, "Visit opened with fingerprint consent"
+            )
     if state in ("REJECTED", "EXPIRED"):
         visit.status = ShaVisit.STATUS_REJECTED
         note = (
@@ -498,10 +566,14 @@ def refresh_biometric_consent(visit, user):
     return visit
 
 
-@transaction.atomic
 def cancel_biometric_consent(visit, user):
     """Clear a stuck PENDING authorisation (the capture iframe lasts 10 minutes)."""
-    visit = ShaVisit.objects.select_for_update().get(pk=visit.pk)
+    with _updating(visit):
+        return _cancel_biometric_consent(visit, user)
+
+
+def _cancel_biometric_consent(visit, user):
+    visit = ShaVisit.objects.get(pk=visit.pk)
     if visit.status != ShaVisit.STATUS_AWAITING_CONSENT:
         raise ShaError("Only a pending fingerprint request can be cancelled.")
     if visit.authorization_token:
@@ -546,9 +618,13 @@ def request_otp_whitelist(patient, branch, user, reason_type, reason, biometric_
     return body or {}
 
 
-@transaction.atomic
 def close_visit(visit, user, reason_type, reason_text):
-    visit = ShaVisit.objects.select_for_update().get(pk=visit.pk)
+    with _updating(visit):
+        return _close_visit(visit, user, reason_type, reason_text)
+
+
+def _close_visit(visit, user, reason_type, reason_text):
+    visit = ShaVisit.objects.get(pk=visit.pk)
     if visit.status not in (ShaVisit.STATUS_OPEN,):
         raise ShaError("Only an open visit can be closed.")
     if reason_type not in CLOSE_REASONS:
@@ -758,6 +834,9 @@ def sync_claim(claim, user):
     branch, org = visit.branch, claim.organization_id
     sent = {"lines": 0, "diagnoses": 0, "attachments": 0}
 
+    # A line whose earlier send got no answer is settled against SHA's own claim
+    # before anything is sent again (guide.md §5: no blind retries).
+    reconcile_unconfirmed_lines(claim, visit)
     lines = list(claim.lines.filter(sha_line_guid="").select_related("charge_item"))
     outside = [
         line.service_name for line in lines if _charge_outside_visit(line.charge_item, visit)
@@ -777,22 +856,38 @@ def sync_claim(claim, user):
                 "intervention to the visit.",
                 field="lines",
             )
-        body = _call(
-            "POST",
-            "/claims/lines",
-            transaction_type="E_CLAIM",
-            branch=branch,
-            organization_id=org,
-            json_body={
-                "consent_token": visit.consent_token,
-                "intervention_code": code,
-                "unit_price": str(line.unit_price),
-                "quantity": str(line.quantity),
-                "service_name": line.service_name[:150],
-                "service_identifier": str(line.charge_item_id),
-                **practitioner,
-            },
-        )
+        try:
+            body = hie_api.call(
+                "POST",
+                "/claims/lines",
+                transaction_type="E_CLAIM",
+                branch=branch,
+                organization_id=org,
+                json_body={
+                    "consent_token": visit.consent_token,
+                    "intervention_code": code,
+                    "unit_price": str(line.unit_price),
+                    "quantity": str(line.quantity),
+                    "service_name": line.service_name[:150],
+                    "service_identifier": str(line.charge_item_id),
+                    **practitioner,
+                },
+            )
+        except hie_api.HieError as exc:
+            if exc.outcome_unknown:
+                # SHA may hold it: never posted again until its claim is checked.
+                line.sha_line_guid = UNCONFIRMED_HIE_ID
+                line.save(update_fields=["sha_line_guid", "updated_at"])
+                raise ShaError(
+                    f"No answer from SHA while adding {line.service_name}, so it may already "
+                    "be on SHA's claim. Send again: CITRAMAC checks SHA's claim first and "
+                    f"adds it only if it is not there. ({exc.describe()})",
+                    field="lines",
+                    trace_id=exc.trace_id,
+                ) from None
+            raise_from(exc)
+        except hie_api.HieNotConfigured as exc:
+            raise_from(exc)
         line.sha_line_guid = str((body or {}).get("id") or "")[:64] or UNKNOWN_HIE_ID
         line.save(update_fields=["sha_line_guid", "updated_at"])
         sent["lines"] += 1
@@ -888,6 +983,86 @@ def sync_claim(claim, user):
 
 # Recorded when the HIE accepted an item but its response carried no id.
 UNKNOWN_HIE_ID = "added"
+# Recorded when a line's send got no answer: it may or may not be on SHA's claim.
+UNCONFIRMED_HIE_ID = "unconfirmed"
+
+
+def _amount(value):
+    from decimal import Decimal, InvalidOperation
+
+    try:
+        return Decimal(str(value)).quantize(Decimal("0.01"))
+    except (InvalidOperation, TypeError, ValueError):
+        return None
+
+
+def _line_key(intervention_code, unit_price, quantity):
+    return (str(intervention_code or ""), _amount(unit_price), _amount(quantity))
+
+
+def reconcile_unconfirmed_lines(claim, visit):
+    """
+    Settle lines whose send got no answer against SHA's own claim
+    (POST /claims/preview → invoices[].lines[], eclaims.openapi.json), using
+    only the fields both sides publish: id, intervention_code, unit_price and
+    quantity. Lines with the same three values are interchangeable for billing.
+    For each such group: SHA lines we have not already recorded (by id, or as
+    accepted without one) are adopted, one per unconfirmed line; the rest were
+    never added and are cleared to be sent. Returns {"adopted", "cleared"}.
+    """
+    pending = list(
+        claim.lines.filter(sha_line_guid=UNCONFIRMED_HIE_ID).select_related("charge_item")
+    )
+    if not pending:
+        return {"adopted": 0, "cleared": 0}
+    preview = _call(
+        "POST",
+        "/claims/preview",
+        transaction_type="E_CLAIM",
+        branch=visit.branch,
+        organization_id=claim.organization_id,
+        json_body={"consent_token": visit.consent_token},
+    )
+    invoices = (preview or {}).get("invoices") if isinstance(preview, dict) else None
+    known = set(
+        claim.lines.exclude(sha_line_guid__in=("", UNKNOWN_HIE_ID, UNCONFIRMED_HIE_ID)).values_list(
+            "sha_line_guid", flat=True
+        )
+    )
+    unclaimed = {}
+    for invoice in invoices or []:
+        for item in (invoice or {}).get("lines") or []:
+            if not isinstance(item, dict) or item.get("is_active") is False:
+                continue
+            if item.get("is_cancellation") or item.get("is_return"):
+                continue
+            line_id = str(item.get("id") or "")
+            if not line_id or line_id in known:
+                continue
+            key = _line_key(
+                item.get("intervention_code"), item.get("unit_price"), item.get("quantity")
+            )
+            unclaimed.setdefault(key, []).append(line_id)
+    # Lines SHA accepted without returning an id take up a matching SHA line each.
+    for line in claim.lines.filter(sha_line_guid=UNKNOWN_HIE_ID):
+        key = _line_key(
+            line.payer_code or _primary_intervention(visit), line.unit_price, line.quantity
+        )
+        if unclaimed.get(key):
+            unclaimed[key].pop(0)
+    adopted = cleared = 0
+    for line in pending:
+        key = _line_key(
+            line.payer_code or _primary_intervention(visit), line.unit_price, line.quantity
+        )
+        if unclaimed.get(key):
+            line.sha_line_guid = unclaimed[key].pop(0)[:64]
+            adopted += 1
+        else:
+            line.sha_line_guid = ""
+            cleared += 1
+        line.save(update_fields=["sha_line_guid", "updated_at"])
+    return {"adopted": adopted, "cleared": cleared}
 
 
 def remove_line(claim, line):
@@ -900,6 +1075,11 @@ def remove_line(claim, line):
             "removed here.",
             field="lines",
         )
+    if line.sha_line_guid == UNCONFIRMED_HIE_ID:
+        reconcile_unconfirmed_lines(claim, visit)
+        line.refresh_from_db()
+        if not line.sha_line_guid:
+            return  # never reached SHA's claim: nothing to take off there
     if line.sha_line_guid == UNKNOWN_HIE_ID:
         raise ShaError(
             f"SHA accepted {line.service_name} without returning its line id, so it can't be "
@@ -1041,19 +1221,65 @@ def dispatch_request(
 
 
 def dispatch(claim, user, request):
-    """Send a validated dispatch_request() and record the visit as submitted."""
+    """Send a validated dispatch_request() and record the visit as submitted.
+
+    The send is retry_safe, so a timed-out attempt is repeated — and a repeat of
+    a submission that did land is refused. When an attempt may have reached SHA
+    (no answer, or a refusal after a retry), SHA's payer preview is read before
+    the claim is called unsubmitted: it answers "only after the claim has
+    reached the payer" (claims__process__billing__previewPayerClaim.md)."""
     path, payload = request
     visit = claim.sha_visit
-    body = hie_api_call_retry_safe(
-        "POST", path, visit=visit, organization_id=claim.organization_id, json_body=payload
-    )
+    try:
+        body = hie_api_call_retry_safe(
+            "POST", path, visit=visit, organization_id=claim.organization_id, json_body=payload
+        )
+    except ShaError as error:
+        cause = error.__cause__
+        if not isinstance(cause, hie_api.HieError) or not cause.sent:
+            raise
+        retried = bool(cause.log is not None and cause.log.retry_count)
+        if not (cause.outcome_unknown or retried):
+            raise
+        body = _reached_payer(claim, visit)
+        if body is None:
+            raise
     visit.status = ShaVisit.STATUS_SUBMITTED
     visit.discharge_status = payload.get("discharge_status", "FULL")
     visit.workflow_state = str((body or {}).get("workflow_state") or "SUBMITTED")[:48]
     visit.claim_guid = str((body or {}).get("edi_claim_guid") or visit.claim_guid)[:64]
-    _visit_history(visit, visit.workflow_state, user, "Claim submitted to SHA")
+    note = (
+        "Claim submitted to SHA (confirmed from SHA's payer preview after an unclear answer)"
+        if (body or {}).get("reconciled")
+        else "Claim submitted to SHA"
+    )
+    _visit_history(visit, visit.workflow_state, user, note)
     visit.save()
     return body or {}
+
+
+def _reached_payer(claim, visit):
+    """{"workflow_state", …} when SHA's payer side holds this claim, else None
+    (also None when the check itself fails: the original error then stands)."""
+    try:
+        answer = hie_api.call(
+            "GET",
+            "/claims/preview/payer",
+            transaction_type="E_CLAIM",
+            branch=visit.branch,
+            organization_id=claim.organization_id,
+            params={"provider_claim_no": claim.claim_number},
+        )
+    except (hie_api.HieError, hie_api.HieNotConfigured):
+        return None
+    results = (answer.get("results") or []) if isinstance(answer, dict) else []
+    if not results or not isinstance(results[0], dict):
+        return None
+    return {
+        "workflow_state": str(results[0].get("workflowState") or "SUBMITTED"),
+        "edi_claim_guid": visit.claim_guid,
+        "reconciled": True,
+    }
 
 
 def hie_api_call_retry_safe(method, path, *, visit, organization_id, json_body):
@@ -1161,8 +1387,11 @@ def _refresh_payer_status(claim, user):
 # ── Pre-authorisation ──
 
 
-@transaction.atomic
 def create_preauth(claim, line, user, *, service_start, service_end, notification_email):
+    """POST /preauths, then record it. Called under the claim's send lock
+    (workspace.request_preauth), outside any transaction: the HIE call's log
+    must survive a refusal, and a pre-authorisation SHA raised is recorded even
+    if something after it fails."""
     visit = claim.sha_visit
     if visit is None or visit.status != ShaVisit.STATUS_OPEN:
         raise ShaError("Open the SHA visit before requesting pre-authorisation.", field="visit")
@@ -1239,7 +1468,11 @@ def create_preauth(claim, line, user, *, service_start, service_end, notificatio
         files=files or None,
     )
     _audit_diagnosis_disclosure(claim, visit, [d["icd_code"] for d in diagnoses], "/preauths")
-    body = body or {}
+    with transaction.atomic():
+        return _record_preauth(claim, line, user, code, body or {})
+
+
+def _record_preauth(claim, line, user, code, body):
     state = str(body.get("status") or "ACTIVE")
     pre_auth = PreAuthorization.objects.create(
         organization=claim.organization,

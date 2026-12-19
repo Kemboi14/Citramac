@@ -7,6 +7,7 @@ import {
   REPRESENTATIVE_RELATIONSHIPS,
   SHR_READABLE_RESOURCES,
   closeShrVisit,
+  confirmShrSend,
   listShrConsents,
   previewShrSend,
   readShrRecords,
@@ -449,13 +450,21 @@ function ConsentPanel({ consent, onChanged }: { consent: ShrConsent; onChanged: 
                 <th className={TH}>Sent</th>
                 <th className={TH}>Status</th>
                 <th className={TH}>Detail</th>
+                {consent.status === "APPROVED" && <th className={TH} />}
               </tr>
             </thead>
             <tbody>
               {consent.sends.map((s) => (
                 <tr key={s.id}>
                   <td className={TD}>{formatDateTime(s.at)}</td>
-                  <td className={TD}>{s.status_label}</td>
+                  <td className={TD}>
+                    {s.status_label}
+                    {s.confirmed_at && (
+                      <div className="text-[12px] text-ink-500">
+                        Confirmed stored {formatDateTime(s.confirmed_at)}
+                      </div>
+                    )}
+                  </td>
                   <td className={TD}>
                     {s.detail || "—"}
                     {s.issues.length > 0 && (
@@ -466,6 +475,26 @@ function ConsentPanel({ consent, onChanged }: { consent: ShrConsent; onChanged: 
                       </ul>
                     )}
                   </td>
+                  {consent.status === "APPROVED" && (
+                    <td className={TD}>
+                      {(s.status === "SENT" || s.status === "FAILED") && !s.confirmed_at && (
+                        <button
+                          type="button"
+                          className={`${BTN_GHOST} ${BTN_SM}`}
+                          disabled={busy}
+                          title="Read this bundle's resources back from the national record"
+                          onClick={() =>
+                            void act(
+                              (t) => confirmShrSend(t, consent.id, s.id),
+                              "Couldn't check the national record.",
+                            )
+                          }
+                        >
+                          Confirm in national record
+                        </button>
+                      )}
+                    </td>
+                  )}
                 </tr>
               ))}
             </tbody>

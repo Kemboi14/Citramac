@@ -6,6 +6,7 @@ against the vendored eClaims / Consent specifications."""
 import uuid
 from decimal import Decimal
 
+import requests
 from django.urls import reverse
 from django.utils import timezone
 from rest_framework.test import APITestCase
@@ -16,7 +17,12 @@ from apps.billing.gate import payer_clearance
 from apps.care_pathway.models import BillingService, ChargeItem
 from apps.client_registry.models import InsuranceCoverage, Patient, PatientIdentifier
 from apps.clinical_encounter.models import DiagnosisCode, Encounter
-from apps.dha_interop.models import IcdCodeIndex, ShaCallbackEvent
+from apps.dha_interop.models import (
+    IcdCodeIndex,
+    ShaCallbackEvent,
+    ShaCallbackRegistration,
+    ShaTransactionLog,
+)
 from apps.dha_interop.test_support import FakeHie
 from apps.tenancy.context import clear_tenant_context, platform_admin_context
 from apps.tenancy.crypto import encrypt_value
@@ -287,6 +293,32 @@ class ShaVisitTests(ShaFixture):
         self.assertTrue(data["otp_fallback_allowed"])
 
 
+class ShaVisitLogTests(ShaFixture):
+    def test_a_refused_visit_keeps_its_hie_log(self):
+        """The HIE call used to run inside a transaction that the refusal rolled
+        back, taking the call's log with it."""
+        with FakeHie() as hie:
+            self.eligibility(hie)
+            hie.on("POST", "/claims/visit", {"message": "OTP is invalid"}, 400)
+            refused = self.post(
+                "client-sha-visits",
+                [self.patient.id],
+                {
+                    "branch": str(self.branch.id),
+                    "service_type": "OUTPATIENT",
+                    "intervention_codes": [REHAB],
+                    "consent_method": "OTP",
+                    "otp": "000000",
+                },
+            )
+        self.assertEqual(refused.status_code, 400)
+        self.assertIn("OTP is invalid", refused.data["error"]["message"])
+        with platform_admin_context():
+            log = ShaTransactionLog.objects.get(endpoint="/claims/visit")
+            self.assertEqual((log.status, log.http_status), ("FAILED", 400))
+            self.assertFalse(ShaVisit.objects.exists())
+
+
 class ShaClaimTests(ShaFixture):
     def ready_claim(self, hie):
         self.eligibility(hie)
@@ -399,6 +431,115 @@ class ShaClaimTests(ShaFixture):
         data = submitted.data["claims"][0]
         self.assertEqual(data["status"], "SUBMITTED")
         self.assertIn("DHA HIE", data["status_history"][-1]["note"])
+
+    def test_a_line_with_no_answer_is_checked_on_shas_claim_before_any_resend(self):
+        with FakeHie() as hie:
+            claim = self.ready_claim(hie)
+            hie.on("POST", "/claims/lines", requests.ReadTimeout("no answer"))
+            first = self.post("billing-claim-sha", [claim["id"], "sync"])
+            self.assertEqual(first.status_code, 400)
+            self.assertIn("checks SHA's claim first", first.data["error"]["message"])
+            # SHA did add it: its claim lists a line with the same values.
+            hie.on(
+                "POST",
+                "/claims/preview",
+                {
+                    "invoices": [
+                        {
+                            "lines": [
+                                {
+                                    "id": "sha-line-9",
+                                    "intervention_code": REHAB,
+                                    "unit_price": 67200,
+                                    "quantity": 1,
+                                }
+                            ]
+                        }
+                    ]
+                },
+            )
+            hie.on("POST", "/claims/lines", {"id": "line-2"})
+            hie.on("POST", "/claims/diagnoses", {})
+            second = self.post("billing-claim-sha", [claim["id"], "sync"])
+        self.assertEqual(second.status_code, 200, second.data)
+        self.assertEqual(len(hie.call("POST", "/claims/lines")), 1)  # never posted twice
+        self.assertEqual(
+            hie.call("POST", "/claims/preview")[0][2]["json"]["consent_token"], "TOKEN1"
+        )
+        with platform_admin_context():
+            line = InsuranceClaim.objects.get(pk=claim["id"]).lines.get()
+        self.assertEqual(line.sha_line_guid, "sha-line-9")
+
+    def test_a_line_sha_never_received_is_sent_again_after_the_check(self):
+        with FakeHie() as hie:
+            claim = self.ready_claim(hie)
+            hie.on("POST", "/claims/lines", requests.ReadTimeout("no answer"))
+            self.post("billing-claim-sha", [claim["id"], "sync"])
+            hie.on("POST", "/claims/preview", {"invoices": [{"lines": []}]})
+            hie.on("POST", "/claims/lines", {"id": "line-2"})
+            hie.on("POST", "/claims/diagnoses", {})
+            synced = self.post("billing-claim-sha", [claim["id"], "sync"])
+        self.assertEqual(synced.status_code, 200, synced.data)
+        self.assertEqual(len(hie.call("POST", "/claims/lines")), 2)
+        with platform_admin_context():
+            line = InsuranceClaim.objects.get(pk=claim["id"]).lines.get()
+        self.assertEqual(line.sha_line_guid, "line-2")
+
+    def test_a_submission_sha_took_without_answering_is_recorded_as_submitted(self):
+        with FakeHie() as hie:
+            claim = self.ready_claim(hie)
+            self.attach_discharge_summary(claim)
+            hie.on("POST", "/claims/lines", {"id": "line-1"})
+            hie.on("POST", "/claims/diagnoses", {})
+            hie.on("POST", "/claims/attachments", {"id": "att-1"})
+            # The first attempt reached SHA but no answer came back; the repeat
+            # (same invoice_number) is refused as a duplicate.
+            hie.sequence(
+                "POST",
+                "/claims/discharge",
+                (0, requests.ReadTimeout("no answer")),
+                (400, {"message": "Claim already submitted"}),
+            )
+            hie.on(
+                "GET", "/claims/preview/payer", {"results": [{"workflowState": "SUBMITTED_PAYER"}]}
+            )
+            submitted = self.post(
+                "billing-claim-submit",
+                [claim["id"]],
+                {"lines_checked": True, "sha": {"discharge_reason": "RECOVERED", "otp": "654321"}},
+            )
+        self.assertEqual(submitted.status_code, 200, submitted.data)
+        self.assertEqual(len(hie.call("POST", "/claims/discharge")), 2)
+        payer = hie.call("GET", "/claims/preview/payer")[0][2]["params"]
+        self.assertEqual(payer, {"provider_claim_no": claim["claim_number"]})
+        with platform_admin_context():
+            stored = InsuranceClaim.objects.select_related("sha_visit").get(pk=claim["id"])
+        self.assertEqual(stored.status, "SUBMITTED")
+        self.assertIn("payer preview", stored.sha_visit.status_history[-1]["note"])
+
+    def test_a_refused_submission_sha_does_not_hold_stays_a_draft(self):
+        with FakeHie() as hie:
+            claim = self.ready_claim(hie)
+            self.attach_discharge_summary(claim)
+            hie.on("POST", "/claims/lines", {"id": "line-1"})
+            hie.on("POST", "/claims/diagnoses", {})
+            hie.on("POST", "/claims/attachments", {"id": "att-1"})
+            hie.sequence(
+                "POST",
+                "/claims/discharge",
+                (0, requests.ReadTimeout("no answer")),
+                (400, {"message": "Invalid discharge OTP"}),
+            )
+            hie.on("GET", "/claims/preview/payer", {"results": []})
+            refused = self.post(
+                "billing-claim-submit",
+                [claim["id"]],
+                {"lines_checked": True, "sha": {"discharge_reason": "RECOVERED", "otp": "000000"}},
+            )
+        self.assertEqual(refused.status_code, 400)
+        self.assertIn("Invalid discharge OTP", refused.data["error"]["message"])
+        with platform_admin_context():
+            self.assertEqual(InsuranceClaim.objects.get(pk=claim["id"]).status, "DRAFT")
 
     def test_only_this_visits_diagnoses_and_charges_go_to_sha(self):
         """An old episode's diagnosis is never disclosed with this claim, and a
@@ -656,6 +797,145 @@ class ShaCallbackTests(ShaFixture):
         self.assertTrue(endpoint["base_url"].endswith("/integrations/dha/secret-path-token"))
         operation = hie.call("POST", f"/tenants/{FR}/endpoints/ep-1/operations")[0][2]["json"]
         self.assertEqual(operation["action"], "status_changed")
+
+
+class ShaCallbackRegistrationTests(ShaFixture):
+    def setUp(self):
+        super().setUp()
+        settings_row = PlatformHieSettings.get_solo()
+        settings_row.tenant_code = "tenant-code"
+        settings_row.public_api_base_url = "https://app.example.test/api/v1"
+        settings_row.callback_token_encrypted = encrypt_value("secret-path-token")
+        settings_row.save()
+        self.url = "https://app.example.test/api/v1/integrations/dha/secret-path-token"
+
+    def endpoint(self, entity, endpoint_id, operations, **extra):
+        return {
+            "endpoint_id": endpoint_id,
+            "entity_type": entity,
+            "base_url": self.url,
+            "auth_type": "none",
+            "environment": "sandbox",
+            "tenant_code": "tenant-code",
+            "facility_fr_code": FR,
+            "is_active": True,
+            "operations": operations,
+            **extra,
+        }
+
+    def operation(self, entity, operation_id):
+        return {
+            "operation_id": operation_id,
+            "action": "status_changed",
+            "method": "POST",
+            "path": f"/callbacks/{entity}-status/",
+            "is_active": True,
+        }
+
+    def test_registering_again_repairs_what_is_there_instead_of_adding_endpoints(self):
+        from .sha_callbacks import register_callbacks
+
+        with FakeHie() as hie:
+            hie.on(
+                "GET",
+                f"/tenants/{FR}/endpoints",
+                [
+                    # Registered, but step two never completed: no operation.
+                    self.endpoint("claim", "ep-claim", []),
+                    # Posting to an old address.
+                    self.endpoint(
+                        "preauth",
+                        "ep-pre",
+                        [self.operation("preauth", "op-pre")],
+                        base_url="https://old.example.test/hie",
+                    ),
+                ],
+            )
+            hie.on(
+                "POST", f"/tenants/{FR}/endpoints/ep-claim/operations", {"operation_id": "op-claim"}
+            )
+            hie.on(
+                "PATCH",
+                "/tenants/endpoints/ep-pre",
+                self.endpoint("preauth", "ep-pre", [self.operation("preauth", "op-pre")]),
+            )
+            hie.on("POST", "/tenants/tenant-code/endpoints", {"endpoint_id": "ep-auth"})
+            hie.on(
+                "POST", f"/tenants/{FR}/endpoints/ep-auth/operations", {"operation_id": "op-auth"}
+            )
+            with platform_admin_context():
+                results = register_callbacks(self.branch)
+                stored = {
+                    r.entity_type: (r.endpoint_id, r.operation_id, r.healthy)
+                    for r in ShaCallbackRegistration.objects.all()
+                }
+        self.assertEqual(
+            [r["status"] for r in results], ["repaired", "repaired", "registered"], results
+        )
+        # Only the entity type with no endpoint got a new one.
+        created = hie.call("POST", "/tenants/tenant-code/endpoints")
+        self.assertEqual([c[2]["json"]["entity_type"] for c in created], ["authorization"])
+        self.assertEqual(
+            hie.call("PATCH", "/tenants/endpoints/ep-pre")[0][2]["json"], {"base_url": self.url}
+        )
+        self.assertEqual(
+            stored,
+            {
+                "claim": ("ep-claim", "op-claim", True),
+                "preauth": ("ep-pre", "op-pre", True),
+                "authorization": ("ep-auth", "op-auth", True),
+            },
+        )
+
+    def test_a_paused_endpoint_is_resumed_by_its_kept_id(self):
+        from .sha_callbacks import register_callbacks
+
+        with platform_admin_context():
+            for entity in ("claim", "preauth", "authorization"):
+                ShaCallbackRegistration.objects.create(
+                    organization_id=self.org.id,
+                    branch=self.branch,
+                    entity_type=entity,
+                    endpoint_id=f"ep-{entity}",
+                    operation_id=f"op-{entity}",
+                )
+        with FakeHie() as hie:
+            hie.on("GET", f"/tenants/{FR}/endpoints", [])  # paused records are not listed
+            for entity in ("claim", "preauth", "authorization"):
+                hie.on(
+                    "PATCH",
+                    f"/tenants/endpoints/ep-{entity}",
+                    self.endpoint(entity, f"ep-{entity}", [self.operation(entity, f"op-{entity}")]),
+                )
+            with platform_admin_context():
+                results = register_callbacks(self.branch)
+        self.assertEqual({r["status"] for r in results}, {"repaired"})
+        self.assertEqual(hie.call("POST", "/tenants/tenant-code/endpoints"), [])
+        self.assertEqual(
+            hie.call("PATCH", "/tenants/endpoints/ep-claim")[0][2]["json"], {"is_active": True}
+        )
+
+    def test_the_health_check_names_what_stops_callbacks_arriving(self):
+        from .sha_callbacks import check_callbacks
+
+        with FakeHie() as hie:
+            hie.on(
+                "GET",
+                f"/tenants/{FR}/endpoints",
+                [
+                    self.endpoint("claim", "ep-claim", [], facility_fr_code="_"),
+                    self.endpoint("preauth", "ep-pre", [self.operation("preauth", "op-pre")]),
+                ],
+            )
+            with platform_admin_context():
+                report = {r["entity_type"]: r for r in check_callbacks(self.branch)}
+        self.assertTrue(report["preauth"]["healthy"], report["preauth"])
+        claim_problems = " ".join(report["claim"]["problems"])
+        self.assertIn("no active status_changed operation", claim_problems)
+        self.assertIn("fallback selector", claim_problems)
+        self.assertFalse(report["authorization"]["healthy"])
+        # Only reads: nothing registered or changed at the HIE.
+        self.assertEqual({c[0] for c in hie.calls}, {"GET"})
 
 
 class ShaRemittanceTests(ShaFixture):
