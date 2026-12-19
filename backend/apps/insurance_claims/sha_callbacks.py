@@ -336,6 +336,7 @@ def _hie(method, path, branch, **kwargs):
         path,
         transaction_type="CALLBACK_REGISTRATION",
         organization_id=branch.organization_id,
+        branch=branch,  # logged under the facility; sent as the service account
         platform=True,
         **kwargs,
     )

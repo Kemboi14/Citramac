@@ -162,11 +162,43 @@ class ShaTransactionLog(models.Model):
     error_detail = models.TextField(blank=True)
     duration_ms = models.PositiveIntegerField(null=True, blank=True)
     retry_count = models.PositiveSmallIntegerField(default=0)
+    # Who made the call and in which request (the X-Request-ID the API returns,
+    # also on the audit entries the same request wrote). Empty for scheduled
+    # work (the SHR outbox, Celery) and the connection test run by the system.
+    actor_user_id = models.UUIDField(null=True, blank=True)
+    request_id = models.CharField(max_length=64, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
+    # The DHA service each call belongs to, for the log's filters.
+    SERVICES = {
+        "AUTH": ("Authentication", ["CONNECTION_TEST"]),
+        "FACILITY_REGISTRY": ("Facility Registry", ["FACILITY_LOOKUP"]),
+        "CLIENT_REGISTRY": ("Client Registry", ["CLIENT_LOOKUP"]),
+        "HEALTH_WORKER_REGISTRY": ("Health Worker Registry", ["PRACTITIONER_LOOKUP"]),
+        "ELIGIBILITY": ("SHA eligibility and benefits", ["MEMBER_VERIFICATION", "BENEFITS_LOOKUP"]),
+        "ECLAIMS": (
+            "SHA e-claims and pre-authorisation",
+            ["CLAIM_CONSENT", "CLAIM_VISIT", "E_CLAIM", "PRE_AUTHORIZATION", "REMITTANCE"],
+        ),
+        "CALLBACKS": ("Status callback registration", ["CALLBACK_REGISTRATION"]),
+        "SHR": ("Shared Health Record", ["SHR_CONSENT", "SHR_BUNDLE", "SHR_LABELS"]),
+    }
+
     class Meta:
         ordering = ["-created_at"]
+        indexes = [
+            models.Index(fields=["-created_at"], name="sha_txlog_created"),
+            models.Index(fields=["transaction_type", "-created_at"], name="sha_txlog_type_created"),
+            models.Index(fields=["organization_id", "-created_at"], name="sha_txlog_org_created"),
+        ]
+
+    @classmethod
+    def service_of(cls, transaction_type):
+        for key, (_, types) in cls.SERVICES.items():
+            if transaction_type in types:
+                return key
+        return ""
 
     def __str__(self):
         return f"{self.transaction_type} [{self.status}] {self.created_at:%Y-%m-%d %H:%M}"

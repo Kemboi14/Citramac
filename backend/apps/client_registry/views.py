@@ -304,7 +304,9 @@ class PatientViewSet(AuditedReadMixin, NoHardDeleteMixin, viewsets.ModelViewSet)
         from apps.sysadmin_audit.models import AuditLogEntry
 
         try:
-            record = registries.search_client(patient.organization_id, id_type, number)
+            record = registries.search_client(
+                patient.organization_id, id_type, number, branch=patient.registration_branch
+            )
         except registries.RegistryError as exc:
             return error_response(
                 "registry_refused",
@@ -367,28 +369,6 @@ class PatientViewSet(AuditedReadMixin, NoHardDeleteMixin, viewsets.ModelViewSet)
             return Response(serializer.data, status=status.HTTP_201_CREATED)
         coverages = patient.insurance_coverages.all()
         return Response(InsuranceCoverageSerializer(coverages, many=True).data)
-
-    @action(detail=True, methods=["post"], url_path="insurance-coverage/verify-sha")
-    def verify_sha(self, request, pk=None):
-        """
-        Stub — real SHA member-verification API call lands in Phase 6
-        (docs/08-DHA-SHA-INTEGRATION.md §8.3.1); logged to ShaTransactionLog
-        once that's built. For now, marks the coverage row unverified and
-        says so rather than faking a positive result.
-        """
-        patient = self.get_object()
-        coverage = patient.insurance_coverages.order_by("-id").first()
-        if not coverage:
-            return Response(
-                {"detail": "No insurance coverage on file."}, status=status.HTTP_404_NOT_FOUND
-            )
-        return Response(
-            {
-                "verified": False,
-                "detail": "SHA gateway integration is a Phase 6 stub — no live call made.",
-                "coverage_id": coverage.id,
-            }
-        )
 
     @action(detail=True, methods=["get", "post"])
     def attachments(self, request, pk=None):

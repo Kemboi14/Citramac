@@ -3286,3 +3286,54 @@ settings to return to the defaults. The migration is additive.
 - covers (`/authorizations/covers`).
 
 The UAT demo is booked with DHA's integration team (address in `goLive.md`) once these exist.
+
+### 2026-12-19 (cont.) — the DHA HIE call log: complete, attributed, grouped by service
+
+On the owner's request ("fix and update DHA call logs from client registry, facility registry,
+practitioner registry, e-claims and more").
+
+1. **Who made each call.** `ShaTransactionLog` now records two things:
+   - `actor_user_id`, the signed-in user, taken from the audit context;
+   - `request_id`, the request's `X-Request-ID`, which also appears on the audit entries that same
+     request wrote.
+
+   Both are empty for scheduled work such as the SHR outbox.
+2. **Logged before it is sent.** The row is saved as PENDING before the request goes out, then
+   updated with the result. A call whose process stops before the HIE answers no longer disappears.
+   The log shows it as **Interrupted** (still PENDING after 5 minutes) with "outcome unknown".
+   A call refused because no credentials exist is logged as "Not sent".
+3. **Under its facility.**
+   - Facility Registry checks of a branch, callback registration and Client Registry searches now
+     record the branch.
+   - These calls still run as the platform service account, with no facility headers; the branch
+     only labels the log row.
+   - Health Worker Registry checks and stand-alone FR-code lookups have no branch to name and stay
+     at organisation level.
+4. **Grouped by DHA service** (`ShaTransactionLog.SERVICES`): Authentication, Facility Registry,
+   Client Registry, Health Worker Registry, SHA eligibility and benefits, SHA e-claims and
+   pre-authorisation, status callback registration, and Shared Health Record. A test checks that
+   every transaction type belongs to a service.
+5. **Super Admin log.**
+   - Filters: service, status (including Interrupted), period, and search by trace id, `HIE log`
+     reference, request id or endpoint.
+   - Each row shows the organisation, branch and staff member.
+   - It shows up to 200 rows and the total count of matches.
+   - Bodies stay redacted and are not shown (2026-12-03).
+   - Indexes were added on time, type and organisation.
+6. **Timeouts upstream of the HIE.** A DHA call with its retries can take about 75 s (sign-in and a
+   first attempt at 30 s each, with repeats held to the 40 s retry deadline). Two limits were
+   shorter:
+   - gunicorn's default 30 s worker timeout;
+   - ingress-nginx's 60 s proxy timeout.
+
+   Either cut the call off with a bare 502 and no log entry. Changes:
+   - `gunicorn.conf.py` sets `timeout = 120`.
+   - The ingress sets `proxy-read-timeout` / `proxy-send-timeout` to 150.
+   - A repeat attempt's read timeout is held to what is left of the deadline.
+   - **Owner:** the VPS host's own nginx, in front of the cluster, is not in this repository. Its
+     `proxy_read_timeout` needs to be at least 150 s too.
+7. **Removed** the unused `POST /api/v1/patients/<id>/insurance-coverage/verify-sha` placeholder. It said
+   "Phase 6 stub" and made no call. SHA eligibility is `sha_eligibility.check_eligibility`.
+
+Migration `dha_interop` 0014 (`0014_transaction_log_actor_request`) adds two columns and three
+indexes. Not clinical data capture; no FHIR change. Reversibility: cheap.
