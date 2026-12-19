@@ -301,7 +301,9 @@ def bring_into_branch(user, kind, value, reason):
     return Patient.objects.get(pk=patient.pk)
 
 
-MERGE_PERMISSION = "records.identity.merge"
+# Merging a temporary record is part of registration (records.identity.merge
+# was folded into records.registration on 2026-12-19).
+MERGE_PERMISSION = "records.registration"
 
 
 def may_merge(user):

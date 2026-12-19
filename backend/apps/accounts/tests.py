@@ -1331,9 +1331,12 @@ class RolesAndStaffConsoleApiTests(APITestCase):
         codenames = {r["codename"] for r in rows}
         documents = {row["codename"]: row for row in rows if row["module"] == "documents"}
         self.assertEqual(
-            documents["documents.financial"]["module_label"],
+            documents["documents.administrative"]["module_label"],
             "Documents: prepare, approve & release",
         )
+        # Folded into the permission they were always given with (2026-12-19).
+        self.assertNotIn("documents.financial", codenames)
+        self.assertNotIn("records.identity.merge", codenames)
         self.assertFalse([c for c in codenames if c.endswith(".delete") or ".ccp" in c])
         everything = self.client.get(
             reverse("permission-list"), HTTP_AUTHORIZATION=f"Bearer {self.super_access}"
@@ -1380,10 +1383,7 @@ class RolesAndStaffConsoleApiTests(APITestCase):
         )
         self.assertNotIn("clinical.medication.prescribe", therapist)
         self.assertIn("clinical.restricted_content.view", therapist)
-        self.assertEqual(
-            clerk & {"finance.manage", "documents.financial"},
-            {"finance.manage", "documents.financial"},
-        )
+        self.assertIn("finance.manage", clerk)
         self.assertIn("pharmacy.dispense", pharmacist)
         self.assertIn("Starts with permission to dispense", pharmacist_role.description)
         self.assertFalse([c for c in org_admin if c.startswith("platform.")])

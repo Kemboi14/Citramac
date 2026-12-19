@@ -16,9 +16,12 @@ def grant(apps, schema_editor):
 
     Permission = apps.get_model("accounts", "Permission")
     Role = apps.get_model("accounts", "Role")
-    _, module, label, description, scope, default_roles = next(
-        p for p in PERMISSIONS if p[0] == CODENAME
-    )
+    spec = next((p for p in PERMISSIONS if p[0] == CODENAME), None)
+    if spec is None:
+        # Folded into records.registration on 2026-12-19 (accounts 0035, which
+        # removes it from existing databases): a new database never needs it.
+        return
+    _, module, label, description, scope, default_roles = spec
     with platform_admin_context():
         perm, _ = Permission.objects.update_or_create(
             codename=CODENAME,

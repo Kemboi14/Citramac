@@ -163,6 +163,50 @@ def has_permission(user, codename):
         return active_roles(user).filter(permissions__codename=codename).exists()
 
 
+def _standard_names():
+    """system_key → the names a standard role answers to: its catalogue name, and
+    the name of any legacy duplicate merged into it (catalogue.MERGED_ROLES)."""
+    from .catalogue import MERGED_ROLES, ORGANISATION_ROLES
+
+    names = {key: {name.lower()} for key, name, *_ in ORGANISATION_ROLES}
+    for legacy, standard in MERGED_ROLES.items():
+        names.setdefault(standard, set()).update(names.get(legacy, set()))
+    return names
+
+
+def role_names(roles):
+    """
+    Every name these roles answer to, lower-cased: each role's own name and,
+    for an organisation's copy of a standard role, the standard name (and any
+    merged legacy name). A configuration that names a role — legal-form signers,
+    a task team — keeps working when the Org Admin renames the role.
+    """
+    standard = _standard_names()
+    names = set()
+    for role in roles:
+        names.add(role.name.strip().lower())
+        names.update(standard.get(role.system_key, ()))
+    return names
+
+
+def roles_named(organization_id, names):
+    """The organisation's active roles (a list) that answer to any of these names
+    (see role_names)."""
+    from .models import Role
+
+    wanted = {n.strip().lower() for n in names if n and n.strip()}
+    if not wanted:
+        return []
+    keys = [key for key, answers in _standard_names().items() if answers & wanted]
+    query = Q(system_key__in=keys) if keys else Q(pk__in=[])
+    for name in wanted:
+        query |= Q(name__iexact=name)
+    with platform_admin_context():
+        return list(
+            Role.objects.filter(organization_id=organization_id, is_active=True).filter(query)
+        )
+
+
 def users_with_permission(codenames, organization_id):
     """Active staff of an organisation holding any of these permissions (any
     branch) — for pickers such as the senior-review list."""

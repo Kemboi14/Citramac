@@ -94,7 +94,7 @@ class IdentifierTests(CarePathwayApiTestCase):
 class MergeTests(CarePathwayApiTestCase):
     def setUp(self):
         super().setUp()
-        give_role(self.org, self.nurse, "Nurse", "records.identity.merge")
+        give_role(self.org, self.nurse, "Nurse", "records.registration")
 
     def test_resolving_to_an_existing_document_requires_an_explicit_merge(self):
         permanent = self.register(id_document_type="NATIONAL_ID", id_document_number="111222")
@@ -256,16 +256,17 @@ class IdentityMergeLedgerTests(CarePathwayApiTestCase):
             return Patient.objects.get(pk=self.temp.data["patient_id"])
 
     def test_merging_needs_the_permission(self):
-        # Registration without records.identity.merge (Front Desk holds both).
+        # Merging comes with registration (records.identity.merge was folded into
+        # records.registration on 2026-12-19): clinical care alone can't merge.
         with platform_admin_context():
             self.nurse.roles.clear()
-        give_role(self.org, self.nurse, "Registration only", "records.registration")
+        give_role(self.org, self.nurse, "Clinical only", "clinical.care.record")
         response = self.merge()
         self.assertEqual(response.status_code, 403)
         self.assertIsNone(self.temp_patient().merged_into_id)
 
     def test_merging_needs_a_reason(self):
-        give_role(self.org, self.nurse, "Nurse", "records.identity.merge")
+        give_role(self.org, self.nurse, "Nurse", "records.registration")
         response = self.merge(merge_reason="  ")
         self.assertEqual(response.status_code, 400)
         self.assertIn("merge_reason", response.data)
@@ -275,7 +276,7 @@ class IdentityMergeLedgerTests(CarePathwayApiTestCase):
         from apps.client_registry.models import PatientMerge
         from apps.sysadmin_audit.models import AuditLogEntry
 
-        give_role(self.org, self.nurse, "Nurse", "records.identity.merge")
+        give_role(self.org, self.nurse, "Nurse", "records.registration")
         self.assertEqual(self.merge().status_code, 200)
         with platform_admin_context():
             merge = PatientMerge.objects.get(temporary_id=self.temp.data["patient_id"])
@@ -301,7 +302,7 @@ class IdentityMergeLedgerTests(CarePathwayApiTestCase):
 
         from apps.dha_interop.registries import client_registry_id
 
-        give_role(self.org, self.nurse, "Nurse", "records.identity.merge")
+        give_role(self.org, self.nurse, "Nurse", "records.registration")
         with platform_admin_context():
             PatientIdentifier.objects.create(
                 organization=self.org,
@@ -321,7 +322,7 @@ class IdentityMergeLedgerTests(CarePathwayApiTestCase):
         from apps.client_registry.models import PatientMerge
         from apps.sysadmin_audit.models import AuditLogEntry
 
-        give_role(self.org, self.nurse, "Nurse", "records.identity.merge")
+        give_role(self.org, self.nurse, "Nurse", "records.registration")
         self.assertEqual(self.merge().status_code, 200)
         # Written against the identified client after the merge: stays with them.
         later = self.register(
@@ -370,7 +371,7 @@ class IdentityMergeLedgerTests(CarePathwayApiTestCase):
         self.assertIsNotNone(history.data["results"][0]["reversed"])
 
     def test_a_merged_record_opens_the_client_and_leaves_the_registry_list(self):
-        give_role(self.org, self.nurse, "Nurse", "records.identity.merge")
+        give_role(self.org, self.nurse, "Nurse", "records.registration")
         self.assertEqual(self.merge().status_code, 200)
         banner = self.client.get(
             reverse("care-client-banner", args=[self.temp.data["patient_id"]]), **self.auth
@@ -386,7 +387,7 @@ class IdentityMergeLedgerTests(CarePathwayApiTestCase):
         self.assertNotIn(self.temp.data["patient_id"], ids)
 
     def test_a_merged_record_cannot_be_resolved_again(self):
-        give_role(self.org, self.nurse, "Nurse", "records.identity.merge")
+        give_role(self.org, self.nurse, "Nurse", "records.registration")
         self.assertEqual(self.merge().status_code, 200)
         again = self.client.post(
             reverse("care-resolve-identity", args=[self.temp.data["patient_id"]]),
@@ -623,7 +624,7 @@ class FhirR4ConformancePatientTests(CarePathwayApiTestCase):
         self.assertTrue(any("NATIONAL_ID" in item for item in omitted))
 
     def test_merged_record_links_to_the_survivor(self):
-        give_role(self.org, self.nurse, "Nurse", "records.identity.merge")
+        give_role(self.org, self.nurse, "Nurse", "records.registration")
         permanent = self.patient(id_document_type="NATIONAL_ID", id_document_number="5550001")
         temp = self.patient(identity_status="UNKNOWN", full_name="", date_of_birth="", sex="")
         self.client.post(
