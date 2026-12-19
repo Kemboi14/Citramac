@@ -5,6 +5,7 @@ the vendored specification's paths and fields."""
 
 import json
 import uuid
+from datetime import timedelta
 from pathlib import Path
 
 import requests
@@ -261,6 +262,96 @@ class HieTransportTests(HieFixture):
         # HIE_API_MAX_ATTEMPTS (3), with a pause between attempts.
         self.assertEqual(len(hie.call("POST", "/claims/submit")), 3)
         self.assertEqual(len(hie.sleeps), 2)
+
+
+class HieCallLogTests(HieFixture):
+    """What the HIE call log records: who made a call, in which request, under
+    which facility, and that it is written before anything is sent."""
+
+    def test_a_call_is_logged_before_it_is_sent_with_who_and_which_request(self):
+        from apps.sysadmin_audit.context import (
+            clear_audit_context,
+            set_audit_actor,
+            set_audit_request_meta,
+        )
+
+        seen = []
+        with FakeHie() as hie:
+            hie.on("GET", "/facilities/search", {"id": "F1"})
+            original = hie._request
+
+            def request(method, url, **kwargs):
+                seen.extend(ShaTransactionLog.objects.values_list("status", flat=True))
+                return original(method, url, **kwargs)
+
+            hie._request = request
+            hie_api._session().request.side_effect = request
+            set_audit_request_meta(source_ip="10.0.0.1", request_id="req-123")
+            set_audit_actor(self.clinician)
+            try:
+                with platform_admin_context():
+                    hie_api.call(
+                        "GET",
+                        "/facilities/search",
+                        transaction_type="FACILITY_LOOKUP",
+                        organization_id=self.org.id,
+                        branch=self.branch,
+                        platform=True,
+                    )
+            finally:
+                clear_audit_context()
+        self.assertEqual(seen, ["PENDING"])
+        with platform_admin_context():
+            log = ShaTransactionLog.objects.get()
+        self.assertEqual(log.status, "SUCCESS")
+        self.assertEqual(log.actor_user_id, self.clinician.id)
+        self.assertEqual(log.request_id, "req-123")
+        self.assertEqual(log.branch_id, self.branch.id)
+
+    def test_scheduled_work_is_logged_with_no_actor(self):
+        with FakeHie() as hie:
+            hie.on("GET", "/facilities/search", {"id": "F1"})
+            with platform_admin_context():
+                hie_api.call(
+                    "GET", "/facilities/search", transaction_type="FACILITY_LOOKUP", platform=True
+                )
+                log = ShaTransactionLog.objects.get()
+        self.assertIsNone(log.actor_user_id)
+        self.assertEqual(log.request_id, "")
+
+    def test_a_branch_facility_check_is_logged_under_the_branch(self):
+        with FakeHie() as hie:
+            hie.on("GET", "/facilities/search", {"facility_name": "Test"})
+            with platform_admin_context():
+                registries.verify_branch_facility(self.branch)
+                log = ShaTransactionLog.objects.get()
+        self.assertEqual(log.transaction_type, "FACILITY_LOOKUP")
+        self.assertEqual(log.branch_id, self.branch.id)
+        self.assertEqual(log.organization_id, self.org.id)
+
+    def test_a_repeat_is_held_to_what_is_left_of_the_deadline(self):
+        with FakeHie() as hie:
+            hie.sequence(
+                "GET",
+                "/facilities/search",
+                (0, requests.ReadTimeout("slow")),
+                (200, {"id": "F1"}),
+            )
+            with self.settings(HIE_API_TIMEOUT_SECONDS=30, HIE_API_RETRY_DEADLINE_SECONDS=20):
+                with platform_admin_context():
+                    hie_api.call(
+                        "GET",
+                        "/facilities/search",
+                        transaction_type="FACILITY_LOOKUP",
+                        platform=True,
+                    )
+        first, second = [c[2]["timeout"] for c in hie.call("GET", "/facilities/search")]
+        self.assertEqual(first[1], 30)
+        self.assertLessEqual(second[1], 20)
+
+    def test_every_transaction_type_belongs_to_a_dha_service(self):
+        for code, _ in ShaTransactionLog.TRANSACTION_TYPE_CHOICES:
+            self.assertTrue(ShaTransactionLog.service_of(code), code)
 
 
 class HieConnectivityTests(HieFixture):
@@ -609,6 +700,73 @@ class PlatformHieSettingsApiTests(APITestCase):
         connection = response.data["connection"]
         self.assertEqual(connection["recent_failures"], settings.HIE_API_BREAKER_THRESHOLD)
         self.assertGreater(connection["paused_for_seconds"], 0)
+
+    def test_log_filters_by_dha_service_and_names_who_and_where(self):
+        with platform_admin_context():
+            org = Organization.objects.create(
+                name="Log Org",
+                slug=f"log-{uuid.uuid4().hex[:6]}",
+                facility_type="MENTAL_HEALTH_MHP",
+            )
+            branch = Branch.objects.create(organization=org, name="Log Branch", facility_level="L4")
+            client_call = ShaTransactionLog.objects.create(
+                transaction_type="CLIENT_LOOKUP",
+                method="GET",
+                endpoint="/patients",
+                status="SUCCESS",
+                organization_id=org.id,
+                branch_id=branch.id,
+                actor_user_id=self.admin.id,
+                request_id="req-9",
+            )
+            ShaTransactionLog.objects.create(
+                transaction_type="E_CLAIM", method="POST", endpoint="/claims", status="SUCCESS"
+            )
+        with FakeHie():
+            response = self.client.get(
+                reverse("platform-hie-log"), {"service": "CLIENT_REGISTRY"}, **self.auth
+            )
+            by_request = self.client.get(reverse("platform-hie-log"), {"q": "req-9"}, **self.auth)
+            unknown = self.client.get(reverse("platform-hie-log"), {"service": "X"}, **self.auth)
+        self.assertEqual(response.status_code, 200, response.data)
+        (row,) = response.data["transactions"]
+        self.assertEqual(row["id"], str(client_call.id))
+        self.assertEqual(row["service"], "CLIENT_REGISTRY")
+        self.assertEqual(row["organization"], "Log Org")
+        self.assertEqual(row["branch"], "Log Branch")
+        self.assertEqual(row["actor"], self.admin.get_full_name() or self.admin.email)
+        self.assertEqual(response.data["count"], 1)
+        self.assertIn(
+            {"key": "ECLAIMS", "label": "SHA e-claims and pre-authorisation"},
+            response.data["services"],
+        )
+        self.assertEqual([t["id"] for t in by_request.data["transactions"]], [str(client_call.id)])
+        self.assertEqual(unknown.status_code, 400)
+
+    def test_a_call_whose_process_stopped_shows_as_interrupted(self):
+        with platform_admin_context():
+            stuck = ShaTransactionLog.objects.create(
+                transaction_type="E_CLAIM", method="POST", endpoint="/claims", status="PENDING"
+            )
+            ShaTransactionLog.objects.filter(pk=stuck.pk).update(
+                created_at=timezone.now() - timedelta(minutes=10)
+            )
+            ShaTransactionLog.objects.create(
+                transaction_type="E_CLAIM", method="POST", endpoint="/claims", status="PENDING"
+            )
+        with FakeHie():
+            interrupted = self.client.get(
+                reverse("platform-hie-log"), {"status": "INTERRUPTED"}, **self.auth
+            )
+            pending = self.client.get(
+                reverse("platform-hie-log"), {"status": "PENDING"}, **self.auth
+            )
+        (row,) = interrupted.data["transactions"]
+        self.assertEqual(row["id"], str(stuck.id))
+        self.assertEqual(row["status"], "INTERRUPTED")
+        self.assertIn("outcome is unknown", row["error"])
+        self.assertEqual(len(pending.data["transactions"]), 1)
+        self.assertNotEqual(pending.data["transactions"][0]["id"], str(stuck.id))
 
     def test_saving_the_settings_lifts_the_pause(self):
         with FakeHie():

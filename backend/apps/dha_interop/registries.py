@@ -71,6 +71,9 @@ def verify_branch_facility(branch):
             "/facilities/search",
             transaction_type="FACILITY_LOOKUP",
             organization_id=branch.organization_id,
+            # The service account, no facility headers; the branch is only
+            # recorded on the log so the lookup shows under its facility.
+            branch=branch,
             platform=True,
             params={"identifier": branch.sha_fr_code, "identifier-type": "fr-code"},
         )
@@ -165,8 +168,9 @@ def facility_summary(branch):
 # ── Client Registry ──
 
 
-def search_client(organization_id, identification_type, identification_number):
-    """The registry's record for one identifier, or None when there is no match."""
+def search_client(organization_id, identification_type, identification_number, branch=None):
+    """The registry's record for one identifier, or None when there is no match.
+    `branch` only labels the log row (the search runs as the service account)."""
     identification_number = (identification_number or "").strip()
     if identification_type not in CLIENT_ID_TYPE_VALUES:
         raise RegistryError(
@@ -180,6 +184,7 @@ def search_client(organization_id, identification_type, identification_number):
             "/patients",
             transaction_type="CLIENT_LOOKUP",
             organization_id=organization_id,
+            branch=branch,
             platform=True,
             params={
                 "identification_type": identification_type,

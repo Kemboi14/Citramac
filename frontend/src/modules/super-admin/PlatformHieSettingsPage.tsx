@@ -17,6 +17,7 @@ import {
   type HieEnvironment,
   type HieTestResult,
   type HieLogFilters,
+  type HieService,
   type HieTransaction,
   type PlatformHieSettings,
 } from "../../lib/hieSettingsApi";
@@ -50,6 +51,14 @@ const TRANSACTION_TINT: Record<HieTransaction["status"], string> = {
   SUCCESS: "bg-brand-green-tint text-brand-green-dark",
   FAILED: "bg-status-red-tint text-status-red",
   PENDING: "bg-status-amber-tint text-status-amber",
+  INTERRUPTED: "bg-status-amber-tint text-status-red",
+};
+
+const TRANSACTION_STATUS_LABEL: Record<HieTransaction["status"], string> = {
+  SUCCESS: "Succeeded",
+  FAILED: "Failed",
+  PENDING: "Waiting for the HIE",
+  INTERRUPTED: "Interrupted",
 };
 
 const FACILITY_TINT: Record<string, string> = {
@@ -114,7 +123,14 @@ export function PlatformHieSettingsPage() {
   const { rows: transactionRows, pager: transactionPager } = usePaged(transactions ?? []);
   const [logError, setLogError] = useState<string | null>(null);
   const [connection, setConnection] = useState<HieConnectionState | null>(null);
-  const [logFilters, setLogFilters] = useState<HieLogFilters>({ status: "", q: "" });
+  const [logFilters, setLogFilters] = useState<HieLogFilters>({
+    service: "",
+    status: "",
+    days: "",
+    q: "",
+  });
+  const [services, setServices] = useState<HieService[]>([]);
+  const [logCount, setLogCount] = useState<{ count: number; limit: number } | null>(null);
   const [health, setHealth] = useState<HieCallbackCheckBranch[] | null>(null);
   const [healthError, setHealthError] = useState<string | null>(null);
 
@@ -123,13 +139,23 @@ export function PlatformHieSettingsPage() {
     setForm(formFromSettings(s));
   };
 
+  const applyLog = (result: Awaited<ReturnType<typeof getHieTransactionLog>>) => {
+    setTransactions(result.transactions);
+    setConnection(result.connection ?? null);
+    if (result.services) setServices(result.services);
+    setLogCount(
+      result.count !== undefined && result.limit !== undefined
+        ? { count: result.count, limit: result.limit }
+        : null,
+    );
+  };
+
   const loadLog = async () => {
     if (!accessToken) return;
     setLogError(null);
     try {
       const result = await getHieTransactionLog(accessToken, logFilters);
-      setTransactions(result.transactions);
-      setConnection(result.connection ?? null);
+      applyLog(result);
     } catch (err) {
       setLogError(err instanceof ApiError ? err.message : "Couldn't load the HIE transaction log.");
       throw err;
@@ -147,10 +173,7 @@ export function PlatformHieSettingsPage() {
       )
       .finally(() => setLoading(false));
     getHieTransactionLog(accessToken)
-      .then((result) => {
-        setTransactions(result.transactions);
-        setConnection(result.connection ?? null);
-      })
+      .then(applyLog)
       .catch((err) =>
         setLogError(
           err instanceof ApiError ? err.message : "Couldn't load the HIE transaction log.",
@@ -784,9 +807,13 @@ export function PlatformHieSettingsPage() {
           </SaveButton>
         </div>
         <p className="mb-3 text-xs text-ink-500">
-          The latest 100 calls to the HIE, newest first. Request and response bodies are kept
-          redacted on the server and are not shown here. Search by a DHA trace ID, the “HIE log”
-          reference staff see in an error, or part of an endpoint.
+          Every call to the DHA HIE — Client, Facility and Health Worker Registries, SHA
+          eligibility, e-claims and pre-authorisation, status callbacks and the Shared Health Record
+          — newest first, with who made it and for which facility. Request and response bodies are
+          kept redacted on the server and are not shown here. Search by a DHA trace ID, the “HIE
+          log” reference staff see in an error, a request ID, or part of an endpoint. A call shown
+          as Interrupted was cut off before the HIE answered: check the record at the HIE before
+          repeating it.
         </p>
         {connection && connection.paused_for_seconds > 0 && (
           <p className="mb-3 rounded-sm bg-status-amber-tint px-3 py-2 text-sm text-ink-900">
@@ -809,6 +836,36 @@ export function PlatformHieSettingsPage() {
           }}
         >
           <label className={LABEL_CLASS}>
+            DHA service
+            <select
+              className={FIELD_CLASS}
+              value={logFilters.service ?? ""}
+              onChange={(event) =>
+                setLogFilters((prev) => ({ ...prev, service: event.target.value }))
+              }
+            >
+              <option value="">All services</option>
+              {services.map((service) => (
+                <option key={service.key} value={service.key}>
+                  {service.label}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className={LABEL_CLASS}>
+            Period
+            <select
+              className={FIELD_CLASS}
+              value={logFilters.days ?? ""}
+              onChange={(event) => setLogFilters((prev) => ({ ...prev, days: event.target.value }))}
+            >
+              <option value="">Any time</option>
+              <option value="1">Last 24 hours</option>
+              <option value="7">Last 7 days</option>
+              <option value="30">Last 30 days</option>
+            </select>
+          </label>
+          <label className={LABEL_CLASS}>
             Status
             <select
               className={FIELD_CLASS}
@@ -823,7 +880,8 @@ export function PlatformHieSettingsPage() {
               <option value="">All</option>
               <option value="FAILED">Failed</option>
               <option value="SUCCESS">Succeeded</option>
-              <option value="PENDING">Pending</option>
+              <option value="PENDING">Waiting for the HIE</option>
+              <option value="INTERRUPTED">Interrupted</option>
             </select>
           </label>
           <label className={`${LABEL_CLASS} min-w-[16rem] flex-1`}>
@@ -831,7 +889,7 @@ export function PlatformHieSettingsPage() {
             <input
               className={FIELD_CLASS}
               value={logFilters.q ?? ""}
-              placeholder="Trace ID, HIE log reference or endpoint"
+              placeholder="Trace ID, HIE log reference, request ID or endpoint"
               onChange={(event) => setLogFilters((prev) => ({ ...prev, q: event.target.value }))}
             />
           </label>
@@ -845,13 +903,18 @@ export function PlatformHieSettingsPage() {
         {logError && <p className={ERROR_CLASS}>{logError}</p>}
         {transactions && transactions.length === 0 && (
           <p className="text-sm text-ink-500">
-            {logFilters.status || logFilters.q
+            {logFilters.status || logFilters.q || logFilters.service || logFilters.days
               ? "No HIE transactions match this search."
               : "No HIE transactions yet."}
           </p>
         )}
         {transactions && transactions.length > 0 && (
-          <div className="mb-2 flex justify-end">
+          <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+            <span className="text-xs text-ink-500">
+              {logCount && logCount.count > logCount.limit
+                ? `Showing the latest ${logCount.limit} of ${logCount.count} matching calls — narrow the search to see older ones.`
+                : `${transactions.length} matching call${transactions.length === 1 ? "" : "s"}.`}
+            </span>
             <Pager {...transactionPager} />
           </div>
         )}
@@ -861,9 +924,10 @@ export function PlatformHieSettingsPage() {
               <thead className="border-b border-surface-border bg-surface-bg text-xs font-semibold uppercase tracking-wide text-ink-500">
                 <tr>
                   <th className={TH_CLASS}>Time</th>
-                  <th className={TH_CLASS}>Type</th>
-                  <th className={TH_CLASS}>Method</th>
-                  <th className={TH_CLASS}>Endpoint</th>
+                  <th className={TH_CLASS}>Service / Type</th>
+                  <th className={TH_CLASS}>Request</th>
+                  <th className={TH_CLASS}>Facility</th>
+                  <th className={TH_CLASS}>By</th>
                   <th className={TH_CLASS}>Status</th>
                   <th className={TH_CLASS}>HTTP</th>
                   <th className={TH_CLASS}>Trace ID</th>
@@ -884,16 +948,44 @@ export function PlatformHieSettingsPage() {
                         </div>
                       )}
                     </td>
-                    <td className={TD_CLASS}>{t.type}</td>
-                    <td className={`${TD_CLASS} font-mono text-xs`}>{t.method}</td>
-                    <td className={`${TD_CLASS} break-all font-mono text-xs`}>{t.endpoint}</td>
+                    <td className={TD_CLASS}>
+                      <div className="text-ink-900">
+                        {services.find((service) => service.key === t.service)?.label ?? t.type}
+                      </div>
+                      <div className="text-xs text-ink-500">{t.type}</div>
+                    </td>
+                    <td className={`${TD_CLASS} break-all font-mono text-xs`}>
+                      {t.method} {t.endpoint}
+                      {t.reference && <div className="text-ink-500">{t.reference}</div>}
+                    </td>
+                    <td className={TD_CLASS}>
+                      {t.organization || t.branch ? (
+                        <>
+                          <div className="text-ink-900">{t.branch || "—"}</div>
+                          <div className="text-xs text-ink-500">{t.organization}</div>
+                        </>
+                      ) : (
+                        <span className="text-xs text-ink-500">Platform</span>
+                      )}
+                    </td>
+                    <td className={TD_CLASS}>
+                      {t.actor || <span className="text-xs text-ink-500">System</span>}
+                      {t.request_id && (
+                        <div
+                          className="font-mono text-[11px] text-ink-500"
+                          title="Request ID: the same request in the audit log"
+                        >
+                          {t.request_id.slice(0, 8)}
+                        </div>
+                      )}
+                    </td>
                     <td className={TD_CLASS}>
                       <span
                         className={`rounded-sm px-2 py-0.5 text-xs font-semibold ${
                           TRANSACTION_TINT[t.status] ?? "bg-surface-bg text-ink-500"
                         }`}
                       >
-                        {t.status}
+                        {TRANSACTION_STATUS_LABEL[t.status] ?? t.status}
                       </span>
                     </td>
                     <td className={`${TD_CLASS} font-mono text-xs`}>{t.http_status ?? "—"}</td>
