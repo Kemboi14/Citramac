@@ -190,7 +190,7 @@ does, the earlier entry carries an italic pointer. Read the latest entry on a to
   24-hour dispense-reversal limit, clinicians reading the billing tab, role checks on pharmacy
   reads, requiring `client_request_id` on every dispense, and HIE log / audit rows written before
   2026-12-03 that hold ID numbers (2026-12-03); platform-team roles other than Super Admin in the
-  console, and `LEGAL_FORM_CATALOGUE` `signer_roles` (2026-11-03).
+  console (2026-11-03).
 - Code clean-up decisions (2026-12-07): remount `ClientRegistryLookup.tsx` (no screen does the
   Client Registry lookup SHA needs since 2026-11-26), or delete it; whether the v3/v4 triage forms
   can go once ended-unsigned drafts are shown through the summary view.
@@ -3337,3 +3337,62 @@ practitioner registry, e-claims and more").
 
 Migration `dha_interop` 0014 (`0014_transaction_log_actor_request`) adds two columns and three
 indexes. Not clinical data capture; no FHIR change. Reversibility: cheap.
+
+### 2026-12-19 (cont.) — roles and permissions: duplicates removed, names that survive a rename
+
+On the owner's request ("some permissions are the same as roles in Org Admin … research and
+improve") and their choices of the same day. Research: reading `apps/accounts/catalogue.py`,
+`module_access.py` and every place code names a role. Findings:
+- two legacy roles duplicated standard ones;
+- two permissions were always given with another, and one permission read like a job title;
+- three places still went by a role's *name*, which an Org Admin can change.
+
+Least privilege (the 2026-12-03 decision that each module opens only with its permission)
+decided the direction of each merge.
+
+1. **Folded permissions** (`accounts 0035`):
+   - `records.identity.merge` → `records.registration`: merging a temporary record is part of
+     registration.
+   - `documents.financial` → `finance.manage`: the invoice / statement document is part of
+     managing billing.
+
+   The two descriptions say so, and `catalogue.FOLDED_PERMISSIONS` records the mapping.
+   - A role that held a folded permission without its replacement loses that one ability; it
+     is not given the wider one. The migration prints each such role.
+   - A role that held only the replacement now has the folded ability as well.
+   - Org Admins can no longer give one without the other (owner's choice).
+2. **"Admitting officer"** is relabelled "Decide admissions as the admitting officer". The
+   codename is unchanged.
+3. **Duplicate roles merged** (`catalogue.MERGED_ROLES`):
+   - Therapist → Clinical Psychologist/Therapist;
+   - Billing Clerk → Cashier/Billing Clerk.
+
+   An organisation's legacy copy is merged only when its permissions equal the standard role's:
+   every assignment moves across at the same branches, and the duplicate is retired. Where an
+   Org Admin made them differ, nothing moves (printed). The shared definitions stay.
+4. **Configured role names survive a rename** (`access.role_names` / `roles_named`). A standard
+   role answers to:
+   - its current name;
+   - its standard name;
+   - the name of any role merged into it.
+
+   This is used by:
+   - Statutory legal forms (`LEGAL_FORM_CATALOGUE`). The catalogue now takes `signer_permissions`
+     (codenames, preferred) besides `signer_roles`. This settles the 2026-11-03 open item:
+     names keep working, and permissions are offered.
+   - Team tasks (`care_pathway/task_teams.py`). "Your team" in the attention list and team
+     notifications match a role's names, and `TEAM_ROLE_KEYS` maps team names to roles by key.
+     Unassigned psychiatric reviews are owned by "Psychiatry", which matched no role ("Psychiatrist"),
+     so they reached nobody's team list. They now reach psychiatrists, still only at the branches
+     the request may see.
+5. **Org Admin → Roles & Permissions** shows a "Same permissions" notice on a role whose
+   permissions exactly match another active role's, with links to it. This is fine for different
+   jobs that start alike (Clinical Officer and Doctor). Otherwise holders should get one role.
+
+Not changed:
+- Supervisor and Clinical Supervisor are different by design (2026-12-04).
+- Counsellor and Clinical Officer are different jobs, with a different regulator.
+
+Migration `accounts 0035` is data only. Not clinical data capture; no FHIR change.
+Reversibility: cheap for the permissions (the reverse recreates them and gives them to every
+holder of the replacement). Merged roles are not split again.

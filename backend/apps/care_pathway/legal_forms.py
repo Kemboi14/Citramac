@@ -1,7 +1,11 @@
 """
 Statutory forms. Which forms exist, their titles and who may sign them come from
 settings.LEGAL_FORM_CATALOGUE, a list of
-  {"key": ..., "title": ..., "signer_roles": ["Psychiatrist", ...] or [], "applies_to": [admission types]}
+  {"key": ..., "title": ..., "signer_permissions": ["clinical.cosign", ...] or [],
+   "signer_roles": ["Psychiatrist", ...] or [], "applies_to": [admission types]}
+`signer_permissions` (catalogue codenames) is preferred. `signer_roles` names
+roles; a role still matches after an Org Admin renames it, because a standard
+role answers to its standard name too (apps.accounts.access.role_names).
 VERIFY: the form numbers, titles and signing rules come from the statute / regulator
 supplied by the project owner. Unset means no forms are offered.
 """
@@ -29,14 +33,21 @@ def _spec(key):
 
 
 def _may_sign(user, spec):
-    # A form configured without named signer roles is signed by a credentialed
-    # clinician (documents.credentialed), never by anyone at all.
-    roles = spec.get("signer_roles") or []
-    if not roles:
-        from apps.accounts.access import has_permission
+    from apps.accounts.access import has_permission, role_names
 
+    permissions = spec.get("signer_permissions") or []
+    roles = spec.get("signer_roles") or []
+    if not (permissions or roles):
+        # A form configured without named signers is signed by a credentialed
+        # clinician (documents.credentialed), never by anyone at all.
         return has_permission(user, "documents.credentialed")
-    return active_roles(user).filter(name__in=roles).exists()
+    if any(has_permission(user, codename) for codename in permissions):
+        return True
+    from apps.tenancy.context import platform_admin_context
+
+    with platform_admin_context():  # only this user's own roles are read
+        held = role_names(active_roles(user))
+    return bool({name.strip().lower() for name in roles} & held)
 
 
 def prepare(patient, user, form_key, content, admission=None):

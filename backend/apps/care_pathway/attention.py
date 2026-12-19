@@ -411,11 +411,12 @@ def _my_tasks(user):
         )
         .select_related("patient")
     )
-    role_names = list(user.roles.filter(is_active=True).values_list("name", flat=True))
+    from .task_teams import owner_q, user_teams
+
     assigned = [(t, "Assigned to you") for t in open_tasks.filter(assignee=user)]
     team = [
         (t, f"Your team · {t.owner}")
-        for t in open_tasks.filter(assignee__isnull=True, owner__in=role_names)
+        for t in open_tasks.filter(assignee__isnull=True).filter(owner_q(user_teams(user)))
     ]
     for task, why in assigned + team:
         if str(task.pk) in listed_tasks:

@@ -185,7 +185,7 @@ const MOH = "reports.moh.compile";
 const DOCUMENTS = [
   CLINICAL,
   "documents.administrative",
-  "documents.financial",
+  FINANCE, // financial documents come with finance.manage (2026-12-19)
   "documents.release",
 ];
 

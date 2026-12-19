@@ -725,7 +725,7 @@ def resolve_identity(user, patient, data):
     names that record. With no document match, `merge_into_patient_id` merges
     it into the client the clerk recognised (a probable match by name, date of
     birth or phone — spec 3.2: never a second disconnected record). A merge
-    needs `records.identity.merge` and a `merge_reason`, and is recorded in the
+    needs `records.registration` and a `merge_reason`, and is recorded in the
     PatientMerge ledger so an Org Admin can reverse it. Otherwise
     the temporary record is upgraded in place —
     same patient, same encounters — and keeps its emergency number as its
