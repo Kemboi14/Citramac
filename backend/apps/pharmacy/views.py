@@ -641,7 +641,11 @@ class DispenseRecordViewSet(AuditedReadMixin, NoHardDeleteMixin, viewsets.ModelV
         serializer.is_valid(raise_exception=True)
         prescription_item = serializer.validated_data["prescription_item"]
         quantity = serializer.validated_data["quantity_dispensed"]
-        request_id = str(request.data.get("client_request_id") or "")
+        request_id = str(request.data.get("client_request_id") or "").strip()
+        if not request_id:
+            # Without it a retried press (a timeout, a double tap) hands the
+            # medicine over twice (audit 2026-12-19).
+            raise ValidationError({"client_request_id": "Required."})
 
         # A retry of a dispense already recorded returns it, before any check
         # that might now answer differently (payment, stock).
@@ -674,6 +678,7 @@ class DispenseRecordViewSet(AuditedReadMixin, NoHardDeleteMixin, viewsets.ModelV
                 request_id,
                 clearance,
                 allergy_override_reason=str(request.data.get("allergy_override_reason") or ""),
+                product=request.data.get("product") or None,
             )
         except InsufficientStock as exc:
             return Response(
@@ -683,6 +688,42 @@ class DispenseRecordViewSet(AuditedReadMixin, NoHardDeleteMixin, viewsets.ModelV
         return Response(
             DispenseRecordSerializer(records, many=True).data, status=status.HTTP_201_CREATED
         )
+
+    @action(detail=False, methods=["get"])
+    def products(self, request):
+        """GET pharmacy/dispense/products/?prescription_item=<id>[&store=<id>] —
+        what may be handed over against the order (dispensing.products_for),
+        with the in-date units on hand in the store."""
+        from django.db.models import Sum
+
+        from apps.care_pathway.facility_time import local_date
+        from apps.clinical_encounter.models import PrescriptionItem
+
+        dispensing._require_dispenser(request.user)
+        try:
+            item = PrescriptionItem.objects.select_related("drug").get(
+                pk=request.query_params.get("prescription_item")
+            )
+        except (PrescriptionItem.DoesNotExist, ValueError, DjangoValidationError) as exc:
+            raise ValidationError({"prescription_item": "Choose an order."}) from exc
+        store = request.query_params.get("store")
+        rows = []
+        for drug in dispensing.products_for(item):
+            on_hand = None
+            if store:
+                try:
+                    on_hand = (
+                        DrugStockItem.objects.filter(
+                            store_id=store, drug=drug, expiry_date__gte=local_date()
+                        ).aggregate(n=Sum("quantity_on_hand"))["n"]
+                        or 0
+                    )
+                except DjangoValidationError as exc:
+                    raise ValidationError({"store": "Choose a store."}) from exc
+            rows.append(
+                {"id": str(drug.pk), "name": str(drug), "kind": drug.kind, "on_hand": on_hand}
+            )
+        return Response({"ordered_as_ingredient": item.drug.kind == "INGREDIENT", "products": rows})
 
     @action(detail=True, methods=["post"])
     def reverse(self, request, pk=None):

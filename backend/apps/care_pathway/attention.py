@@ -205,6 +205,17 @@ def patient_items(patient, now=None):
                 f"{row['drug']} — {row['state']}",
                 row["scheduled_time"],
             )
+    # Dose times nothing is charted against yet: the MAR shows them from the
+    # order, not as rows, so they are listed from the orders (audit 2026-12-19).
+    for order in mar["orders"]:
+        for slot in order["slots"]:
+            if slot["entry"] is None and slot["state"] in ("due", "late", "missed"):
+                add(
+                    f"mar:slot:{order['id']}:{slot['time'].isoformat()}",
+                    "Medicines",
+                    f"{order['drug']} — {slot['state']}",
+                    slot["time"],
+                )
     for row in mar["pending_effects"]:
         add(
             f"prn:{row['id']}",

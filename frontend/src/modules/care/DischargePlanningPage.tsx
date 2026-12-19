@@ -997,7 +997,13 @@ function DischargeForm({
                     <td className={TD}>
                       <SelectChoices
                         id={`dc-action-${index}`}
-                        options={valueSets.options("discharge-medication-action")}
+                        // Stop and change end a ward order when the summary is
+                        // signed, so they apply only to a line taken from one.
+                        options={valueSets
+                          .options("discharge-medication-action")
+                          .filter(
+                            (o) => !!m.prescription_item || !["STOP", "CHANGE"].includes(o.code),
+                          )}
                         value={m.action}
                         onChange={(code) => setMedication(index, { action: code })}
                       />

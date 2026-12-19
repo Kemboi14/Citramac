@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { useAuth } from "../../../../auth/useAuth";
+import { ApiError } from "../../../../lib/apiClient";
 import {
   administerDose,
   administerOrder,
@@ -42,6 +43,7 @@ interface DoseForm {
   own: boolean;
   override: string;
   allergy: string;
+  early: string;
 }
 const EMPTY: DoseForm = {
   slot: "",
@@ -51,6 +53,7 @@ const EMPTY: DoseForm = {
   own: false,
   override: "",
   allergy: "",
+  early: "",
 };
 
 const openSlots = (o: MarOrder) => o.slots.filter((s) => OPEN_STATES.includes(s.state));
@@ -70,6 +73,9 @@ export function MarModule({ patientId }: { patientId: string }) {
   const [error, setError] = useState<string | null>(null);
   const [forms, setForms] = useState<Record<string, DoseForm>>({});
   const [effect, setEffect] = useState<Record<string, string>>({});
+  // Orders whose last dose attempt came too soon after the previous dose: the
+  // server's message, shown with a field for the reason.
+  const [early, setEarly] = useState<Record<string, string>>({});
 
   const load = useCallback(async () => {
     if (!accessToken) return;
@@ -102,7 +108,14 @@ export function MarModule({ patientId }: { patientId: string }) {
         delete next[key];
         return next;
       });
+      setEarly((prev) => {
+        const next = { ...prev };
+        delete next[key];
+        return next;
+      });
     } catch (e) {
+      const asked = e instanceof ApiError ? e.fields?.early_reason : undefined;
+      if (asked) setEarly((prev) => ({ ...prev, [key]: String(asked) }));
       setError(errorText(e, "Couldn't record the dose."));
     }
   }
@@ -115,6 +128,7 @@ export function MarModule({ patientId }: { patientId: string }) {
     own_supply: x.own,
     override_reason: x.override,
     allergy_override_reason: x.allergy,
+    early_reason: x.early,
   });
 
   const witnesses = (mar?.witnesses ?? []).filter((p) => p.id !== profile?.id);
@@ -282,6 +296,20 @@ export function MarModule({ patientId }: { patientId: string }) {
                       />
                     </div>
                   )}
+                  {early[o.id] && (
+                    <div className="sm:col-span-2">
+                      <Callout tone="danger" role="alert">
+                        {early[o.id]}
+                      </Callout>
+                      <input
+                        className={`${INPUT} mt-2`}
+                        aria-label="Reason for giving this dose early"
+                        placeholder="Reason for giving this dose early"
+                        value={x.early}
+                        onChange={(e) => patch(o.id, defaultSlot(o), { early: e.target.value })}
+                      />
+                    </div>
+                  )}
                   <label className="flex items-center gap-2 text-[12px]">
                     <input
                       type="checkbox"
@@ -299,6 +327,7 @@ export function MarModule({ patientId }: { patientId: string }) {
                         disabled={
                           outcome === "ADMINISTERED" &&
                           ((o.at_max && !x.override.trim()) ||
+                            (!!early[o.id] && !x.early.trim()) ||
                             (o.allergy_alerts.length > 0 && x.allergy.trim().length < 5))
                         }
                         onClick={() =>
@@ -362,6 +391,11 @@ export function MarModule({ patientId }: { patientId: string }) {
                     {e.prn_max_override_reason && (
                       <div className="text-[11px] text-priority-red">
                         over the PRN maximum: {e.prn_max_override_reason}
+                      </div>
+                    )}
+                    {e.early_dose_reason && (
+                      <div className="text-[11px] text-priority-red">
+                        given early: {e.early_dose_reason}
                       </div>
                     )}
                     {e.effect && <div className="text-[11px] text-ink-500">effect: {e.effect}</div>}

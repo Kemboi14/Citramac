@@ -5,9 +5,11 @@ import { ApiError } from "../../lib/apiClient";
 import { ORDER_STATUS_LABEL, type PrescribingState } from "../../lib/carePathwayApi";
 import {
   dispenseMedication,
+  listDispenseProducts,
   listOrderDispenses,
   listStores,
   reverseDispense,
+  type DispenseProduct,
   type DispenseRecord,
   type Store,
 } from "../../lib/pharmacyApi";
@@ -56,6 +58,9 @@ export function PharmacyPage() {
   // clinical reason before it dispenses.
   const [allergyPrompt, setAllergyPrompt] = useState<string | null>(null);
   const [allergyReason, setAllergyReason] = useState("");
+  // An order naming an ingredient is filled with a product containing only it.
+  const [products, setProducts] = useState<DispenseProduct[] | null>(null);
+  const [productId, setProductId] = useState("");
 
   useEffect(() => {
     if (!accessToken) return;
@@ -80,6 +85,25 @@ export function PharmacyPage() {
         );
       });
   }, [accessToken, orderId, dispensed]);
+
+  useEffect(() => {
+    if (!accessToken || !orderId || !storeId) return;
+    let live = true;
+    listDispenseProducts(accessToken, orderId, storeId)
+      .then((res) => {
+        if (!live) return;
+        setProducts(res.ordered_as_ingredient ? res.products : null);
+        setProductId(
+          res.ordered_as_ingredient && res.products.length === 1 ? res.products[0].id : "",
+        );
+      })
+      .catch(() => {
+        if (live) setProducts(null);
+      });
+    return () => {
+      live = false;
+    };
+  }, [accessToken, orderId, storeId]);
 
   if (!selected) return <ClientPicker action="prescribe or dispense for" />;
 
@@ -106,6 +130,7 @@ export function PharmacyPage() {
           quantity,
           requestId,
           allergyReason,
+          products ? productId : "",
         ),
       );
       setRequestId(crypto.randomUUID());
@@ -201,6 +226,26 @@ export function PharmacyPage() {
                 ))}
               </select>
             </label>
+            {products && (
+              <label className={LABEL_CLASS}>
+                Product to hand over
+                <select
+                  className={FIELD_CLASS}
+                  value={productId}
+                  onChange={(e) => setProductId(e.target.value)}
+                >
+                  <option value="">
+                    {products.length ? "Choose a product…" : "No product linked to this ingredient"}
+                  </option>
+                  {products.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.name}
+                      {p.on_hand !== null ? ` — ${p.on_hand} in stock` : ""}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
             <label className={LABEL_CLASS}>
               Quantity
               <input
@@ -217,6 +262,7 @@ export function PharmacyPage() {
                 busy ||
                 !order ||
                 !storeId ||
+                (products !== null && !productId) ||
                 blocked ||
                 overQuantity ||
                 quantity < 1 ||
@@ -274,6 +320,12 @@ export function PharmacyPage() {
           <div className="mt-4 rounded-sm bg-brand-green-tint px-3 py-2 text-sm text-brand-green-dark">
             Dispensed {dispensed.reduce((sum, r) => sum + r.quantity_dispensed, 0)} unit(s) across{" "}
             {dispensed.length} batch(es) (earliest-expiring first).
+            {dispensed.some((r) => r.charged === false) && (
+              <span className="mt-1 block text-priority-red">
+                Not charged: no tariff line is linked to this medicine. It is listed for finance
+                under “not charged”.
+              </span>
+            )}
           </div>
         )}
         {order && history.length > 0 && (
@@ -283,8 +335,10 @@ export function PharmacyPage() {
               {history.map((r) => (
                 <li key={r.id} className="flex flex-wrap items-center gap-2">
                   <span className={r.reversed_at ? "text-ink-500 line-through" : ""}>
-                    {r.quantity_dispensed} from batch {r.batch_number ?? "—"} ·{" "}
-                    {formatDateTime(r.dispensed_at)} · {r.dispensed_by_name}
+                    {r.quantity_dispensed}
+                    {r.dispensed_drug_name ? ` × ${r.dispensed_drug_name}` : ""} from batch{" "}
+                    {r.batch_number ?? "—"} · {formatDateTime(r.dispensed_at)} ·{" "}
+                    {r.dispensed_by_name}
                   </span>
                   {r.reversed_at ? (
                     <span className="text-[12px] text-ink-500">

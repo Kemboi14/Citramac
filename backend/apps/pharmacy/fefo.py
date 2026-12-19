@@ -33,7 +33,7 @@ def dispense_fefo(store, drug, quantity, user, organization, movements=None):
             break
         take = min(remaining, batch.quantity_on_hand)
         batch.quantity_on_hand -= take
-        batch.save(update_fields=["quantity_on_hand"])
+        batch.save(update_fields=["quantity_on_hand", "updated_at"])
         movement = StockMovement.objects.create(
             organization=organization,
             stock_item=batch,

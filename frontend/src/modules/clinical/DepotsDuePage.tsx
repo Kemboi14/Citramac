@@ -159,6 +159,11 @@ function DepotRow({
               <Tag>CD</Tag>
             </>
           )}
+          {row.awaiting_confirmation && (
+            <span className="block text-[12px] text-priority-red">
+              Awaiting the prescriber’s confirmation — not to be given yet
+            </span>
+          )}
         </td>
         <td className={TD}>
           {formatDate(row.due_on)}

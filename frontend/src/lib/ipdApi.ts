@@ -387,17 +387,6 @@ export function listMarEntries(accessToken: string, admissionId: string, page = 
   );
 }
 
-export function scheduleMarEntry(
-  accessToken: string,
-  payload: { admission: string; scheduled_time: string; notes?: string },
-) {
-  return apiRequest<MedicationAdministration>("/ipd/mar/", {
-    method: "POST",
-    body: payload,
-    accessToken,
-  });
-}
-
 export function administerMarEntry(
   accessToken: string,
   entryId: string,

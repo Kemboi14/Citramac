@@ -56,6 +56,8 @@ def due_list(within_days=DUE_WITHIN_DAYS):
                 "due_on": due,
                 "days_overdue": max((today - due).days, 0),
                 "controlled_drug": item.controlled_drug,
+                # A telephone / PRN order not yet confirmed can't be given yet.
+                "awaiting_confirmation": item.order_type != "PRESCRIPTION" and not item.cosigned_at,
                 "confirmation": iv._confirmation_state(item),
                 "admitted": services.current_admission(patient) is not None,
                 "prescribed_by": iv._name(item.prescription.prescribed_by),

@@ -465,6 +465,62 @@ class DischargeFhirTests(DischargeFixture):
         )
         self.assertEqual(med["status"], "stopped")
 
+    # ── audit 2026-12-19: discharge stops the ward orders it stops ──
+    def test_signing_stops_the_ward_order_a_line_stops(self):
+        stopped = self.payload()["medications"][0] | {"action": "STOP", "note": "No longer needed"}
+        self.assertEqual(self.sign(medications=[stopped]).status_code, 200)
+        self.refresh(self.item)
+        self.assertEqual(self.item.status, "stopped")
+        self.assertEqual(self.item.status_reason_text, "Stopped at discharge")
+
+    def test_a_continued_order_is_left_as_it_is(self):
+        self.assertEqual(self.sign().status_code, 200)
+        self.refresh(self.item)
+        self.assertEqual(self.item.status, "active")
+
+    def test_a_line_naming_another_clients_order_is_refused(self):
+        with platform_admin_context():
+            other = PrescriptionItem.objects.create(
+                organization=self.org,
+                prescription=Prescription.objects.create(
+                    organization=self.org,
+                    encounter=Encounter.objects.create(
+                        organization=self.org,
+                        patient=Patient.objects.create(
+                            organization=self.org,
+                            first_name="Other",
+                            last_name="Client",
+                            gender="MALE",
+                            date_of_birth="1990-01-01",
+                        ),
+                        opened_by=self.doctor,
+                        encounter_type="OUTPATIENT",
+                        status="IN_PROGRESS",
+                    ),
+                    prescribed_by=self.doctor,
+                ),
+                drug=self.drug,
+                dose="20 mg",
+                route="Oral",
+                frequency="Once daily",
+            )
+        line = self.payload()["medications"][0] | {"prescription_item": str(other.id)}
+        response = self.sign(medications=[line])
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("medications.0.prescription_item", response.data)
+
+    def test_a_stop_line_must_name_the_ward_order(self):
+        line = self.payload()["medications"][0] | {"prescription_item": None, "action": "STOP"}
+        self.assertEqual(self.sign(medications=[line]).status_code, 400)
+
+    def test_the_form_lists_current_orders_only(self):
+        with platform_admin_context():
+            PrescriptionItem.objects.filter(pk=self.item.pk).update(status="stopped")
+        response = self.client.get(
+            reverse("care-admission-discharge", args=[self.admission.id]), **self.auth
+        )
+        self.assertEqual(response.data["context"]["medications"], [])
+
     def test_unsigned_draft_cannot_be_exported(self):
         self.client.put(
             reverse("care-admission-discharge", args=[self.admission.id]),

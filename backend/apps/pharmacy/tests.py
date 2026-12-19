@@ -181,6 +181,7 @@ class PharmacyFefoTests(PharmacyFixture, APITestCase):
             reverse("pharmacy-dispense-list"),
             {
                 "prescription_item": str(self.prescription_item.id),
+                "client_request_id": str(uuid.uuid4()),
                 "quantity_dispensed": 1,
                 "store": str(self.store.id),
             },
@@ -203,6 +204,7 @@ class PharmacyFefoTests(PharmacyFixture, APITestCase):
             reverse("pharmacy-dispense-list"),
             {
                 "prescription_item": str(self.prescription_item.id),
+                "client_request_id": str(uuid.uuid4()),
                 "store": str(self.store.id),
                 "quantity_dispensed": 3,
             },
@@ -221,6 +223,7 @@ class PharmacyFefoTests(PharmacyFixture, APITestCase):
             reverse("pharmacy-dispense-list"),
             {
                 "prescription_item": str(self.prescription_item.id),
+                "client_request_id": str(uuid.uuid4()),
                 "store": str(self.store.id),
                 "quantity_dispensed": 3,
             },
@@ -281,6 +284,15 @@ class StockReceivingTests(PharmacyFixture, APITestCase):
         self.assertEqual(batch.quantity_on_hand, 30)
         self.assertEqual(movement.movement_type, "RECEIPT")
         self.assertEqual(str(movement.receipt_id), response.data["id"])
+
+    def test_an_ingredient_is_not_received_as_stock(self):
+        with platform_admin_context():
+            NationalDrugIndex.objects.create(
+                code="ING-RCV", generic_name="sertraline", kind="INGREDIENT"
+            )
+        response = self._post([self._line(drug="ING-RCV")])
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("ingredient", response.data["lines"][0])
 
     def test_receiving_an_existing_batch_adds_to_it(self):
         expiry = (self.batch_expiring_later.expiry_date - timezone.localdate()).days
@@ -948,6 +960,7 @@ class DispenseChargeTests(PharmacyFixture, APITestCase):
             reverse("pharmacy-dispense-list"),
             {
                 "prescription_item": str(self.prescription_item.id),
+                "client_request_id": str(uuid.uuid4()),
                 "store": str(self.store.id),
                 "quantity_dispensed": 7,
             },

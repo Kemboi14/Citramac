@@ -13,6 +13,7 @@ configuration (settings), not clinical advice.
 import uuid
 from datetime import time, timedelta
 from decimal import Decimal, InvalidOperation
+from itertools import pairwise
 
 from django.conf import settings
 from django.db import IntegrityError, transaction
@@ -303,7 +304,50 @@ def allergy_matches(patient, drug_name, drug=None, allergies=None):
     return hard, warn, ingredients
 
 
-def prescribing_checks(patient, drug_name, drug=None):
+def duplicate_orders(patient, name, drug=None, ingredients=None, replacing=None):
+    """Warnings for orders in force (active or on hold) for the same medicine:
+    the same name or code, or — when ingredients are recorded — a shared
+    ingredient (an ingredient order and a product containing it). Orders of
+    this admission and the client's outpatient orders both count; a stopped,
+    completed or replaced order does not, nor the order a new one replaces
+    (`replacing`) (audit 2026-12-19: only this admission's orders were
+    checked, by exact name, whatever their status)."""
+    from apps.clinical_encounter.models import PrescriptionItem
+    from apps.pharmacy.models import ingredient_codes
+
+    in_force = PrescriptionItem.objects.filter(
+        prescription__encounter__patient=patient, status__in=("active", "on-hold")
+    ).select_related("drug")
+    if replacing is not None:
+        in_force = in_force.exclude(pk=replacing.pk)
+    admission = _current_admission(patient)
+    admission_ids = (
+        set(admission_orders(admission).values_list("pk", flat=True)) if admission else set()
+    )
+    ingredients = set(ingredients or ())
+    out = []
+    for item in in_force:
+        same = item.drug.generic_name.strip().lower() == name or (
+            drug is not None and item.drug_id == drug.pk
+        )
+        shared = (
+            ingredients & ingredient_codes(item.drug, patient.organization_id)
+            if ingredients and not same
+            else set()
+        )
+        if not (same or shared):
+            continue
+        where = "during this admission" if item.pk in admission_ids else "as an outpatient order"
+        held = " (on hold)" if item.status == "on-hold" else ""
+        how = " — the same ingredient" if shared else ""
+        out.append(
+            f"Duplicate{how} — {item.drug.generic_name} is already ordered {where}{held} "
+            f"({_order_text(item)})."
+        )
+    return out
+
+
+def prescribing_checks(patient, drug_name, drug=None, replacing=None):
     """Allergy and duplicate checks, honest about what was not checked.
 
     An allergy matches by name (as before) or, when the allergy is coded and the
@@ -329,17 +373,12 @@ def prescribing_checks(patient, drug_name, drug=None):
             warn.append(
                 f"Duplicate — {med.name} is already on the medication list ({med.dose} {med.frequency})."
             )
-    admission = _current_admission(patient)
-    if admission:
-        for item in admission_orders(admission):
-            if item.drug.generic_name.strip().lower() == name:
-                warn.append(
-                    f"Duplicate — {item.drug.generic_name} is already ordered during this admission ({_order_text(item)})."
-                )
+    warn.extend(duplicate_orders(patient, name, drug, ingredients, replacing))
     not_checked = [
         "Drug interactions, therapeutic-class duplication, maximum daily doses, QTc and "
         "pregnancy rules were NOT checked — no licensed formulary is configured. "
-        "Allergy and exact-name duplicate checks only (VERIFY: national drug index / formulary)."
+        "Allergy and same-medicine / same-ingredient duplicate checks only "
+        "(VERIFY: national drug index / formulary)."
     ]
     if drug is not None and not ingredients:
         not_checked.append(
@@ -736,7 +775,7 @@ def place_order(patient, user, data):
             raise ValidationError({"replaces": "The order being replaced was not found."})
         if not can_prescribe(user):
             raise PermissionDenied("Only a prescriber can replace a medication order.")
-    checks = prescribing_checks(patient, drug.generic_name, drug)
+    checks = prescribing_checks(patient, drug.generic_name, drug, replaces)
     if checks["warnings"] and not data.get("acknowledged_warnings"):
         raise ValidationError(
             {
@@ -932,20 +971,27 @@ def cosign_order(item, user):
         return item
     from .medication_orders import require_active
 
+    # A declined order is also stopped (apply_confirmation): say why first.
+    declined = confirmation_request(item, status="DECLINED")
+    if declined is not None:
+        raise ValidationError({"detail": f"This order was declined: {declined.decline_reason}"})
     require_active(item, "confirmed")
     req = confirmation_request(item)
     if req is None:
-        declined = confirmation_request(item, status="DECLINED")
-        if declined is not None:
-            raise ValidationError({"detail": f"This order was declined: {declined.decline_reason}"})
         raise ValidationError({"detail": "This order has no confirmation request."})
     plan_extras.decide_cosign(req, user, "SIGN")
     item.refresh_from_db()
     return item
 
 
-def apply_confirmation(req, user, action):
-    """Called by plan_extras.decide_cosign for a telephone / PRN order's request."""
+DECLINED_TEXT = "Declined by the prescriber"
+
+
+def apply_confirmation(req, user, action, note=""):
+    """Called by plan_extras.decide_cosign for a telephone / PRN order's request.
+    A declined order is stopped (reason text "Declined by the prescriber", with
+    the decline note), so it leaves the MAR, the depot list, pharmacy and the
+    FHIR export as an active order (audit 2026-12-19)."""
     from apps.clinical_encounter.models import PrescriptionItem
     from apps.sysadmin_audit.audit import write_entry
     from apps.sysadmin_audit.models import AuditLogEntry
@@ -968,6 +1014,14 @@ def apply_confirmation(req, user, action):
     if action == "SIGN" and item.cosigned_at is None:
         item.cosigned_by, item.cosigned_at = user, timezone.now()
         item.save(update_fields=["cosigned_by", "cosigned_at", "updated_at"])
+    if action == "DECLINE" and item.status in ("active", "on-hold"):
+        from . import medication_orders
+
+        # _record withdraws open confirmation requests; decide_cosign then
+        # saves this one as DECLINED.
+        medication_orders._record(
+            item, user, "stopped", reason_text=DECLINED_TEXT, note=(note or "").strip()
+        )
     write_entry(
         item,
         AuditLogEntry.ACTION_UPDATE,
@@ -1048,20 +1102,117 @@ def admission_orders(admission):
     )
 
 
-def prn_given_24h(item, now=None):
-    from apps.ipd_ward.models import MedicationAdministration
-
-    since = (now or timezone.now()) - timedelta(hours=24)
-    # A dose change replaces the order (medication_orders), so doses given
-    # under the orders it replaced count against the same 24 h maximum.
+def order_chain_ids(item):
+    """The order and every order it replaced. A dose change replaces the order
+    (medication_orders), so doses given under the replaced orders count as
+    doses of the same medicine."""
     ids, current, seen = [item.pk], item, 0
     while getattr(current, "replaces_id", None) and seen < 20:
         ids.append(current.replaces_id)
         current = type(item).objects.only("pk", "replaces_id").get(pk=current.replaces_id)
         seen += 1
+    return ids
+
+
+def prn_given_24h(item, now=None):
+    from apps.ipd_ward.models import MedicationAdministration
+
+    since = (now or timezone.now()) - timedelta(hours=24)
     return MedicationAdministration.objects.filter(
-        prescription_item_id__in=ids, status="ADMINISTERED", administered_at__gte=since
+        prescription_item_id__in=order_chain_ids(item),
+        status="ADMINISTERED",
+        administered_at__gte=since,
     ).count()
+
+
+STAT_FREQUENCY = "Stat (once)"
+
+
+def shortest_dose_gap(item):
+    """The shortest planned time between two doses of a regular order: the
+    smallest gap between its round times, wrapping midnight (24 h for one a
+    day). None for PRN, stat and depot orders, which have their own rules."""
+    slots = FREQUENCY_SLOTS.get((item.frequency or "").strip().lower())
+    if item.is_prn or not slots:
+        return None
+    minutes = sorted(int(h) * 60 + int(m) for h, m in (s.split(":") for s in slots))
+    gaps = [b - a for a, b in pairwise(minutes)] + [minutes[0] + 1440 - minutes[-1]]
+    return timedelta(minutes=min(gaps))
+
+
+def _on_round(entry):
+    """Whether a MAR row was charted at one of its order's round times (an
+    unscheduled dose is created at the moment it is recorded)."""
+    order = entry.prescription_item
+    when = facility_time.local_datetime(entry.scheduled_time)
+    if when.second or when.microsecond:
+        return False
+    slots = FREQUENCY_SLOTS.get(((order.frequency if order else "") or "").strip().lower(), [])
+    return when.strftime("%H:%M") in slots
+
+
+def check_dose_timing(entry, order, early_reason=""):
+    """Refuse or question a dose of a non-PRN order given too soon after the
+    last one (audit 2026-12-19): the unscheduled route had no check, so a stat
+    or depot could be charted twice, or a regular dose given an hour after the
+    round. Returns the recorded reason for an early regular dose, else "".
+
+    - stat: once only, across the order and the orders it replaced;
+    - depot: not again within 24 h (as the depot clinic, depots.py);
+    - regular: an unscheduled dose, or a round dose after an unscheduled one,
+      within the order's shortest gap between rounds needs a reason.
+    PRN orders keep their written maximum per 24 h (record_administration)."""
+    from apps.ipd_ward.models import MedicationAdministration
+
+    if order.is_prn:
+        return ""
+    now = timezone.now()
+    given = (
+        MedicationAdministration.objects.filter(
+            prescription_item_id__in=order_chain_ids(order), status="ADMINISTERED"
+        )
+        .exclude(pk=entry.pk)
+        .select_related("prescription_item")
+        .order_by("-administered_at")
+    )
+    if (order.frequency or "") == STAT_FREQUENCY:
+        last = given.first()
+        if last:
+            raise ValidationError(
+                {
+                    "detail": f"This stat dose was already given at {_local(last.administered_at)}. "
+                    "A further dose needs a new order."
+                }
+            )
+        return ""
+    if interval_days(order):
+        last = given.filter(administered_at__gte=now - timedelta(hours=24)).first()
+        if last:
+            raise ValidationError(
+                {"detail": f"This depot was already given at {_local(last.administered_at)}."}
+            )
+        return ""
+    gap = shortest_dose_gap(order)
+    if gap is None:
+        return ""
+    recent = list(given.filter(administered_at__gt=now - gap))
+    if not recent:
+        return ""
+    if _on_round(entry) and all(_on_round(e) for e in recent):
+        return ""  # an ordinary round, even if the last one was late
+    reason = (early_reason or "").strip()
+    if not reason:
+        last = recent[0]
+        raise ValidationError(
+            {
+                "early_reason": (
+                    f"A dose of this order was given at {_local(last.administered_at)}, "
+                    "less than the time between its rounds ago — check with the prescriber, "
+                    "and record the reason if the dose is still given."
+                )
+            }
+        )
+    return reason[:400]
 
 
 def interval_days(item):
@@ -1188,6 +1339,61 @@ def _order_mar(item, entries, now, allergies=None):
     }
 
 
+MISSED_NOTE = "Not charted within 24 hours of its dose time."
+
+
+def record_missed_doses(now=None):
+    """Hourly: a regular dose time more than 24 h past with nothing charted
+    leaves the MAR's open window (open_slot_times), so it is kept as a MISSED
+    row instead of disappearing (audit 2026-12-19). A row still SCHEDULED past
+    24 h becomes MISSED too. Depot doses stay open until recorded, and PRN and
+    stat orders have no dose times. A MISSED dose can still be charted late.
+    Returns how many rows were written. Cross-tenant (run by the beat task)."""
+    from apps.ipd_ward.models import Admission, MedicationAdministration
+
+    from .services import CURRENT_ADMISSION_STATUSES
+
+    now = now or timezone.now()
+    cutoff = now - timedelta(hours=24)
+    written = MedicationAdministration.objects.filter(
+        status="SCHEDULED",
+        scheduled_time__lt=cutoff,
+        prescription_item__isnull=False,
+        admission__status__in=CURRENT_ADMISSION_STATUSES,
+    ).update(status="MISSED", notes=MISSED_NOTE, updated_at=now)
+    for admission in Admission.objects.filter(status__in=CURRENT_ADMISSION_STATUSES):
+        for item in admission_orders(admission).filter(status="active", is_prn=False):
+            if interval_days(item):
+                continue
+            # The two days before the open window, so a sweep that did not run
+            # for a while still catches up on yesterday's doses.
+            times = {
+                t
+                for days in (1, 2)
+                for t in slot_times(item, now - timedelta(days=days))
+                if admission.admitted_at <= t < cutoff
+            }
+            if not times:
+                continue
+            charted = set(
+                MedicationAdministration.objects.filter(
+                    prescription_item=item, scheduled_time__in=times
+                ).values_list("scheduled_time", flat=True)
+            )
+            for at in sorted(times - charted):
+                MedicationAdministration.objects.create(
+                    organization_id=admission.organization_id,
+                    admission=admission,
+                    prescription_item=item,
+                    scheduled_time=at,
+                    status="MISSED",
+                    notes=MISSED_NOTE,
+                    controlled_drug=item.controlled_drug,
+                )
+                written += 1
+    return written
+
+
 def mar_today(patient):
     from apps.ipd_ward.models import MedicationAdministration
 
@@ -1261,6 +1467,7 @@ def _mar_row(e, now):
         "by": _name(e.administered_by),
         "prn_max_override_reason": e.prn_max_override_reason,
         "allergy_override_reason": e.allergy_override_reason,
+        "early_dose_reason": e.early_dose_reason,
     }
 
 
@@ -1370,13 +1577,15 @@ def record_administration(
     own_supply=False,
     override_reason="",
     allergy_override_reason="",
+    early_reason="",
 ):
     """Given / Declined / Withheld — each with the documentation it needs.
 
     The dose row is locked and its status re-read, so two nurses (or a
     double-tap, or a retry) recording the same dose at once record it once; the
-    second gets "already recorded". A PRN dose also locks its order, so two
-    doses given together can't both pass the 24 h maximum on the same count."""
+    second gets "already recorded". A given dose also locks its order, so two
+    doses given together can't both pass the 24 h maximum or the timing check
+    (check_dose_timing) on the same count."""
     entry = type(entry).objects.select_for_update().get(pk=entry.pk)
     if entry.status not in ("SCHEDULED", "MISSED"):
         raise ValidationError({"detail": "This dose has already been recorded."})
@@ -1406,8 +1615,11 @@ def record_administration(
             witness_user = resolve_witness(entry.admission, user, witness, entry.encounter)
         if entry.is_prn and not (indication or "").strip():
             raise ValidationError({"prn_indication": "Say why the PRN dose is being given now."})
-        if entry.is_prn and order:
+        if order:
+            # Lock the order: two doses recorded together can't both pass the
+            # 24 h maximum or the timing check on the same count.
             order = type(order).objects.select_for_update().get(pk=order.pk)
+            entry.early_dose_reason = check_dose_timing(entry, order, early_reason)
         if (
             entry.is_prn
             and order
