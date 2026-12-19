@@ -61,14 +61,35 @@ export interface HieFacilityResult {
 export interface HieTestResult {
   success: boolean;
   message: string;
+  /** Configuration that signed in but looks wrong (e.g. not https, path not ending /api/v1). */
+  warnings?: string[];
+  duration_ms?: number;
   facilities: HieFacilityResult[];
 }
 
 export interface HieCallbackEntityResult {
   entity_type: string;
+  /** "already registered" | "registered" | "repaired" | "failed" */
   status: string;
+  /** What was changed at the HIE, e.g. "resumed the paused endpoint". */
+  actions?: string[];
   endpoint_id?: string;
+  operation_id?: string;
+  error?: string;
 }
+
+/** One entity type's read-only callback health check against the HIE's own records. */
+export interface HieCallbackCheck {
+  entity_type: string;
+  healthy: boolean;
+  problems: string[];
+  endpoint_id?: string;
+  operation_id?: string;
+  checked_at?: string;
+}
+
+export type HieCallbackCheckBranch =
+  { branch: string; checks: HieCallbackCheck[] } | { branch: string; error: string };
 
 export type HieCallbackBranchResult =
   { branch: string; results: HieCallbackEntityResult[] } | { branch: string; error: string };
@@ -84,6 +105,20 @@ export interface HieTransaction {
   trace_id: string;
   error: string;
   duration_ms: number | null;
+  /** Automatic repeats of this call after a connection failure or retryable answer. */
+  retries?: number;
+}
+
+/** The connection guard: after repeated connection failures HIE calls pause briefly. */
+export interface HieConnectionState {
+  recent_failures: number;
+  paused_for_seconds: number;
+}
+
+export interface HieLogFilters {
+  status?: "SUCCESS" | "FAILED" | "PENDING" | "";
+  /** A DHA trace id, the "HIE log xxxxxxxx" reference shown to staff, or part of an endpoint. */
+  q?: string;
 }
 
 export function getPlatformHieSettings(accessToken: string) {
@@ -115,8 +150,21 @@ export function registerHieCallbacks(accessToken: string) {
   );
 }
 
-export function getHieTransactionLog(accessToken: string) {
-  return apiRequest<{ transactions: HieTransaction[] }>("/platform/hie-settings/log/", {
-    accessToken,
-  });
+export function checkHieCallbacks(accessToken: string) {
+  return apiRequest<{ branches: HieCallbackCheckBranch[] }>(
+    "/platform/hie-settings/register-callbacks/",
+    { accessToken },
+  );
+}
+
+export function getHieTransactionLog(accessToken: string, filters: HieLogFilters = {}) {
+  const params = new URLSearchParams();
+  if (filters.status) params.set("status", filters.status);
+  const q = (filters.q ?? "").trim().replace(/^HIE log\s+/i, "");
+  if (q) params.set("q", q);
+  const query = params.toString();
+  return apiRequest<{ connection?: HieConnectionState; transactions: HieTransaction[] }>(
+    `/platform/hie-settings/log/${query ? `?${query}` : ""}`,
+    { accessToken },
+  );
 }

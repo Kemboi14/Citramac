@@ -190,7 +190,7 @@ class PatientShrView(APIView):
 
 
 class ShrConsentActionView(APIView):
-    """verify · refuse · resend-otp · refresh · close · preview · send · records"""
+    """verify · refuse · resend-otp · refresh · close · preview · send · confirm · records"""
 
     throttle_classes = [HieOtpThrottle]
 
@@ -230,6 +230,8 @@ class ShrConsentActionView(APIView):
                 return Response(shr.preview(consent))
             elif action_name == "send":
                 shr.send_visit(consent, request.user)
+            elif action_name == "confirm":
+                shr.confirm_send(consent, request.user, data.get("send") or "")
             elif action_name == "records":
                 return Response(
                     {

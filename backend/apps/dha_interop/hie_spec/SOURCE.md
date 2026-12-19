@@ -35,6 +35,33 @@ File names are the page path with `/` replaced by `__`, e.g.
 `claims__guides__status-callbacks.md` is `/docs/claims/guides/status-callbacks`.
 Last-modified dates printed on the pages are 2026-09-28 or earlier.
 
+### Re-check, 2026-12-19
+
+All six live specs were fetched again and compared path by path and schema by schema with the
+files above: structurally identical (the same paths, operations and component schemas). The
+live changelog's latest entry is 28 Sep 2026, so nothing has changed since 2026-10-23 and the
+`openapi/` files were left as they are.
+
+Five pages that render client-side had been vendored as empty files although DHA publishes
+real content for them. They were re-extracted the same way (navigation chrome removed):
+
+| File | Page |
+|---|---|
+| `goLive.md` | `/docs/goLive` — the four go-live phases and the UAT checklist per SHA fund |
+| `introduction.md` | `/introduction` — HIE overview |
+| `claims__process__preauths__multisessionPreauths.md` | multi-session preauth workflow |
+| `consent__guides__compliance-best-practices.md` | consent compliance practices |
+| `registries__guides__understandingRegistries.md` | DHA marks it "a dummy MDX page" |
+
+The other empty files are empty on DHA's site too — placeholders reading "[Add your content
+here]" or a "Terms of Use" stub: `authentication__guides__best-practices`,
+`authentication__guides__troubleshooting`, `authentication__process__api-keys`,
+`authentication__process__oauth-flow`, `claims__guides__common-scenarios`,
+`claims__guides__error-handling`.
+`userJourney__changelog` was not re-checked.
+DHA publishes no error-handling guide, so error handling follows the error schemas in the
+specs (`{error, message}`, plus `code`, `details[]`, `source` and `trace_id` where declared).
+
 ## Gaps in the published documentation (open `VERIFY:` items)
 
 These are absent from both the specs and the guides. The code does not fill them in.

@@ -5,8 +5,9 @@
         …
         hie.calls  # [(method, path, kwargs), …]
 
-It patches the HTTP layer of apps.dha_interop.hie_api (token POST and every
-request), so services run their real code path end to end.
+It patches the HTTP layer of apps.dha_interop.hie_api (the pooled session's
+token POST and every request), so services run their real code path end to
+end. Backoff pauses are recorded in `hie.sleeps`, never slept.
 """
 
 import json
@@ -19,13 +20,24 @@ from django.test import override_settings
 BASE_URL = "https://hie.example.test/api/v1"
 
 
-def _response(status, body):
+class RawBody(str):
+    """A body that is not JSON (e.g. a web page): `hie.on(..., RawBody("<html>"))`."""
+
+
+def _response(status, body, headers=None):
     response = Mock(status_code=status, ok=200 <= status < 300)
+    if isinstance(body, RawBody):
+        response.content = str(body).encode()
+        response.text = str(body)
+        response.json.side_effect = ValueError("not JSON")
+        response.headers = {"Content-Type": "text/html", **(headers or {})}
+        return response
     response.content = b"" if body is None else json.dumps(body).encode()
     response.text = response.content.decode()
     response.json.return_value = body if body is not None else {}
     if body is None:
         response.json.side_effect = ValueError("no body")
+    response.headers = {"Content-Type": "application/json", **(headers or {})}
     return response
 
 
@@ -34,17 +46,24 @@ class FakeHie:
         self.routes = {}
         self.calls = []
         self.token_calls = 0
+        self.token_answers = []
+        self.sleeps = []
         self.configured = configured
         self._stack = ExitStack()
 
-    def on(self, method, path, body=None, status=200):
+    def on(self, method, path, body=None, status=200, headers=None):
         """Script the answer to METHOD path; `body` may be an Exception to raise."""
-        self.routes[(method, path)] = [(status, body)]
+        self.routes[(method, path)] = [(status, body, headers)]
         return self
 
     def sequence(self, method, path, *answers):
-        """Successive (status, body) answers for repeated calls."""
-        self.routes[(method, path)] = list(answers)
+        """Successive (status, body[, headers]) answers for repeated calls."""
+        self.routes[(method, path)] = [tuple(a) + (None,) * (3 - len(a)) for a in answers]
+        return self
+
+    def tokens(self, *answers):
+        """Successive answers to the sign-in: (status, body) or an Exception."""
+        self.token_answers = list(answers)
         return self
 
     def _request(self, method, url, **kwargs):
@@ -53,13 +72,18 @@ class FakeHie:
         answers = self.routes.get((method, path))
         if not answers:
             return _response(404, {"error": "Not Found", "message": f"no route {method} {path}"})
-        status, body = answers[0] if len(answers) == 1 else answers.pop(0)
+        status, body, headers = answers[0] if len(answers) == 1 else answers.pop(0)
         if isinstance(body, Exception):
             raise body
-        return _response(status, body)
+        return _response(status, body, headers)
 
     def _token(self, url, **kwargs):
         self.token_calls += 1
+        if self.token_answers:
+            answer = self.token_answers.pop(0)
+            if isinstance(answer, Exception):
+                raise answer
+            return _response(*answer)
         return _response(200, {"access_token": f"tok-{self.token_calls}", "expires_in": 3600})
 
     def call(self, method, path):
@@ -77,11 +101,12 @@ class FakeHie:
             else {"HIE_API_BASE_URL": "", "HIE_API_CLIENT_ID": "", "HIE_API_CLIENT_SECRET": ""}
         )
         self._stack.enter_context(override_settings(**settings))
+        session = Mock()
+        session.post.side_effect = self._token
+        session.request.side_effect = self._request
+        self._stack.enter_context(patch("apps.dha_interop.hie_api._session", return_value=session))
         self._stack.enter_context(
-            patch("apps.dha_interop.hie_api.requests.post", side_effect=self._token)
-        )
-        self._stack.enter_context(
-            patch("apps.dha_interop.hie_api.requests.request", side_effect=self._request)
+            patch("apps.dha_interop.hie_api._sleep", side_effect=self.sleeps.append)
         )
         return self
 

@@ -556,6 +556,20 @@ HIE_API_BASE_URL = env("HIE_API_BASE_URL", default="")
 HIE_API_CLIENT_ID = env("HIE_API_CLIENT_ID", default="")
 HIE_API_CLIENT_SECRET = env("HIE_API_CLIENT_SECRET", default="")
 HIE_API_TIMEOUT_SECONDS = env.int("HIE_API_TIMEOUT_SECONDS", default=30)
+# Connection behaviour (apps/dha_interop/hie_api.py). Establishing the TCP/TLS
+# connection has its own, shorter limit than waiting for an answer, so an
+# unreachable HIE is known in seconds. A read or a `retry_safe` write is tried
+# up to HIE_API_MAX_ATTEMPTS times, with backoff (or DHA's Retry-After, up to
+# HIE_API_MAX_RETRY_WAIT_SECONDS), and no new attempt starts once
+# HIE_API_RETRY_DEADLINE_SECONDS have passed. After HIE_API_BREAKER_THRESHOLD
+# consecutive failures to reach the HIE, calls are refused at once, and logged,
+# for HIE_API_BREAKER_COOLDOWN_SECONDS — explicit degradation, never silent.
+HIE_API_CONNECT_TIMEOUT_SECONDS = env.float("HIE_API_CONNECT_TIMEOUT_SECONDS", default=10)
+HIE_API_MAX_ATTEMPTS = env.int("HIE_API_MAX_ATTEMPTS", default=3)
+HIE_API_MAX_RETRY_WAIT_SECONDS = env.float("HIE_API_MAX_RETRY_WAIT_SECONDS", default=5)
+HIE_API_RETRY_DEADLINE_SECONDS = env.float("HIE_API_RETRY_DEADLINE_SECONDS", default=40)
+HIE_API_BREAKER_THRESHOLD = env.int("HIE_API_BREAKER_THRESHOLD", default=5)
+HIE_API_BREAKER_COOLDOWN_SECONDS = env.int("HIE_API_BREAKER_COOLDOWN_SECONDS", default=60)
 # Values of eligibility `schemes[].coverage.status` that mean the member's cover
 # is active. VERIFY: DHA publishes no enum for this field (hie_spec/SOURCE.md
 # gap 3) — empty until confirmed against a real UAT response, so no member is

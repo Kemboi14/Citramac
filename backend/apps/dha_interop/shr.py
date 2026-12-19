@@ -127,9 +127,16 @@ def _requested_by(user):
 
 
 # ── Consent and the visit ──
+#
+# The HIE calls run outside any database transaction (a rollback would take the
+# call's log with it, and a row lock would be held across the network); a
+# shared lock per client or per consent stops a double click doing it twice.
 
 
-@transaction.atomic
+def _lock(key, message):
+    return hie_api.exclusive(key, ShrError(message), seconds=300)
+
+
 def request_consent(
     patient,
     branch,
@@ -183,16 +190,50 @@ def request_consent(
     if representative_cr_id:
         payload["representative_cr_id"] = representative_cr_id.strip()
         payload["representative_relationship"] = representative_relationship
-    body = (
-        _call(
-            "POST",
-            "/shr/consents",
-            branch=branch,
-            organization_id=patient.organization_id,
-            json_body=payload,
+    with _lock(
+        f"shr-consent-request:{patient.pk}",
+        "An SHR consent request for this client is already being sent. Wait for it to finish.",
+    ):
+        body = (
+            _call(
+                "POST",
+                "/shr/consents",
+                branch=branch,
+                organization_id=patient.organization_id,
+                json_body=payload,
+            )
+            or {}
         )
-        or {}
-    )
+        with transaction.atomic():
+            return _record_consent_request(
+                patient,
+                branch,
+                episode,
+                user,
+                visit_type,
+                cr_id,
+                body,
+                emergency=emergency,
+                incapacity_reason=incapacity_reason,
+                representative_cr_id=representative_cr_id,
+                representative_relationship=representative_relationship,
+            )
+
+
+def _record_consent_request(
+    patient,
+    branch,
+    episode,
+    user,
+    visit_type,
+    cr_id,
+    body,
+    *,
+    emergency,
+    incapacity_reason,
+    representative_cr_id,
+    representative_relationship,
+):
     consent = ShrConsent(
         organization=patient.organization,
         patient=patient,
@@ -219,9 +260,16 @@ def request_consent(
     return consent
 
 
-@transaction.atomic
 def verify_consent(consent, user, *, otp="", approve=True, rejection_reason=""):
-    consent = ShrConsent.objects.select_for_update().get(pk=consent.pk)
+    with _lock(
+        f"shr-consent:{consent.pk}",
+        "This SHR consent is already being updated. Try again in a moment.",
+    ):
+        return _verify_consent(consent, user, otp, approve, rejection_reason)
+
+
+def _verify_consent(consent, user, otp, approve, rejection_reason):
+    consent = ShrConsent.objects.get(pk=consent.pk)
     closing = consent.status == ShrConsent.STATUS_CLOSING
     if consent.status not in (ShrConsent.STATUS_PENDING, ShrConsent.STATUS_CLOSING):
         raise ShrError("This consent is not awaiting an OTP.")
@@ -313,9 +361,16 @@ def refresh_token(consent):
     return consent
 
 
-@transaction.atomic
 def close_visit(consent, user, *, patient_incapable=False, incapacity_reason=""):
-    consent = ShrConsent.objects.select_for_update().get(pk=consent.pk)
+    with _lock(
+        f"shr-consent:{consent.pk}",
+        "This SHR consent is already being updated. Try again in a moment.",
+    ):
+        return _close_visit(consent, user, patient_incapable, incapacity_reason)
+
+
+def _close_visit(consent, user, patient_incapable, incapacity_reason):
+    consent = ShrConsent.objects.get(pk=consent.pk)
     if consent.status != ShrConsent.STATUS_APPROVED or not consent.visit_id:
         raise ShrError("Only an open SHR visit can be closed.")
     payload = {}
@@ -723,6 +778,115 @@ def send_visit(consent, user):
     return entry
 
 
+def confirm_send(consent, user, send_id):
+    """
+    Check that a bundle the SHR took in was stored. "A success response means
+    the bundle was accepted and queued, not that every resource in it was
+    persisted. To confirm a resource landed, look its id up afterwards through
+    Fetch patient records" (sharedhealthrecord.openapi.json, POST /shr/bundles).
+
+    One GET /shr/patient-records per resource type, filtered by `_id`, under the
+    practitioner's PUID and the visit's consent token — a read of the national
+    record, audited as one. Also settles a send that got no answer (FAILED):
+    found, it is recorded as sent and its disclosure audited; not found, it may
+    be sent again.
+    """
+    from apps.sysadmin_audit.audit import write_event
+    from apps.sysadmin_audit.models import AuditLogEntry
+
+    try:
+        send_id = uuid.UUID(str(send_id))
+    except ValueError:
+        raise ShrError("Choose which send to check.", field="send") from None
+    entry = FhirResourceCache.objects.filter(
+        pk=send_id, related_object_type="ShrConsent", related_object_id=consent.id
+    ).first()
+    if entry is None:
+        raise ShrError("That send is not part of this SHR visit.", field="send")
+    if entry.status not in ("SENT", "FAILED"):
+        raise ShrError("Only a bundle that was sent (or whose send got no answer) can be checked.")
+    if consent.status != ShrConsent.STATUS_APPROVED:
+        raise ShrError("Checking reads the national record, which needs this SHR visit to be open.")
+    puid = _puid(user)
+    if not puid:
+        raise ShrError(
+            "Your Health Worker Registry PUID is not on file — DHA attributes every read to a "
+            "practitioner. An Org Admin records it on your practitioner credential.",
+            field="puid",
+        )
+    wanted = {}
+    for item in (entry.fhir_json or {}).get("entry", []):
+        resource = item.get("resource") or {}
+        if resource.get("resourceType") and resource.get("id"):
+            wanted.setdefault(resource["resourceType"], []).append(resource["id"])
+    if not wanted:
+        raise ShrError("This bundle holds no resources to look up.")
+    token = decrypt_value(consent.consent_token_encrypted)
+    found = set()
+    for resource_type, ids in wanted.items():
+        body = _call(
+            "GET",
+            "/shr/patient-records",
+            branch=consent.branch,
+            organization_id=consent.organization_id,
+            params={
+                "cr_id": consent.cr_id,
+                "practitioner_id": puid,
+                "resources": resource_type,
+                "_id": ",".join(ids),
+            },
+            headers={"X-Consent-Token": token},
+            log_response=False,
+        )
+        entries = (body.get("entry") or []) if isinstance(body, dict) else []
+        for item in entries:
+            resource = (item or {}).get("resource") or {}
+            if resource.get("resourceType") == resource_type and resource.get("id") in ids:
+                found.add((resource_type, resource["id"]))
+    write_event(
+        consent.organization_id,
+        AuditLogEntry.ACTION_VIEW,
+        "client_registry.patient",
+        consent.patient_id,
+        {
+            "shared_health_record_confirm": sorted(wanted),
+            "bundle_id": (entry.fhir_json or {}).get("id"),
+            "facility": consent.branch.sha_fr_code,
+        },
+    )
+    total = sum(len(ids) for ids in wanted.values())
+    if len(found) == total:
+        was_failed = entry.status == "FAILED"
+        entry.status = "SENT"
+        entry.next_attempt_at = None
+        entry.confirmed_at = timezone.now()
+        entry.transmission_detail = (
+            f"Confirmed in the national record: all {total} resources found."
+        )
+        entry.save()
+        if was_failed:
+            # It did leave the facility: the disclosure is recorded now.
+            hie_client._audit_disclosure(entry, consent)
+        return entry
+    if entry.status == "SENT":
+        entry.transmission_detail = (
+            f"Accepted by the SHR; {len(found)} of {total} resources found in the national "
+            "record so far (processing is asynchronous — check again later)."
+        )
+    elif not found:
+        entry.transmission_detail = (
+            "Not found in the national record: the earlier send did not arrive. It can be "
+            "sent again."
+        )
+    else:
+        entry.transmission_detail = (
+            f"{len(found)} of {total} resources are in the national record although the send "
+            "got no answer — check again later before sending again."
+        )
+    entry.save(update_fields=["transmission_detail", "updated_at"])
+    return entry
+
+
 def read_records(consent, user, resources):
     """The national record for this client, as DHA returns it (FHIR searchset)."""
     from apps.sysadmin_audit.audit import write_event
@@ -798,6 +962,8 @@ def consent_data(consent):
                 "detail": s.transmission_detail,
                 "issues": s.issues,
                 "at": s.updated_at.isoformat(),
+                "confirmed_at": s.confirmed_at.isoformat() if s.confirmed_at else None,
+                "resource_count": len((s.fhir_json or {}).get("entry", [])),
             }
             for s in sent
         ],
