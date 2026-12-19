@@ -307,7 +307,7 @@ def decide_cosign(req, user, action, note=""):
             from . import interventions
 
             # A declined order is never confirmed, so it is never administered.
-            interventions.apply_confirmation(req, user, "DECLINE")
+            interventions.apply_confirmation(req, user, "DECLINE", note)
         req.status = "DECLINED"
         req.decline_reason = note
         req.decided_by, req.decided_at = user, now

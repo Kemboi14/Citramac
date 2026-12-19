@@ -437,8 +437,12 @@ class MedicationAdministrationViewSet(AuditedReadMixin, NoHardDeleteMixin, views
         require(self.request.user)
         item = serializer.validated_data.get("prescription_item")
         if item is None:
-            serializer.save(organization=self.request.user.organization)
-            return
+            # A dose with no order has no checks behind it (allergy, status,
+            # confirmation, timing): every dose is charted against an order
+            # (audit 2026-12-19).
+            raise ValidationError(
+                {"prescription_item": "Choose the order this dose is given under."}
+            )
         with transaction.atomic():
             # Locked so a double click can't create the same dose time twice.
             item = type(item).objects.select_for_update().get(pk=item.pk)
@@ -479,6 +483,7 @@ class MedicationAdministrationViewSet(AuditedReadMixin, NoHardDeleteMixin, views
             witness=request.data.get("witness") or "",
             override_reason=request.data.get("override_reason", ""),
             allergy_override_reason=request.data.get("allergy_override_reason", ""),
+            early_reason=request.data.get("early_reason", ""),
         )
         return Response(MedicationAdministrationSerializer(entry).data)
 

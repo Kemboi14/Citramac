@@ -56,6 +56,13 @@ def receive_stock(*, store, user, organization, header, lines):
         problems = []
         if line["drug"] not in drugs:
             problems.append("Choose a medicine from the drug index.")
+        elif drugs[line["drug"]].kind == NationalDrugIndex.KIND_INGREDIENT:
+            # Stock is held as products: an ingredient code is what is ordered,
+            # never what is on the shelf (audit 2026-12-19).
+            problems.append(
+                "This is an ingredient, not a product: receive the product (brand or "
+                "pack) delivered."
+            )
         if line["expiry_date"] < today:
             problems.append("This batch has already expired and can't be received.")
         key = (line["drug"], line["batch_number"].casefold())

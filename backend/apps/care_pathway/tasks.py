@@ -27,6 +27,16 @@ def complete_finished_courses():
 
 
 @shared_task
+def record_missed_doses():
+    """Hourly: regular dose times more than 24 h past with nothing charted are
+    kept as MISSED (care_pathway.interventions.record_missed_doses). Cross-tenant."""
+    from . import interventions
+
+    with platform_admin_context():
+        return interventions.record_missed_doses()
+
+
+@shared_task
 def translate_psy_answer(note_id, question_key, digest):
     """Psychotherapy note: translate one Kiswahili / Sheng answer into English
     (AI assistance, psy_ai.py). Stored beside the original with provenance."""

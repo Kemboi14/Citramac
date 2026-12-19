@@ -1,3 +1,4 @@
+from django.db.models import Q
 from rest_framework import serializers
 
 from .models import (
@@ -67,10 +68,26 @@ class StockMovementSerializer(serializers.ModelSerializer):
 class DispenseRecordSerializer(serializers.ModelSerializer):
     batch_number = serializers.CharField(source="stock_item.batch_number", read_only=True)
     dispensed_by_name = serializers.SerializerMethodField()
+    # False when nothing on the bill covers this dispense (no tariff line linked
+    # to the medicine): finance sees it under "not charged"
+    # (billing.order_payments.not_charged), and the pharmacist is told.
+    charged = serializers.SerializerMethodField()
+    dispensed_drug_name = serializers.SerializerMethodField()
+
+    def get_dispensed_drug_name(self, obj):
+        return str(obj.dispensed_drug) if obj.dispensed_drug_id else ""
 
     def get_dispensed_by_name(self, obj):
         user = obj.dispensed_by
         return (user.get_full_name() or user.email) if user else ""
+
+    def get_charged(self, obj):
+        from apps.care_pathway.models import ChargeItem
+
+        return ChargeItem.objects.filter(
+            Q(dispense_record=obj) | Q(prescription_item_id=obj.prescription_item_id),
+            voided_at__isnull=True,
+        ).exists()
 
     class Meta:
         model = DispenseRecord
@@ -88,9 +105,13 @@ class DispenseRecordSerializer(serializers.ModelSerializer):
             "allergy_override_reason",
             "batch_number",
             "dispensed_by_name",
+            "charged",
+            "dispensed_drug",
+            "dispensed_drug_name",
         ]
         read_only_fields = [
             "allergy_override_reason",
+            "dispensed_drug",
             "stock_item",
             "dispensed_by",
             "dispensed_at",

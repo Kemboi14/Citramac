@@ -2398,6 +2398,10 @@ def follow_up_overview(bucket="upcoming", now=None):
 # ── Discharge planning (docs/17-DISCHARGE-AND-FOLLOW-UP.md) ──
 
 DISCHARGE_NARRATIVE_FIELDS = ("clinical_status", "treatment_summary", "legal_status_at_discharge")
+# Orders still in force at discharge, and so reconciled on the summary.
+DISCHARGE_RECONCILED_STATUSES = ("active", "on-hold")
+# Discharge medication actions that end the ward order when the summary is signed.
+DISCHARGE_ENDS_ORDER = ("STOP", "CHANGE")
 
 
 def latest_discharge(admission):
@@ -2422,9 +2426,29 @@ def can_view_discharge_in_full(user, admission, summary=None):
     return bool(summary and user.id in (summary.author_id, summary.signed_by_id))
 
 
+def discharge_orders(admission):
+    """The orders a discharge reconciles: the MAR's (everything prescribed for
+    the client since admission, or charted on it) and any written on the
+    admission's encounter."""
+    from .interventions import admission_orders
+
+    ids = set(admission_orders(admission).values_list("pk", flat=True))
+    if admission.encounter_id:
+        ids |= set(
+            PrescriptionItem.objects.filter(
+                prescription__encounter_id=admission.encounter_id
+            ).values_list("pk", flat=True)
+        )
+    return (
+        PrescriptionItem.objects.filter(pk__in=ids)
+        .select_related("drug", "prescription")
+        .order_by("prescription__prescribed_at", "created_at")
+    )
+
+
 def discharge_context(admission):
     """What the discharge form pre-fills from the existing record."""
-    diagnoses, medications = [], []
+    diagnoses = []
     if admission.encounter_id:
         diagnoses = [
             {
@@ -2437,26 +2461,29 @@ def discharge_context(admission):
             .select_related("icd11_code")
             .order_by("-is_primary", "-noted_at")
         ]
-        latest_mar = {}
-        for mar in MedicationAdministration.objects.filter(
-            admission=admission, prescription_item__isnull=False
-        ).order_by("scheduled_time"):
-            latest_mar[mar.prescription_item_id] = mar.status
-        medications = [
-            {
-                "prescription_item": str(item.id),
-                "drug": item.drug_id,
-                "drug_name": item.drug.generic_name,
-                "dose": item.dose,
-                "route": item.route,
-                "frequency": item.frequency,
-                "duration": item.duration,
-                "last_mar_status": latest_mar.get(item.id, ""),
-            }
-            for item in PrescriptionItem.objects.filter(
-                prescription__encounter_id=admission.encounter_id
-            ).select_related("drug")
-        ]
+    latest_mar = {}
+    for mar in MedicationAdministration.objects.filter(
+        admission=admission, prescription_item__isnull=False
+    ).order_by("scheduled_time"):
+        latest_mar[mar.prescription_item_id] = mar.status
+    # The orders the ward is giving (the MAR's: everything prescribed since
+    # admission), current ones only: a stopped, completed or replaced order is
+    # not a medicine to reconcile at discharge (audit 2026-12-19).
+    medications = [
+        {
+            "prescription_item": str(item.id),
+            "drug": item.drug_id,
+            "drug_name": item.drug.generic_name,
+            "dose": item.dose,
+            "route": item.route,
+            "frequency": item.frequency,
+            "duration": (f"{item.duration_days} days" if item.duration_days else item.duration),
+            "status": item.status,
+            "last_mar_status": latest_mar.get(item.id, ""),
+        }
+        for item in discharge_orders(admission)
+        if item.status in DISCHARGE_RECONCILED_STATUSES
+    ]
     return {
         "diagnoses": diagnoses,
         "medications": medications,
@@ -2714,14 +2741,32 @@ def _apply_discharge_fields(summary, admission, data):
         summary.diagnoses.set(diagnoses)
     if "medications" in data:
         summary.medications.all().delete()
-        for line in data["medications"] or []:
+        orders = None
+        for index, line in enumerate(data["medications"] or []):
             drug = NationalDrugIndex.objects.filter(pk=line.get("drug")).first()
             if drug is None:
                 raise ValidationError({"medications": "A medication line names an unknown drug."})
+            order = None
+            if line.get("prescription_item"):
+                if orders is None:
+                    orders = {str(o.pk): o for o in discharge_orders(admission)}
+                order = orders.get(str(line["prescription_item"]))
+                if order is None:
+                    raise ValidationError(
+                        {
+                            f"medications.{index}.prescription_item": "That is not one of this admission's orders."
+                        }
+                    )
+            elif line.get("action") in DISCHARGE_ENDS_ORDER:
+                raise ValidationError(
+                    {
+                        f"medications.{index}.prescription_item": "Choose the ward order being stopped or changed."
+                    }
+                )
             DischargeMedicationLine.objects.create(
                 organization_id=summary.organization_id,
                 summary=summary,
-                prescription_item_id=line.get("prescription_item") or None,
+                prescription_item=order,
                 drug=drug,
                 dose=line.get("dose") or "",
                 route=line.get("route") or "",
@@ -2813,6 +2858,33 @@ def amend_discharge(summary, user):
         return draft
 
 
+def _end_discharged_orders(summary, user):
+    """Stop each ward order the signed summary stops or changes (a change goes
+    home as a new prescription), so the MAR, pharmacy and the medication list no
+    longer show it as current (audit 2026-12-19). The signing clinician's
+    decision is the order change: one status change each, reason text
+    "Stopped at discharge" (no HL7 status reason code fits; none invented).
+    An order already stopped or completed is left as it is."""
+    from . import medication_orders
+
+    for line in summary.medications.select_related("prescription_item").filter(
+        action__in=DISCHARGE_ENDS_ORDER, prescription_item__isnull=False
+    ):
+        item = PrescriptionItem.objects.select_for_update().get(pk=line.prescription_item_id)
+        if item.status not in DISCHARGE_RECONCILED_STATUSES:
+            continue
+        medication_orders._record(
+            item,
+            user,
+            "stopped",
+            reason_text=DISCHARGE_STOPPED_TEXT,
+            note=(line.note or f"Discharge summary: {line.action.lower()}.")[:255],
+        )
+
+
+DISCHARGE_STOPPED_TEXT = "Stopped at discharge"
+
+
 def sign_discharge(admission, user, data=None):
     """Sign the discharge and, for the first signed version, discharge the client:
     admission closed, bed freed, encounter closed, charge recorded and any
@@ -2890,6 +2962,7 @@ def sign_discharge(admission, user, data=None):
             from apps.ipd_ward import accommodation
 
             accommodation.close_stay(admission, discharged_at)
+            _end_discharged_orders(summary, user)
             if admission.encounter_id:
                 Encounter.objects.filter(pk=admission.encounter_id).update(
                     status="CLOSED", closed_at=discharged_at

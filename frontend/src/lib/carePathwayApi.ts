@@ -3092,6 +3092,8 @@ export interface MarEntry {
   by: string;
   prn_max_override_reason: string;
   allergy_override_reason?: string;
+  /** Why a regular dose was given sooner than the time between its rounds. */
+  early_dose_reason?: string;
 }
 export interface MedicationOrder {
   id: string;
@@ -3193,6 +3195,8 @@ export interface DoseDocumentation {
   own_supply?: boolean;
   override_reason?: string;
   allergy_override_reason?: string;
+  /** Asked for when a regular dose comes too soon after the last one. */
+  early_reason?: string;
 }
 export const getMar = (t: string, id: string) =>
   apiRequest<MarState>(`/care/clients/${id}/mar/`, { accessToken: t });
@@ -3301,6 +3305,8 @@ export interface DepotDue {
   due_on: string;
   days_overdue: number;
   controlled_drug: boolean;
+  /** A telephone / PRN order not yet confirmed: it can't be given yet. */
+  awaiting_confirmation?: boolean;
   confirmation: MedicationOrder["confirmation"];
   admitted: boolean;
   prescribed_by: string;

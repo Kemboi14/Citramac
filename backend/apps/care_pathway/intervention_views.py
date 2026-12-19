@@ -236,6 +236,7 @@ class MarAdministerView(APIView):
             own_supply=d.get("own_supply", False),
             override_reason=d.get("override_reason", ""),
             allergy_override_reason=d.get("allergy_override_reason", ""),
+            early_reason=d.get("early_reason", ""),
         )
         return Response(iv.mar_today(entry.patient))
 
@@ -268,6 +269,7 @@ class MarOrderAdministerView(APIView):
             own_supply=d.get("own_supply", False),
             override_reason=d.get("override_reason", ""),
             allergy_override_reason=d.get("allergy_override_reason", ""),
+            early_reason=d.get("early_reason", ""),
         )
         return Response(iv.mar_today(patient), status=status.HTTP_201_CREATED)
 
@@ -310,6 +312,7 @@ class DepotGivenView(APIView):
             notes=d.get("notes", ""),
             witness=d.get("witness") or "",
             allergy_override_reason=d.get("allergy_override_reason", ""),
+            early_reason=d.get("early_reason", ""),
         )
         return Response(
             {"entry": str(entry.pk), "status": entry.status, "next_due_on": iv.next_due_on(item)},

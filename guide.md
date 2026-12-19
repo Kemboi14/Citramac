@@ -3396,3 +3396,56 @@ Not changed:
 Migration `accounts 0035` is data only. Not clinical data capture; no FHIR change.
 Reversibility: cheap for the permissions (the reverse recreates them and gives them to every
 holder of the replacement). Merged roles are not split again.
+
+### 2026-12-19 (cont.) — medication orders and administration: audit fixes
+
+On the owner's request ("what else can we improve, medication and medication orders" → "fix
+all"). A read of prescribing, the MAR, depots, discharge and pharmacy found eight defects;
+each is fixed here. The missing features listed in that review (pregnancy warning, admission
+reconciliation, pharmacist verification, controlled-drug witness at dispense, balances owed,
+returns, recalls, labels) are later rounds. Interactions, maximum doses and QTc still need a
+formulary the owner chooses (VERIFY, unchanged).
+
+1. **A dose charted twice through the unscheduled route** (`interventions.check_dose_timing`,
+   called for every given dose, with the order locked):
+   - stat: once only, across the order and the orders it replaced; a further dose needs a new
+     order;
+   - depot: not again within 24 h, as the depot clinic already refused;
+   - regular: an unscheduled dose, or a round dose after an unscheduled one, given within the
+     order's shortest gap between rounds (`shortest_dose_gap`, wrapping midnight; QDS 4 h, BD
+     12 h, once daily 24 h) needs a reason (`early_reason`). The reason is kept on the dose
+     (`MedicationAdministration.early_dose_reason`, `ipd_ward 0017`) and shown on the MAR.
+     Consecutive round doses need nothing, even after a late one. PRN keeps its written maximum.
+   These are timing rules taken from the order's own schedule, not clinical dose limits.
+2. **Orders naming an ingredient could not be dispensed** (stock is held as products). The
+   pharmacist chooses a product the organisation recorded as containing only that ingredient
+   (`ProductIngredient`; a combination product is not offered). `GET
+   pharmacy/dispense/products/` lists them with stock on hand. The dispense keeps which product
+   was handed over (`DispenseRecord.dispensed_drug`, `pharmacy 0015`). Receiving an ingredient
+   code as stock is refused.
+3. **Discharge did not stop orders.** Signing the first discharge stops each ward order a STOP
+   or CHANGE line names (reason text "Stopped at discharge"; no HL7 status-reason code fits, so
+   none is invented). A line's order must be one of the admission's; STOP and CHANGE need one.
+   The form lists only orders in force (active or on hold), with the course length.
+4. **Missed doses.** Dose times with nothing charted are on the client's attention list (they
+   are not MAR rows until charted). An hourly task (`record-missed-doses`) keeps a regular dose
+   time more than 24 h past with nothing charted as a MISSED row, instead of it leaving the
+   MAR's 24 h window unrecorded. A missed dose can still be charted late.
+5. **A declined telephone / PRN order stayed active.** It is now stopped ("Declined by the
+   prescriber"), so it leaves the MAR, pharmacy and depot list; R4 exports it as `cancelled`
+   when nothing was given. An unconfirmed one exports as `draft` and is marked on the depot list.
+6. **`ipd/mar/` accepted a dose with no order**, so with no checks. It is refused. The Nursing
+   care page charts against orders with the client record's MAR panel.
+7. **Dispensing without `client_request_id`** could hand a medicine over twice on a retry. It is
+   required.
+8. **A dispense with no tariff line went unnoticed at the counter.** The pharmacist is told (the
+   dispense's `charged`), the server logs it, and finance sees it under "not charged" as before.
+   A FEFO stock change now updates the batch's `updated_at`.
+
+Also: duplicate-therapy warnings cover the client's outpatient orders in force, not only this
+admission's. They match by name, code or a shared ingredient, and skip stopped or completed
+orders.
+
+Migrations `ipd_ward 0017` and `pharmacy 0015` add one nullable / blank column each. FHIR:
+MedicationRequest.status `draft` for an unconfirmed order. Reversibility: cheap; no data is
+rewritten except declined orders, which are stopped from now on.

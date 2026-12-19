@@ -326,6 +326,9 @@ class MedicationAdministration(TenantScopedModel):
     # Why the dose was given although an allergy recorded after the order was
     # placed matches it (care_pathway.interventions.require_allergy_reason).
     allergy_override_reason = models.CharField(max_length=400, blank=True)
+    # Why a regular dose was given sooner after the last one than the time
+    # between its rounds (care_pathway.interventions.check_dose_timing).
+    early_dose_reason = models.CharField(max_length=400, blank=True)
 
     def save(self, *args, **kwargs):
         if self.patient_id is None and self.admission_id:

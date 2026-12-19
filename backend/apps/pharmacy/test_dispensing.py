@@ -2,6 +2,8 @@
 idempotent retries, movements linked to their dispense, and reversal of a
 dispense recorded in error (apps.pharmacy.dispensing)."""
 
+import uuid
+
 from django.urls import reverse
 from rest_framework.test import APITestCase
 
@@ -14,7 +16,7 @@ from .models import DispenseRecord, StockMovement
 from .tests import PharmacyFixture
 
 
-class DispensingTests(PharmacyFixture, APITestCase):
+class _DispensingBase(PharmacyFixture, APITestCase):
     def setUp(self):
         super().setUp()
         with platform_admin_context():
@@ -26,8 +28,7 @@ class DispensingTests(PharmacyFixture, APITestCase):
             "store": str(self.store.id),
             "quantity_dispensed": quantity,
         }
-        if request_id:
-            body["client_request_id"] = request_id
+        body["client_request_id"] = request_id or str(uuid.uuid4())
         return self.client.post(
             reverse("pharmacy-dispense-list"), body, format="json", **(auth or self.auth)
         )
@@ -44,6 +45,8 @@ class DispensingTests(PharmacyFixture, APITestCase):
         with platform_admin_context():
             PrescriptionItem.objects.filter(pk=self.prescription_item.pk).update(**fields)
 
+
+class DispensingTests(_DispensingBase):
     def test_only_an_active_order_is_dispensed(self):
         for status, word in (("on-hold", "on hold"), ("stopped", "stopped")):
             self.set_order(status=status)
@@ -178,3 +181,85 @@ class DispensingTests(PharmacyFixture, APITestCase):
             second.roles.add(Role.objects.get(name="Pharmacist", organization=None))
         other = {"HTTP_AUTHORIZATION": f"Bearer {issue_tokens(second)[0]}"}
         self.assertEqual(self.client.post(url, body, format="json", **other).status_code, 200)
+
+
+class IngredientOrderDispensingTests(_DispensingBase):
+    """An order naming an ingredient is filled with a product recorded as
+    containing only that ingredient (audit 2026-12-19)."""
+
+    def setUp(self):
+        super().setUp()
+        from apps.dha_interop.models import NationalDrugIndex
+
+        from .models import ProductIngredient
+
+        with platform_admin_context():
+            self.ingredient = NationalDrugIndex.objects.create(
+                code="ING-FLX", generic_name="fluoxetine", kind="INGREDIENT"
+            )
+            combo = NationalDrugIndex.objects.create(
+                code="TEST-COMBO", generic_name="Fluoxetine + olanzapine", kind="PRODUCT"
+            )
+            other = NationalDrugIndex.objects.create(
+                code="ING-OLZ", generic_name="olanzapine", kind="INGREDIENT"
+            )
+            for product, ingredient in (
+                (self.drug, self.ingredient),
+                (combo, self.ingredient),
+                (combo, other),
+            ):
+                ProductIngredient.objects.create(
+                    organization=self.org, product=product, ingredient=ingredient
+                )
+            PrescriptionItem.objects.filter(pk=self.prescription_item.pk).update(
+                drug=self.ingredient
+            )
+            self.prescription_item.refresh_from_db()
+
+    def test_the_pharmacist_is_asked_for_the_product(self):
+        response = self.dispense(2)
+        self.assertEqual(response.status_code, 400, response.data)
+        self.assertIn("product", response.data)
+        self.assertIn("Fluoxetine", str(response.data["product"]))
+        self.assertNotIn("olanzapine", str(response.data["product"]))
+        self.assertEqual(self.on_hand(), 15)
+
+    def test_the_chosen_product_is_taken_from_stock_and_recorded(self):
+        body = {
+            "prescription_item": str(self.prescription_item.id),
+            "store": str(self.store.id),
+            "quantity_dispensed": 2,
+            "client_request_id": str(uuid.uuid4()),
+            "product": self.drug.code,
+        }
+        response = self.client.post(
+            reverse("pharmacy-dispense-list"), body, format="json", **self.auth
+        )
+        self.assertEqual(response.status_code, 201, response.data)
+        self.assertEqual(response.data[0]["dispensed_drug"], self.drug.code)
+        self.assertEqual(self.on_hand(), 13)
+
+    def test_a_combination_product_is_not_a_fill(self):
+        body = {
+            "prescription_item": str(self.prescription_item.id),
+            "store": str(self.store.id),
+            "quantity_dispensed": 1,
+            "client_request_id": str(uuid.uuid4()),
+            "product": "TEST-COMBO",
+        }
+        response = self.client.post(
+            reverse("pharmacy-dispense-list"), body, format="json", **self.auth
+        )
+        self.assertEqual(response.status_code, 400)
+
+    def test_the_products_list_shows_stock_on_hand(self):
+        response = self.client.get(
+            reverse("pharmacy-dispense-products"),
+            {"prescription_item": str(self.prescription_item.id), "store": str(self.store.id)},
+            **self.auth,
+        )
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertTrue(response.data["ordered_as_ingredient"])
+        self.assertEqual(
+            [(p["id"], p["on_hand"]) for p in response.data["products"]], [(self.drug.code, 15)]
+        )

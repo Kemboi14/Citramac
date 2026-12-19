@@ -129,7 +129,16 @@ MEDICATIONREQUEST_STATUS_REASON_SYSTEM = (
 def medication_request_status(item):
     """R4 MedicationRequest.status. A stopped order nothing was given or
     dispensed against is `cancelled` ("withdrawn before any administrations
-    have occurred", hl7.fhir.r4.core 4.0.1); otherwise our status is R4's."""
+    have occurred", hl7.fhir.r4.core 4.0.1). An active telephone or PRN order
+    not yet confirmed is `draft` ("not yet actionable"): it can't be given or
+    dispensed until it is (care_pathway.interventions.require_confirmed).
+    Otherwise our status is R4's."""
+    if (
+        item.status == "active"
+        and getattr(item, "order_type", "PRESCRIPTION") != "PRESCRIPTION"
+        and not getattr(item, "cosigned_at", None)
+    ):
+        return "draft"
     if item.status != "stopped":
         return item.status
     from apps.ipd_ward.models import MedicationAdministration
