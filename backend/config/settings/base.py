@@ -434,6 +434,11 @@ CELERY_BEAT_SCHEDULE = {
         "task": "apps.care_pathway.tasks.complete_finished_courses",
         "schedule": crontab(minute="*/15"),
     },
+    # Regular dose times past 24 h with nothing charted are kept as MISSED.
+    "record-missed-doses": {
+        "task": "apps.care_pathway.tasks.record_missed_doses",
+        "schedule": crontab(minute=20),
+    },
 }
 
 # How far ahead of an appointment its one reminder email goes out.

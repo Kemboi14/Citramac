@@ -21,6 +21,7 @@ Medication and lab orders that wait for payment, and how they are released
   without anyone seeing it.
 """
 
+import logging
 from datetime import timedelta
 
 from django.db import IntegrityError, transaction
@@ -31,6 +32,8 @@ from apps.accounts.access import has_permission
 
 from .gate import billing_events, order_clearance, payer_clearance
 from .models import PaymentOverride
+
+logger = logging.getLogger(__name__)
 
 AWAITING_DAYS = 30
 KINDS = ("medication", "lab", "dispense")
@@ -348,6 +351,15 @@ def charge_dispense(user, prescription_item, records, clearance):
         return []
     service = tariff_line_for("medication", prescription_item)
     if service is None:
+        # Handed over with nothing to charge it to: listed for finance under
+        # "not charged" (not_charged), and the pharmacist sees it on the
+        # dispense (DispenseRecordSerializer.charged). Logged, so a missing
+        # tariff line shows in the logs too (audit 2026-12-19).
+        logger.warning(
+            "Dispense not charged: no tariff line for drug %s (order %s)",
+            prescription_item.drug_id,
+            prescription_item.pk,
+        )
         return []
     return [
         _create_charge(user, patient, service, record.quantity_dispensed, dispense_record=record)

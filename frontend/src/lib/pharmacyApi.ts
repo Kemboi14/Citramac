@@ -438,6 +438,10 @@ export interface DispenseRecord {
   batch_number: string | null;
   reversed_at: string | null;
   reversal_reason: string;
+  /** False when nothing on the bill covers this dispense (no tariff line). */
+  charged?: boolean;
+  /** The product handed over for an order naming an ingredient. */
+  dispensed_drug_name?: string;
 }
 
 /** One press of Dispense. `requestId` is generated once per press, so a retry
@@ -449,6 +453,7 @@ export function dispenseMedication(
   quantity: number,
   requestId: string,
   allergyOverrideReason = "",
+  product = "",
 ) {
   return apiRequest<DispenseRecord[]>("/pharmacy/dispense/", {
     method: "POST",
@@ -458,9 +463,32 @@ export function dispenseMedication(
       quantity_dispensed: quantity,
       client_request_id: requestId,
       allergy_override_reason: allergyOverrideReason,
+      ...(product ? { product } : {}),
     },
     accessToken,
   });
+}
+
+export interface DispenseProduct {
+  id: string;
+  name: string;
+  kind: string;
+  /** In-date units in the store asked about (null without a store). */
+  on_hand: number | null;
+}
+
+/** What may be handed over against an order: the ordered medicine, or — for an
+ * order naming an ingredient — the products recorded as containing only it. */
+export function listDispenseProducts(
+  accessToken: string,
+  prescriptionItemId: string,
+  storeId: string,
+) {
+  const query = new URLSearchParams({ prescription_item: prescriptionItemId, store: storeId });
+  return apiRequest<{ ordered_as_ingredient: boolean; products: DispenseProduct[] }>(
+    `/pharmacy/dispense/products/?${query}`,
+    { accessToken },
+  );
 }
 
 export function listOrderDispenses(accessToken: string, prescriptionItemId: string) {

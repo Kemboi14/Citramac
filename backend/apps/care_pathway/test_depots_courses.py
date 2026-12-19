@@ -248,7 +248,8 @@ class StructuredDoseTests(OrderTestCase):
         self.assertEqual(row["dose"], "2.5 milligram")
         self.assertEqual((str(row["dose_value"]), row["dose_unit"]), ("2.500", "mg"))
         # Text alone still works (units outside the set: capsules, drops, puffs).
-        self.assertEqual(self.order(dose="2 capsules")["dose_unit"], "")
+        # A second order of the same medicine is a duplicate warning to acknowledge.
+        self.assertEqual(self.order(dose="2 capsules", acknowledged_warnings=True)["dose_unit"], "")
 
     def test_the_unit_and_amount_are_checked(self):
         for body in (

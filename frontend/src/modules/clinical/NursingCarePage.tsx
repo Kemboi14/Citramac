@@ -1,3 +1,4 @@
+import { MarModule } from "../care/record/modules/MarModule";
 import { AutoResizeTextarea } from "../care/shared/AutoResizeTextarea";
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
@@ -11,7 +12,6 @@ import {
   listMarEntries,
   listNursingNotes,
   requestPsychiatricReview,
-  scheduleMarEntry,
   type Admission,
   type MarStatus,
   type MedicationAdministration,
@@ -87,7 +87,6 @@ export function NursingCarePage() {
     };
   }, [accessToken, selected]);
 
-  const [scheduledTime, setScheduledTime] = useState("");
   const [tab, setTab] = useState<"today" | "medicines" | "notes" | "plan">("today");
   const [shift, setShift] = useState<"DAY" | "NIGHT">("DAY");
   const [noteText, setNoteText] = useState("");
@@ -178,24 +177,6 @@ export function NursingCarePage() {
       </p>
     );
   }
-
-  const schedule = async () => {
-    if (!accessToken || !scheduledTime) return;
-    setBusy(true);
-    setError(null);
-    try {
-      await scheduleMarEntry(accessToken, {
-        admission: admission.id,
-        scheduled_time: new Date(scheduledTime).toISOString(),
-      });
-      setScheduledTime("");
-      refresh();
-    } catch {
-      setError("Couldn't schedule the MAR entry.");
-    } finally {
-      setBusy(false);
-    }
-  };
 
   const administer = async (entryId: string, status: MarStatus) => {
     if (!accessToken || recordingEntryId) return;
@@ -311,24 +292,11 @@ export function NursingCarePage() {
             <h2 className="mb-4 font-display text-base font-semibold text-ink-900">
               Medication Administration Record
             </h2>
-            <div className="mb-4 flex flex-wrap items-end gap-3">
-              <label className={LABEL_CLASS}>
-                Schedule time
-                <input
-                  type="datetime-local"
-                  className={FIELD_CLASS}
-                  value={scheduledTime}
-                  onChange={(e) => setScheduledTime(e.target.value)}
-                />
-              </label>
-              <button
-                type="button"
-                disabled={busy || !scheduledTime}
-                className={BUTTON_CLASS}
-                onClick={schedule}
-              >
-                Schedule
-              </button>
+            {/* Doses are charted against an order, with its checks (status,
+                confirmation, allergy, timing, PRN maximum, witness); a MAR row
+                with no order is refused (audit 2026-12-19). */}
+            <div className="mb-4">
+              <MarModule patientId={selected.patientId} />
             </div>
             {marCount > 0 && (
               <div className="flex justify-end">

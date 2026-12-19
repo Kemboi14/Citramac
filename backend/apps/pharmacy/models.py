@@ -416,6 +416,14 @@ class DispenseRecord(TenantScopedModel):
     # Why it was dispensed although an allergy recorded after the order was
     # placed matches it (care_pathway.interventions.require_allergy_reason).
     allergy_override_reason = models.CharField(max_length=400, blank=True)
+    # The product handed over when the order names an ingredient (Kenya Core
+    # ingredient code): stock is held as products, so the pharmacist chooses a
+    # product the organisation recorded as containing only that ingredient
+    # (ProductIngredient). Empty when the ordered medicine itself was handed
+    # over. R4 MedicationDispense.medication[x] (audit 2026-12-19).
+    dispensed_drug = models.ForeignKey(
+        NationalDrugIndex, on_delete=models.PROTECT, null=True, blank=True, related_name="+"
+    )
 
     def __str__(self):
         return f"Dispensed {self.quantity_dispensed} of {self.prescription_item}"

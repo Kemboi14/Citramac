@@ -6,9 +6,13 @@ Handing a medicine over against an order, and reversing one recorded in error.
 - When the prescriber gave a quantity to dispense (R4
   dispenseRequest.quantity), the total handed over, reversals excluded, never
   exceeds it.
-- One press of Dispense carries a `client_request_id`. A retry with the same id
+- One press of Dispense carries a `client_request_id`, required (audit
+  2026-12-19). A retry with the same id
   returns what was recorded the first time and takes no more stock (guide.md §4
   "fail safely": idempotent writes via a stable identifier).
+- An order naming an ingredient is filled with a product the organisation
+  recorded as containing only that ingredient, chosen by the pharmacist
+  (products_for); the record keeps which (dispensed_drug). Audit 2026-12-19.
 - Every batch taken is a DISPENSE StockMovement linked to its DispenseRecord.
 - A dispense recorded in error, before the medicine left the pharmacy, is
   reversed with a reason by pharmacy staff: the units go back to the same batch
@@ -44,6 +48,53 @@ def _require_dispenser(user):
         raise PermissionDenied("You don't have permission to dispense medication.")
 
 
+def products_for(item):
+    """The medicines that may be handed over against an order: the ordered one,
+    or — for an order naming an ingredient — the products this organisation
+    recorded as containing that ingredient and nothing else (ProductIngredient;
+    a combination product is not a fill for a single-ingredient order)."""
+    from apps.dha_interop.models import NationalDrugIndex
+
+    from .models import ProductIngredient
+
+    drug = item.drug
+    if drug.kind != NationalDrugIndex.KIND_INGREDIENT:
+        return [drug]
+    links = ProductIngredient.all_objects.filter(
+        organization_id=item.organization_id, removed_at__isnull=True
+    )
+    containing = set(links.filter(ingredient=drug).values_list("product_id", flat=True))
+    with_others = set(
+        links.filter(product_id__in=containing)
+        .exclude(ingredient=drug)
+        .values_list("product_id", flat=True)
+    )
+    return list(
+        NationalDrugIndex.objects.filter(pk__in=containing - with_others).order_by(
+            "generic_name", "strength"
+        )
+    )
+
+
+def _product(item, product_id):
+    """The medicine to take from stock for this order (products_for)."""
+    choices = products_for(item)
+    if choices == [item.drug] and not product_id:
+        return item.drug
+    chosen = next((d for d in choices if str(d.pk) == str(product_id or "")), None)
+    if chosen is None:
+        if not choices:
+            message = (
+                f"{item.drug} is ordered as an ingredient and no product is recorded as "
+                "containing it alone. Link the product to its ingredient under Pharmacy → "
+                "Ingredients first."
+            )
+        else:
+            message = "Choose the product to hand over: " + ", ".join(str(d) for d in choices)
+        raise ValidationError({"product": message})
+    return chosen
+
+
 def previous(client_request_id):
     if not client_request_id:
         return []
@@ -61,9 +112,12 @@ def dispense(
     client_request_id="",
     clearance=None,
     allergy_override_reason="",
+    product=None,
 ):
     """Take `quantity` units FEFO from `store` against the order. Returns the
-    DispenseRecords (one per batch). Raises InsufficientStock, ValidationError."""
+    DispenseRecords (one per batch). Raises InsufficientStock, ValidationError.
+    `product`: for an order naming an ingredient, the product handed over
+    (products_for)."""
     from apps.care_pathway.medication_orders import dispensed_quantity, require_active
 
     _require_dispenser(user)
@@ -83,6 +137,8 @@ def dispense(
     # A telephone / PRN order the prescriber has not confirmed (or declined)
     # is not dispensed, as it is not given (2026-11-13).
     require_confirmed(item)
+    if not client_request_id:
+        raise ValidationError({"client_request_id": "Required."})
     allergy_reason = ""
     if require_allergy_reason(item, allergy_override_reason):
         allergy_reason = allergy_override_reason.strip()[:400]
@@ -99,10 +155,11 @@ def dispense(
                     )
                 }
             )
+    drug = _product(item, product)
     movements = []
     consumed = dispense_fefo(
         store=store,
-        drug=item.drug,
+        drug=drug,
         quantity=quantity,
         user=user,
         organization=user.organization,
@@ -118,6 +175,7 @@ def dispense(
             dispensed_by=user,
             client_request_id=client_request_id,
             allergy_override_reason=allergy_reason,
+            dispensed_drug=drug if drug.pk != item.drug_id else None,
         )
         movement.dispense_record = record
         movement.save(update_fields=["dispense_record", "updated_at"])

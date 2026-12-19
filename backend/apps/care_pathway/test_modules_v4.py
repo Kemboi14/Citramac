@@ -136,6 +136,35 @@ class PrescribingOrderTests(ModulesTestCase):
         self.assertEqual(response.status_code, 400)
         self.assertIn("Prescribing locked", str(response.data))
 
+    # ── audit 2026-12-19: duplicate orders beyond this admission, by ingredient ──
+    def test_an_outpatient_order_in_force_is_a_duplicate_until_stopped(self):
+        placed = self.order()
+        self.assertEqual(placed.status_code, 201, placed.data)
+        with platform_admin_context():
+            patient = self.patient()
+            warnings = iv.duplicate_orders(patient, "testamine", self.drug)
+            self.assertEqual(len(warnings), 1)
+            self.assertIn("outpatient order", warnings[0])
+            PrescriptionItem.objects.filter(drug=self.drug).update(status="stopped")
+            self.assertEqual(iv.duplicate_orders(patient, "testamine", self.drug), [])
+
+    def test_a_shared_ingredient_is_a_duplicate(self):
+        from apps.pharmacy.models import ProductIngredient
+
+        self.assertEqual(self.order().status_code, 201)
+        with platform_admin_context():
+            ingredient = NationalDrugIndex.objects.create(
+                code="ING-TST", generic_name="testamine base", kind="INGREDIENT"
+            )
+            ProductIngredient.objects.create(
+                organization=self.org, product=self.drug, ingredient=ingredient
+            )
+            warnings = iv.duplicate_orders(
+                self.patient(), "testamine base", ingredient, {"ING-TST"}
+            )
+        self.assertEqual(len(warnings), 1)
+        self.assertIn("same ingredient", warnings[0])
+
     def test_a_double_click_places_the_order_once(self):
         first = self.order(client_request_id="req-dbl-1")
         self.assertEqual(first.status_code, 201, first.data)
@@ -309,7 +338,8 @@ class PrescribingOrderTests(ModulesTestCase):
 
     def test_signing_the_request_in_the_inbox_confirms_and_declining_stops_the_order(self):
         first = self.phone_order(self.auth).data["orders"][0]["id"]
-        second = self.phone_order(self.auth).data["orders"][0]["id"]
+        # The second is a duplicate of the first: its warning is acknowledged.
+        second = self.phone_order(self.auth, acknowledged_warnings=True).data["orders"][0]["id"]
         with platform_admin_context():
             # Two identical orders are two requests, one per order.
             requests = {
@@ -338,6 +368,15 @@ class PrescribingOrderTests(ModulesTestCase):
             orders[second]["confirmation"],
             {"state": "DECLINED", "reason": "Dose too high for this client"},
         )
+        # Declined is stopped (audit 2026-12-19): off the MAR, pharmacy and FHIR.
+        self.assertEqual(orders[second]["status"], "stopped")
+        self.assertEqual(orders[first]["status"], "active")
+        with platform_admin_context():
+            from apps.dha_interop.fhir_mapper import medication_request_status
+
+            self.assertEqual(
+                medication_request_status(PrescriptionItem.objects.get(pk=second)), "cancelled"
+            )
         refused = self.confirm(self.psych_auth, second)
         self.assertEqual(refused.status_code, 400)
         self.assertIn("declined", str(refused.data))
@@ -479,6 +518,96 @@ class MarOrderTests(ModulesTestCase):
         self.assertEqual(row["order"], str(self.prn.pk))
         self.assertTrue(row["given_by"])
 
+    # ── audit 2026-12-19: doses charted twice through the unscheduled route ──
+    def _item(self, **over):
+        with platform_admin_context():
+            return PrescriptionItem.objects.create(
+                organization=self.org,
+                prescription=self.regular.prescription,
+                drug=self.regular.drug,
+                dose="2 mg",
+                route="IM",
+                **over,
+            )
+
+    def test_a_stat_dose_is_given_once(self):
+        stat = self._item(frequency="Stat (once)")
+        self.assertEqual(self.give(stat).status_code, 201)
+        again = self.give(stat)
+        self.assertEqual(again.status_code, 400)
+        self.assertIn("new order", str(again.data))
+
+    def test_a_depot_is_not_given_twice_within_24_hours(self):
+        depot = self._item(frequency="Every 4 weeks", first_due_on=timezone.localdate())
+        self.assertEqual(self.give(depot).status_code, 201)
+        again = self.give(depot)
+        self.assertEqual(again.status_code, 400)
+        self.assertIn("already given", str(again.data))
+
+    def test_an_early_regular_dose_needs_a_reason(self):
+        self.assertEqual(self.give(self.regular).status_code, 201)
+        early = self.give(self.regular)
+        self.assertEqual(early.status_code, 400)
+        self.assertIn("early_reason", early.data)
+        given = self.give(self.regular, early_reason="Vomited the last dose; prescriber agreed")
+        self.assertEqual(given.status_code, 201, given.data)
+        self.assertTrue(any(e["early_dose_reason"] for e in given.data["entries"]))
+
+    def test_a_round_dose_after_an_unscheduled_one_needs_a_reason(self):
+        with platform_admin_context():
+            MedicationAdministration.objects.create(
+                organization=self.org,
+                admission=self.admission,
+                prescription_item=self.regular,
+                scheduled_time=timezone.now() - timedelta(minutes=30, seconds=13),
+                administered_at=timezone.now() - timedelta(minutes=30),
+                status="ADMINISTERED",
+            )
+        slot = self.order_row(self.get("care-mar").data, self.regular)["slots"]
+        due = [s for s in slot if s["state"] != "given"][0]["time"]
+        blocked = self.give(self.regular, slot=due.isoformat())
+        self.assertEqual(blocked.status_code, 400)
+        self.assertIn("early_reason", blocked.data)
+
+    def test_consecutive_round_doses_need_no_reason(self):
+        row = self.order_row(self.get("care-mar").data, self.regular)
+        times = [s["time"] for s in row["slots"]][:2]
+        for t in times:
+            done = self.give(self.regular, slot=t.isoformat())
+            self.assertEqual(done.status_code, 201, done.data)
+
+    def test_the_shortest_gap_wraps_midnight(self):
+        self.assertEqual(iv.shortest_dose_gap(self.regular), timedelta(hours=4))  # QDS 18→22
+        self.assertEqual(iv.shortest_dose_gap(self._item(frequency="BD")), timedelta(hours=12))
+        self.assertEqual(
+            iv.shortest_dose_gap(self._item(frequency="Once daily")), timedelta(hours=24)
+        )
+        self.assertIsNone(iv.shortest_dose_gap(self.prn))
+
+    def test_an_uncharted_due_dose_is_on_the_attention_list(self):
+        from . import attention
+
+        # Placed two days ago and never charted: the last 24 h of QDS times
+        # include some already past.
+        with platform_admin_context():
+            items = attention.patient_items(Patient.objects.get(pk=self.pid))
+        keys = {i["key"] for i in items}
+        self.assertTrue(any(k.startswith(f"mar:slot:{self.regular.pk}:") for k in keys), keys)
+
+    def test_a_dose_time_past_24_hours_with_nothing_charted_is_kept_as_missed(self):
+        with platform_admin_context():
+            written = iv.record_missed_doses()
+            missed = MedicationAdministration.objects.filter(
+                prescription_item=self.regular, status="MISSED"
+            )
+            self.assertEqual(written, missed.count())
+            self.assertTrue(missed.exists())  # placed two days ago: yesterday's QDS times
+            self.assertTrue(all(m.notes == iv.MISSED_NOTE for m in missed))
+            self.assertFalse(
+                MedicationAdministration.objects.filter(prescription_item=self.prn).exists()
+            )
+            self.assertEqual(iv.record_missed_doses(), 0)  # nothing written twice
+
     def test_an_order_for_another_client_is_not_found(self):
         other = self.other_client()
         response = self.client.post(
@@ -519,6 +648,16 @@ class MarOrderTests(ModulesTestCase):
         slots = iv.open_slot_times(self.regular, now=late_tonight)
         self.assertTrue(slots)
         self.assertTrue(all(t >= placed for t in slots))
+
+    def test_the_legacy_mar_route_refuses_a_dose_with_no_order(self):
+        made = self.client.post(
+            reverse("ipd-mar-list"),
+            {"admission": str(self.admission.pk), "scheduled_time": timezone.now().isoformat()},
+            format="json",
+            **self.auth,
+        )
+        self.assertEqual(made.status_code, 400)
+        self.assertIn("prescription_item", made.data)
 
     def test_the_legacy_mar_route_cannot_skip_the_witness_or_prn_checks(self):
         made = self.client.post(

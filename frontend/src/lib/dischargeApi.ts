@@ -56,6 +56,8 @@ export interface DischargeContextMedication {
   route: string;
   frequency: string;
   duration: string;
+  /** active or on-hold: only orders still in force are listed. */
+  status?: string;
   last_mar_status: string;
 }
 
