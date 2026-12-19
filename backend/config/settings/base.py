@@ -653,7 +653,8 @@ SECLUSION_MAX_MINUTES = env.int("SECLUSION_MAX_MINUTES", default=480)
 # policy — unset flags none.
 MEASURE_REPEAT_DAYS = None
 
-# Statutory forms offered in the record: [{"key", "title", "signer_roles": [...]}].
+# Statutory forms offered in the record: [{"key", "title", "signer_permissions": [...],
+# "signer_roles": [...]}] — prefer permission codenames; role names survive a rename.
 # VERIFY: form numbers, titles and who may sign come from the regulator — unset
 # offers no forms.
 LEGAL_FORM_CATALOGUE = []

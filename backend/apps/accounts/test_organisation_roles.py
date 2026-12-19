@@ -295,3 +295,167 @@ class OrganisationOwnedRolesTests(APITestCase):
                 **self.auth(self.super_token),
             )
             self.assertEqual(response.status_code, expected, role.name)
+
+
+class _RolesFixture(APITestCase):
+    def setUp(self):
+        cache.clear()
+        self.addCleanup(clear_tenant_context)
+        with platform_admin_context():
+            self.org = Organization.objects.create(name="Amani", slug="amani-dup-roles")
+            self.branch = Branch.objects.create(
+                organization=self.org, name="Main", facility_level="L4"
+            )
+            self.own = lambda key: Role.objects.get(organization=self.org, system_key=key)
+
+    def _legacy_copy(self, key, standard_key, permissions=None):
+        definition = Role.objects.get(organization__isnull=True, system_key=key)
+        legacy = Role.objects.create(
+            organization=self.org,
+            name=definition.name,
+            scope=Role.SCOPE_ORG_TEMPLATE,
+            system_key=key,
+        )
+        legacy.permissions.set(
+            permissions if permissions is not None else self.own(standard_key).permissions.all()
+        )
+        return legacy
+
+    def _run_migration(self):
+        import importlib
+
+        from django.apps import apps
+        from django.db import connection
+
+        module = importlib.import_module(
+            "apps.accounts.migrations.0035_fold_duplicate_permissions_and_roles"
+        )
+        module.forwards(apps, type("Editor", (), {"connection": connection})())
+
+
+class DuplicateRolesAndNamesTests(_RolesFixture):
+    """2026-12-19: duplicate roles merged, folded permissions, and configured role
+    names that survive a rename (apps.accounts.access.role_names)."""
+
+    def test_a_duplicate_role_with_the_same_permissions_is_merged_and_retired(self):
+        with platform_admin_context():
+            therapist = self._legacy_copy("therapist", "clinical_psychologist")
+            user = User.objects.create_user(
+                email="t@amani-dup.test", organization=self.org, is_active=True
+            )
+            set_assignments(user, [(therapist, self.branch)])
+            self._run_migration()
+            therapist.refresh_from_db()
+            user.refresh_from_db()
+            standard = self.own("clinical_psychologist")
+            self.assertFalse(therapist.is_active)
+            self.assertEqual(list(user.roles.all()), [standard])
+            self.assertEqual(
+                [(a.role_id, a.branch_id) for a in user.role_assignments.all()],
+                [(standard.id, self.branch.id)],
+            )
+
+    def test_a_duplicate_role_an_org_admin_made_different_is_left_alone(self):
+        with platform_admin_context():
+            clerk = self._legacy_copy(
+                "billing_clerk",
+                "cashier",
+                permissions=Permission.objects.filter(codename="records.registration"),
+            )
+            user = User.objects.create_user(
+                email="c@amani-dup.test", organization=self.org, is_active=True
+            )
+            set_assignments(user, [(clerk, None)])
+            self._run_migration()
+            clerk.refresh_from_db()
+            self.assertTrue(clerk.is_active)
+            self.assertEqual(list(user.roles.all()), [clerk])
+
+    def test_a_renamed_role_still_answers_to_its_standard_and_merged_names(self):
+        from .access import role_names, roles_named
+
+        with platform_admin_context():
+            psychiatrist = self.own("psychiatrist")
+            psychiatrist.name = "Consultant"
+            psychiatrist.save(update_fields=["name"])
+            psychologist = self.own("clinical_psychologist")
+            self.assertEqual(role_names([psychiatrist]), {"consultant", "psychiatrist"})
+            self.assertIn("therapist", role_names([psychologist]))
+        self.assertEqual(roles_named(self.org.id, ["Psychiatrist"]), [psychiatrist])
+        self.assertEqual(roles_named(self.org.id, ["consultant"]), [psychiatrist])
+        self.assertEqual(roles_named(self.org.id, ["Therapist"]), [psychologist])
+        self.assertEqual(roles_named(self.org.id, [""]), [])
+
+    def test_every_catalogue_text_fits_its_column(self):
+        from .catalogue import PERMISSIONS
+
+        label_max = Permission._meta.get_field("label").max_length
+        description_max = Permission._meta.get_field("description").max_length
+        for codename, _, label, description, _, _ in PERMISSIONS:
+            self.assertLessEqual(len(label), label_max, codename)
+            self.assertLessEqual(len(description), description_max, codename)
+
+    def test_folded_permissions_come_with_their_replacement(self):
+        from apps.client_registry.identity import may_merge
+
+        with platform_admin_context():
+            user = User.objects.create_user(
+                email="f@amani-dup.test", organization=self.org, is_active=True
+            )
+            set_assignments(user, [(self.own("front_desk"), None)])
+            self.assertFalse(
+                Permission.objects.filter(
+                    codename__in=["records.identity.merge", "documents.financial"]
+                ).exists()
+            )
+            self.assertTrue(may_merge(user))
+            label = Permission.objects.get(codename="clinical.admitting_officer").label
+        self.assertEqual(label, "Decide admissions as the admitting officer")
+        from apps.documents.catalogue import group_permission
+
+        self.assertEqual(group_permission("BILLING"), "finance.manage")
+
+
+class LegalFormSignersAndTeamsTests(_RolesFixture):
+    """Who may sign a statutory form and who sees a team's task, by permission or
+    by a role name that survives the Org Admin renaming the role."""
+
+    def _psychiatrist(self, rename=None):
+        with platform_admin_context():
+            role = self.own("psychiatrist")
+            if rename:
+                role.name = rename
+                role.save(update_fields=["name"])
+            user = User.objects.create_user(
+                email=f"p{rename or ''}@amani-dup.test".replace(" ", ""),
+                organization=self.org,
+                is_active=True,
+            )
+            set_assignments(user, [(role, None)])
+        return user
+
+    def test_a_signer_role_matches_after_the_role_is_renamed(self):
+        from apps.care_pathway.legal_forms import _may_sign
+
+        user = self._psychiatrist(rename="Consultant")
+        self.assertTrue(_may_sign(user, {"signer_roles": ["Psychiatrist"]}))
+        self.assertFalse(_may_sign(user, {"signer_roles": ["Nurse"]}))
+
+    def test_a_signer_permission_is_enough(self):
+        from apps.care_pathway.legal_forms import _may_sign
+
+        user = self._psychiatrist()
+        self.assertTrue(_may_sign(user, {"signer_permissions": ["clinical.cosign"]}))
+        self.assertFalse(_may_sign(user, {"signer_permissions": ["pharmacy.dispense"]}))
+
+    def test_psychiatry_team_tasks_reach_psychiatrists_whatever_the_role_is_called(self):
+        from apps.care_pathway.psychiatric_review import OWNER
+        from apps.care_pathway.task_teams import team_roles, user_teams
+
+        user = self._psychiatrist(rename="Consultant")
+        teams = user_teams(user)
+        self.assertIn(OWNER.lower(), teams)
+        self.assertIn("psychiatrist", teams)
+        with platform_admin_context():
+            self.assertEqual(team_roles(self.org.id, OWNER), [self.own("psychiatrist")])
+            self.assertEqual(team_roles(self.org.id, "Psychiatrist"), [self.own("psychiatrist")])

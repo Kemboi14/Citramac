@@ -109,6 +109,7 @@ export function RolesWorkspace({
   }, [roles, query]);
 
   const selected = roles.find((r) => r.id === selectedId) ?? null;
+  const twins = selected && mode === "organisation" ? samePermissions(selected, roles) : [];
 
   const replaceRole = (updated: Role) =>
     applyRoles(roles.map((r) => (r.id === updated.id ? updated : r)));
@@ -205,8 +206,10 @@ export function RolesWorkspace({
           permissions={permissions}
           holderWord={holderWord}
           mode={mode}
+          twins={twins}
           onSaved={replaceRole}
           onCopy={() => setCreating({ copyFrom: selected.id })}
+          onSelect={setSelectedId}
         />
       ) : (
         <section className="flex min-h-64 flex-col items-center justify-center rounded-lg border border-surface-border bg-surface-card p-6 text-center shadow-sm">
@@ -233,20 +236,42 @@ export function RolesWorkspace({
   );
 }
 
+/**
+ * Other active, editable roles that carry exactly this role's permissions. Two
+ * roles with the same access are either two jobs that happen to start alike
+ * (Clinical Officer and Doctor) or a duplicate that should be one role.
+ */
+function samePermissions(role: Role, roles: Role[]): Role[] {
+  if (role.is_locked || !role.is_active || role.permissions.length === 0) return [];
+  const mine = new Set(role.permissions);
+  return roles.filter(
+    (other) =>
+      other.id !== role.id &&
+      !other.is_locked &&
+      other.is_active &&
+      other.permissions.length === mine.size &&
+      other.permissions.every((id) => mine.has(id)),
+  );
+}
+
 function RoleDetail({
   role,
   permissions,
   holderWord,
   mode,
+  twins,
   onSaved,
   onCopy,
+  onSelect,
 }: {
   role: Role;
   permissions: Permission[];
   holderWord: string;
   mode: RolesWorkspaceMode;
+  twins: Role[];
   onSaved: (role: Role) => void;
   onCopy: () => void;
+  onSelect: (id: number) => void;
 }) {
   const { accessToken } = useAuth();
   const [name, setName] = useState(role.name);
@@ -383,6 +408,29 @@ function RoleDetail({
         {!role.is_active && (
           <Callout tone="warning" label={null} className="mb-4">
             Nobody can be given this role. Reactivate it to use it again.
+          </Callout>
+        )}
+        {twins.length > 0 && (
+          <Callout tone="info" label="Same permissions" className="mb-4">
+            <span>
+              {role.name} allows exactly what{" "}
+              {twins.map((twin, index) => (
+                <span key={twin.id}>
+                  {index > 0 && (index === twins.length - 1 ? " and " : ", ")}
+                  <button
+                    type="button"
+                    className="font-semibold text-brand-green hover:underline"
+                    onClick={() => onSelect(twin.id)}
+                  >
+                    {twin.name}
+                  </button>
+                </span>
+              ))}{" "}
+              {twins.length === 1 ? "allows" : "allow"}. That is fine for different jobs that start
+              alike, such as Clinical Officer and Doctor. If they are the same job, give the{" "}
+              {holderWord}s one of them in Staff &amp; MHP Team and retire the other, so access is
+              changed in one place.
+            </span>
           </Callout>
         )}
         {mode === "platform" && !locked && (

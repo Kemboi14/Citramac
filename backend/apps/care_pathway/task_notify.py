@@ -26,7 +26,9 @@ def recipients(te, *, assignee_id=None, team=""):
         return []
     branch_id = str(te.episode.branch_id) if te.episode_id and te.episode.branch_id else None
     out = []
-    for user in staff.filter(roles__name=team):
+    from .task_teams import team_roles
+
+    for user in staff.filter(roles__in=team_roles(te.organization_id, team)).distinct():
         visible = visible_branch_ids(user)
         if visible is None or branch_id is None or branch_id in visible:
             out.append(user)

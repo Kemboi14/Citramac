@@ -119,7 +119,7 @@ PERMISSIONS = [
     (
         "clinical.admitting_officer",
         "legal",
-        "Admitting officer",
+        "Decide admissions as the admitting officer",
         "Record the official-use admission decision on statutory admission forms "
         "(involuntary and other legal admissions).",
         SCOPE_ORG,
@@ -166,8 +166,9 @@ PERMISSIONS = [
         "finance",
         "Manage billing, claims & payments",
         "Create and change invoices, record payments, request pre-authorisation and "
-        "create or submit SHA and other payer claims. Everyone else in the facility "
-        "sees a client's billing read-only.",
+        "create or submit SHA and other payer claims, and prepare, approve, sign and "
+        "release the invoice / pro-forma / statement of services document. Everyone else "
+        "in the facility sees a client's billing read-only.",
         SCOPE_ORG,
         ["Billing Clerk", "Cashier/Billing Clerk"],
     ),
@@ -221,22 +222,11 @@ PERMISSIONS = [
         "records",
         "Register and find clients",
         "Open the Client Registry and registration: find a client, register a new one, "
-        "edit their registration details, book appointments and bring a client registered "
-        "at another branch into this one. Opening the client record itself needs "
-        "Record clinical care. Without this or another module's permission, a person "
-        "sees only the modules their role opens (a Pharmacist, the pharmacy).",
-        SCOPE_ORG,
-        ["Front Desk", "Records Officer"] + CLINICAL_STAFF,
-    ),
-    (
-        "records.identity.merge",
-        "records",
-        "Merge a temporary record into an identified client",
-        "When an unidentified or unknown client is identified as someone already "
-        "registered, merge the temporary record into theirs so the person keeps one "
-        "history. Everything recorded under the temporary number moves to the client, "
-        "the reason is recorded, and an Org Admin can reverse it. Org Admin can always "
-        "merge.",
+        "edit their registration details, book appointments, bring in a client registered "
+        "at another branch, and merge a temporary record into the identified client's "
+        "(reason recorded; an Org Admin can reverse it). Opening the client record needs "
+        "Record clinical care. Without this or another module's permission, a person sees "
+        "only the modules their role opens.",
         SCOPE_ORG,
         ["Front Desk", "Records Officer"] + CLINICAL_STAFF,
     ),
@@ -325,15 +315,6 @@ PERMISSIONS = [
         "a document.",
         SCOPE_ORG,
         ["Front Desk", "Records Officer"],
-    ),
-    (
-        "documents.financial",
-        "documents",
-        "Authorise financial documents",
-        "Prepare, approve, sign and release the invoice / pro-forma / statement of "
-        "services document.",
-        SCOPE_ORG,
-        ["Billing Clerk", "Cashier/Billing Clerk"],
     ),
 ]
 
@@ -630,5 +611,21 @@ DOCUMENT_GROUP_PERMISSIONS = {
     "NURSING": "documents.nursing",
     "RELEASE_OFFICERS": "documents.release",
     "ADMIN_STAFF": "documents.administrative",
-    "BILLING": "documents.financial",
+    "BILLING": "finance.manage",
+}
+
+# Permissions folded into another on 2026-12-19 (guide.md): the ability now
+# comes with the permission it was always given alongside. Kept so a stored
+# reference to an old codename can be read as its replacement.
+FOLDED_PERMISSIONS = {
+    "records.identity.merge": "records.registration",
+    "documents.financial": "finance.manage",
+}
+
+# Legacy duplicate roles and the standard role each was merged into on
+# 2026-12-19 (accounts 0035): same permissions, one role. A configured role
+# name (legal-form signers, task teams) naming the old role still matches.
+MERGED_ROLES = {
+    "therapist": "clinical_psychologist",
+    "billing_clerk": "cashier",
 }
