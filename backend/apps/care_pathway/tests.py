@@ -11,7 +11,7 @@ from rest_framework.test import APITestCase
 
 from apps.accounts.models import Role, User
 from apps.accounts.tokens import issue_tokens
-from apps.client_registry.models import AllergyRecord, EmergencyContact, Patient
+from apps.client_registry.models import AllergyRecord, Attachment, EmergencyContact, Patient
 from apps.dha_interop.fhir_validation.validator import validate_bundle
 from apps.ipd_ward.models import Bed, Ward
 from apps.tenancy.context import clear_tenant_context, platform_admin_context
@@ -223,6 +223,160 @@ def v5_answers(answers):
 
 
 class RegistrationTests(CarePathwayApiTestCase):
+    def test_local_registration_requires_town_and_county_and_emits_structured_address(self):
+        residential = {
+            "purpose": "RESIDENTIAL",
+            "format": "LOCAL",
+            "city": "",
+            "county": "Kisumu",
+        }
+        missing = self.register(addresses=[residential])
+        self.assertEqual(missing.status_code, 400)
+        self.assertIn("addresses[0].city", missing.data)
+        missing_county = self.register(
+            addresses=[{**residential, "city": "Kisumu", "county": ""}]
+        )
+        self.assertEqual(missing_county.status_code, 400)
+        self.assertIn("addresses[0].county", missing_county.data)
+
+        response = self.register(
+            addresses=[
+                {
+                    "purpose": "RESIDENTIAL",
+                    "format": "LOCAL",
+                    "street_name": "Oginga Odinga Street",
+                    "city": "Kisumu",
+                    "county": "Kisumu",
+                }
+            ],
+        )
+        self.assertEqual(response.status_code, 201)
+        with platform_admin_context():
+            patient = Patient.objects.get(pk=response.data["patient_id"])
+            from apps.dha_interop.fhir_patient import build_patient_resource
+
+            resource, _ = build_patient_resource(patient)
+        residential = next(address for address in resource.address if address.type == "physical")
+        self.assertEqual(residential.line, ["Oginga Odinga Street"])
+        self.assertEqual(residential.city, "Kisumu")
+        self.assertEqual(residential.district, "Kisumu")
+        self.assertEqual(residential.country, "KE")
+        self.assertEqual(residential.use, "home")
+        self.assertEqual(patient.address_country, "Kenya")
+
+    def test_local_postal_registration_preserves_leading_zero_and_maps_postal_type(self):
+        response = self.register(
+            addresses=[
+                {
+                    "purpose": "RESIDENTIAL",
+                    "format": "LOCAL",
+                    "city": "Nairobi",
+                    "county": "Nairobi",
+                },
+                {
+                    "purpose": "POSTAL",
+                    "format": "LOCAL",
+                    "po_box_number": "P.O. Box 123",
+                    "postal_code": "00100",
+                    "city": "Nairobi",
+                    "county": "Nairobi",
+                },
+            ],
+        )
+        self.assertEqual(response.status_code, 201, response.data)
+        with platform_admin_context():
+            patient = Patient.objects.get(pk=response.data["patient_id"])
+            from apps.dha_interop.fhir_patient import build_patient_resource
+
+            resource, _ = build_patient_resource(patient)
+        postal = next(address for address in resource.address if address.type == "postal")
+        self.assertEqual(postal.line, ["P.O. Box 123"])
+        self.assertEqual(postal.postalCode, "00100")
+        self.assertEqual(postal.country, "KE")
+
+    def test_international_registration_saves_and_maps_address_fields(self):
+        response = self.register(
+            addresses=[
+                {
+                    "purpose": "RESIDENTIAL",
+                    "format": "INTERNATIONAL",
+                    "street_name": "Example Street",
+                    "street_number": "42",
+                    "unit": "Flat 5",
+                    "city": "London",
+                    "region": "Greater London",
+                    "postal_code": "SW1A 1AA",
+                    "country_code": "GB",
+                    "country_name": "United Kingdom",
+                }
+            ],
+        )
+        self.assertEqual(response.status_code, 201, response.data)
+        with platform_admin_context():
+            patient = Patient.objects.get(pk=response.data["patient_id"])
+            from apps.dha_interop.fhir_patient import build_patient_resource
+
+            resource, _ = build_patient_resource(patient)
+        address = resource.address[0]
+        self.assertEqual(address.line, ["42", "Example Street", "Flat 5"])
+        self.assertEqual(address.city, "London")
+        self.assertEqual(address.state, "Greater London")
+        self.assertEqual(address.postalCode, "SW1A 1AA")
+        self.assertEqual(address.country, "GB")
+        self.assertEqual(address.type, "physical")
+        self.assertEqual(address.use, "home")
+
+    def test_legacy_flat_registration_payload_is_accepted_without_address_backfill(self):
+        response = self.register(
+            address="Old free-text location",
+            address_city="Nairobi",
+            county="Legacy County",
+        )
+        self.assertEqual(response.status_code, 201, response.data)
+        with platform_admin_context():
+            patient = Patient.objects.get(pk=response.data["patient_id"])
+            self.assertEqual(patient.address, "Old free-text location")
+            self.assertEqual(patient.county, "Legacy County")
+            self.assertFalse(patient.addresses.exists())
+
+    def test_identity_resolution_uses_the_same_address_validation_and_storage(self):
+        created = self.register(
+            identity_status="UNKNOWN",
+            full_name="",
+            date_of_birth="",
+        )
+        response = self.client.post(
+            reverse("care-resolve-identity", args=[created.data["patient_id"]]),
+            {
+                "first_name": "Amina",
+                "last_name": "Kamau",
+                "date_of_birth": "1992-03-14",
+                "sex": "FEMALE",
+                "phone": "+254700300401",
+                "addresses": [
+                    {
+                        "purpose": "RESIDENTIAL",
+                        "format": "LOCAL",
+                        "city": "Nairobi",
+                        "county": "Nairobi",
+                    }
+                ],
+            },
+            format="json",
+            **self.auth,
+        )
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertEqual(response.data["addresses"][0]["city"], "Nairobi")
+
+    def test_address_rules_are_available_from_registration_api(self):
+        response = self.client.get(reverse("care-address-config"), **self.auth)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(len(response.data["counties"]), 47)
+        self.assertEqual(
+            response.data["country_rules"]["US"],
+            {"region_required": True, "postal_code_required": True},
+        )
+
     def test_registration_opens_episode_and_triage_encounter_due_in_ten_minutes(self):
         response = self.register(
             allergy_status="ACTIVE_ALLERGIES", allergy_details="Penicillin; latex"
@@ -261,6 +415,10 @@ class RegistrationTests(CarePathwayApiTestCase):
 
     def test_unknown_identity_gets_a_generated_name(self):
         response = self.register(identity_status="UNKNOWN", full_name="", date_of_birth="")
+        self.assertEqual(response.status_code, 201, response.data)
+        with platform_admin_context():
+            patient = Patient.objects.get(pk=response.data["patient_id"])
+            self.assertFalse(patient.addresses.exists())
         banner = self.client.get(
             reverse("care-client-banner", args=[response.data["patient_id"]]), **self.auth
         )
@@ -562,6 +720,92 @@ class RegistrationEditTests(CarePathwayApiTestCase):
         self.assertEqual(self.edit(pid, first_name="", last_name="").status_code, 400)
         response = self.edit(pid, first_name="Amina", last_name="Kamau", phone="0733")
         self.assertEqual(response.data["occupation"], "Teacher")
+
+    def test_editing_legacy_record_without_address_payload_does_not_validate_or_overwrite_it(self):
+        patient_id = self.register().data["patient_id"]
+        with platform_admin_context():
+            patient = Patient.objects.get(pk=patient_id)
+            patient.address = "Legacy unverified address"
+            patient.county = "Legacy county value"
+            patient.save(update_fields=["address", "county"])
+        response = self.edit(patient_id, first_name="Amina", last_name="Kamau")
+        self.assertEqual(response.status_code, 200, response.data)
+        with platform_admin_context():
+            patient.refresh_from_db()
+            self.assertEqual(patient.address, "Legacy unverified address")
+            self.assertEqual(patient.county, "Legacy county value")
+            self.assertFalse(patient.addresses.exists())
+
+    def test_edit_replaces_current_structured_address_and_keeps_history(self):
+        first = self.register(
+            addresses=[
+                {
+                    "purpose": "RESIDENTIAL",
+                    "format": "LOCAL",
+                    "city": "Nairobi",
+                    "county": "Nairobi",
+                }
+            ]
+        )
+        patient_id = first.data["patient_id"]
+        second = self.edit(
+            patient_id,
+            first_name="Amina",
+            last_name="Kamau",
+            addresses=[
+                {
+                    "purpose": "RESIDENTIAL",
+                    "format": "LOCAL",
+                    "street_name": "Moi Avenue",
+                    "city": "Mombasa",
+                    "county": "Mombasa",
+                }
+            ],
+        )
+        self.assertEqual(second.status_code, 200, second.data)
+        self.assertEqual(len(second.data["addresses"]), 1)
+        self.assertEqual(second.data["addresses"][0]["city"], "Mombasa")
+        with platform_admin_context():
+            patient = Patient.objects.get(pk=patient_id)
+            self.assertEqual(patient.address, "Moi Avenue")
+            self.assertEqual(patient.address_city, "Mombasa")
+            self.assertEqual(patient.addresses.count(), 2)
+            self.assertEqual(patient.addresses.filter(is_current=True).count(), 1)
+
+    def test_poa_verification_requires_client_attachment_and_is_audited(self):
+        patient_id = self.register().data["patient_id"]
+        missing = self.client.post(
+            reverse("care-patient-power-of-attorney", args=[patient_id]),
+            {"verified": True, "attachment_id": str(uuid.uuid4())},
+            format="json",
+            **self.auth,
+        )
+        self.assertEqual(missing.status_code, 400)
+        with platform_admin_context():
+            patient = Patient.objects.get(pk=patient_id)
+            attachment = Attachment.objects.create(
+                organization=patient.organization,
+                patient=patient,
+                file="attachments/poa.pdf",
+                classification="CURRENT",
+                category="OTHER",
+                document_type="Power of Attorney",
+                description="Verified Power of Attorney instrument",
+                uploaded_by=self.nurse,
+            )
+        verified = self.client.post(
+            reverse("care-patient-power-of-attorney", args=[patient_id]),
+            {"verified": True, "attachment_id": str(attachment.pk)},
+            format="json",
+            **self.auth,
+        )
+        self.assertEqual(verified.status_code, 200, verified.data)
+        self.assertTrue(verified.data["next_of_kin_poa_verified"])
+        self.assertEqual(verified.data["next_of_kin_poa_attachment_id"], str(attachment.pk))
+        with platform_admin_context():
+            contact = Patient.objects.get(pk=patient_id).next_of_kin
+            self.assertEqual(contact.power_of_attorney_verified_by_id, self.nurse.pk)
+            self.assertIsNotNone(contact.power_of_attorney_verified_at)
 
     def test_temporary_record_cannot_be_edited_only_resolved(self):
         pid = self.register(identity_status="UNKNOWN", full_name="", date_of_birth="").data[

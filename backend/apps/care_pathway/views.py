@@ -16,7 +16,13 @@ from rest_framework.exceptions import PermissionDenied, ValidationError
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from apps.client_registry.models import AllergyRecord, Appointment, ConsentRecord, Patient
+from apps.client_registry.models import (
+    AllergyRecord,
+    Appointment,
+    Attachment,
+    ConsentRecord,
+    Patient,
+)
 from apps.clinical_encounter.models import DiagnosisCode
 from apps.ipd_ward.models import Admission, Bed
 from apps.sysadmin_audit.audit import log_view, write_event
@@ -219,6 +225,8 @@ def _emergency_arrival(patient):
 
 def _registration_row(patient):
     """Registration details only — Front Desk never sees clinical content."""
+    from apps.client_registry.addressing import current_addresses
+
     allergies = ", ".join(
         patient.allergy_records.exclude(verification_status="REFUTED").values_list(
             "substance", flat=True
@@ -259,6 +267,17 @@ def _registration_row(patient):
         "next_of_kin_may_be_informed": bool(next_of_kin and next_of_kin.may_be_informed),
         "next_of_kin_is_power_of_attorney": bool(next_of_kin and next_of_kin.is_power_of_attorney),
         "next_of_kin_phone": next_of_kin.phone if next_of_kin else "",
+        "next_of_kin_poa_verified": bool(next_of_kin and next_of_kin.power_of_attorney_verified_at),
+        "next_of_kin_poa_attachment_id": (
+            str(next_of_kin.power_of_attorney_attachment_id)
+            if next_of_kin and next_of_kin.power_of_attorney_attachment_id
+            else ""
+        ),
+        "next_of_kin_poa_attachment_name": (
+            next_of_kin.power_of_attorney_attachment.file.name.rsplit("/", 1)[-1]
+            if next_of_kin and next_of_kin.power_of_attorney_attachment_id
+            else ""
+        ),
         "referral_source": patient.referral_source,
         # A temporary record awaiting identity resolution.
         "is_temporary": patient.identity_status != Patient.IDENTITY_IDENTIFIED,
@@ -271,6 +290,13 @@ def _registration_row(patient):
         "address": patient.address,
         "address_format": patient.address_format,
         **{field: getattr(patient, field) for field in services.ADDRESS_FIELDS},
+        "address_line_2": patient.address_line_2,
+        "address_city": patient.address_city,
+        "county": patient.county,
+        "address_region": patient.address_region,
+        "address_postal_code": patient.address_postal_code,
+        "address_country": patient.address_country,
+        "addresses": current_addresses(patient),
         "id_document_type": patient.id_document_type,
         "id_document_number": patient.id_document_number or patient.national_id,
         "preferred_language": patient.preferred_language,
@@ -351,6 +377,13 @@ class RegistrationSearchView(APIView):
             .order_by("-registered_at")[:6]
         )
         return Response({"results": [_registration_row(p) for p in patients]})
+
+
+class AddressConfigurationView(APIView):
+    def get(self, request):
+        from apps.client_registry.addressing import address_configuration
+
+        return Response(address_configuration())
 
 
 class RegistrationNewEpisodeView(APIView):
@@ -479,6 +512,85 @@ class RegistrationDetailsView(APIView):
 
     def patch(self, request, patient_id):
         patient = services.update_registration(request.user, _patient(patient_id), request.data)
+        patient.refresh_from_db()
+        return Response(_registration_row(patient))
+
+
+class PowerOfAttorneyVerificationView(APIView):
+    @transaction.atomic
+    def post(self, request, patient_id):
+        patient = _patient(patient_id)
+        contact = patient.next_of_kin
+        if contact is None:
+            raise ValidationError({"next_of_kin": "Add a next of kin before recording POA."})
+
+        verified = request.data.get("verified")
+        changed = False
+        if verified in (True, "true", "True", "1", 1):
+            attachment_id = request.data.get("attachment_id")
+            attachment = Attachment.objects.filter(
+                pk=attachment_id,
+                patient=patient,
+                organization_id=patient.organization_id,
+                category="OTHER",
+                document_type__iexact="Power of Attorney",
+                doc_status="ACTIVE",
+            ).first()
+            if attachment is None:
+                raise ValidationError(
+                    {
+                        "attachment_id": "Upload an active Power of Attorney document "
+                        "to this client's record first."
+                    }
+                )
+            if (
+                contact.power_of_attorney_attachment_id != attachment.pk
+                or contact.power_of_attorney_verified_at is None
+            ):
+                contact.power_of_attorney_attachment = attachment
+                contact.power_of_attorney_verified_at = timezone.now()
+                contact.power_of_attorney_verified_by = request.user
+                contact.save(
+                    update_fields=[
+                        "power_of_attorney_attachment",
+                        "power_of_attorney_verified_at",
+                        "power_of_attorney_verified_by",
+                        "updated_at",
+                    ]
+                )
+                changed = True
+        elif verified in (False, "false", "False", "0", 0):
+            if contact.power_of_attorney_attachment_id or contact.power_of_attorney_verified_at:
+                contact.power_of_attorney_attachment = None
+                contact.power_of_attorney_verified_at = None
+                contact.power_of_attorney_verified_by = None
+                contact.save(
+                    update_fields=[
+                        "power_of_attorney_attachment",
+                        "power_of_attorney_verified_at",
+                        "power_of_attorney_verified_by",
+                        "updated_at",
+                    ]
+                )
+                changed = True
+        else:
+            raise ValidationError({"verified": "Choose whether the POA instrument is verified."})
+
+        if changed:
+            write_event(
+                patient.organization_id,
+                AuditLogEntry.ACTION_UPDATE,
+                "client_registry.emergencycontact",
+                contact.pk,
+                {
+                    "power_of_attorney_verified": bool(contact.power_of_attorney_verified_at),
+                    "attachment_id": (
+                        str(contact.power_of_attorney_attachment_id)
+                        if contact.power_of_attorney_attachment_id
+                        else None
+                    ),
+                },
+            )
         patient.refresh_from_db()
         return Response(_registration_row(patient))
 

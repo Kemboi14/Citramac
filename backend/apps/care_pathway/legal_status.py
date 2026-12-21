@@ -49,6 +49,7 @@ from django.utils import timezone
 from rest_framework.exceptions import PermissionDenied, ValidationError
 
 from apps.accounts.access import active_roles
+from apps.client_registry.addressing import legacy_address_text
 from apps.client_registry.models import Attachment, EmergencyContact, PatientIdentifier
 from apps.clinical_encounter.models import DiagnosisCode, Encounter
 
@@ -325,7 +326,7 @@ def client_details(patient, user=None):
     )
     return {
         "full_name": patient.get_full_name(),
-        "address": patient.address,
+        "address": legacy_address_text(patient),
         "id_kind": id_kind,
         "id_number_masked": mask(id_value),
         "id_number_present": bool(id_value),
@@ -1801,7 +1802,7 @@ def render_snapshot(doc):
                 "declaration": legal_config.fill(
                     legal_config.text(form["declaration"]),
                     fullName=name,
-                    address=patient.address or "",
+                    address=legacy_address_text(patient),
                     facilityName=facility["name"],
                 ),
             }

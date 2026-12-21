@@ -13,6 +13,7 @@ from . import triage_v4_views, views
 
 urlpatterns = [
     path("care/valuesets/", views.ValueSetsView.as_view(), name="care-valuesets"),
+    path("care/address-config/", views.AddressConfigurationView.as_view(), name="care-address-config"),
     path(
         "care/approved-assessments/",
         views.ApprovedAssessmentsView.as_view(),
@@ -53,6 +54,11 @@ urlpatterns = [
         "care/patients/<uuid:patient_id>/registration/",
         views.RegistrationDetailsView.as_view(),
         name="care-registration-details",
+    ),
+    path(
+        "care/patients/<uuid:patient_id>/power-of-attorney/",
+        views.PowerOfAttorneyVerificationView.as_view(),
+        name="care-patient-power-of-attorney",
     ),
     path(
         "care/patients/<uuid:patient_id>/resolve-identity/",

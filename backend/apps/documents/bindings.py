@@ -16,6 +16,8 @@ from functools import cached_property
 
 from django.conf import settings
 
+from apps.client_registry.addressing import legacy_address_text
+
 CLIENT_REPORT = "CLIENT_REPORT"
 CLINICIAN_OBSERVATION = "CLINICIAN_OBSERVATION"
 MEASUREMENT = "MEASUREMENT"
@@ -170,7 +172,7 @@ def _mrn(ctx):
 
 def _contact(ctx):
     p = ctx.patient
-    parts = [x for x in (p.contact_phone, p.contact_email, p.address) if x]
+    parts = [x for x in (p.contact_phone, p.contact_email, legacy_address_text(p)) if x]
     return _v(parts, CLIENT_REPORT, p.registered_at, "client_registry.Patient")
 
 

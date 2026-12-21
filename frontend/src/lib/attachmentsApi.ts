@@ -101,6 +101,25 @@ export function uploadAttachment(
   return apiRequest<Attachment>("/attachments/", { method: "POST", body, accessToken });
 }
 
+export function uploadRegistrationAttachment(accessToken: string, patient: string, file: File) {
+  if (file.size > ATTACHMENT_MAX_SIZE_BYTES) {
+    throw new ApiError(400, {
+      error: { code: "FILE_TOO_LARGE", message: "File must be 30MB or smaller." },
+    });
+  }
+  const body = new FormData();
+  body.set("file", file);
+  body.set("classification", "CURRENT");
+  body.set("category", "OTHER");
+  body.set("document_type", "Power of Attorney");
+  body.set("description", "Verified Power of Attorney instrument");
+  return apiRequest<Attachment>(`/patients/${patient}/attachments/`, {
+    method: "POST",
+    body,
+    accessToken,
+  });
+}
+
 export type AttachmentAccess =
   | { download: "direct" }
   | { download: "request" }

@@ -40,6 +40,35 @@ export function getValueSets(accessToken: string, ids: string[]) {
 
 // ── Registration ──
 
+export interface PatientAddressRow {
+  id: string;
+  purpose: "RESIDENTIAL" | "POSTAL";
+  format: "LOCAL" | "INTERNATIONAL";
+  po_box_number: string;
+  street_name: string;
+  street_number: string;
+  unit: string;
+  building_name: string;
+  city: string;
+  county: string;
+  region: string;
+  postal_code: string;
+  country_code: string;
+  country_name: string;
+}
+
+export type PatientAddressInput = Omit<PatientAddressRow, "id">;
+
+export interface AddressConfiguration {
+  counties: string[];
+  country_rules: Record<string, { region_required: boolean; postal_code_required: boolean }>;
+  kenya_country: { code: string; name: string };
+}
+
+export function getAddressConfiguration(accessToken: string) {
+  return apiRequest<AddressConfiguration>("/care/address-config/", { accessToken });
+}
+
 export interface RegistrationRow {
   id: string;
   name: string;
@@ -87,6 +116,16 @@ export interface RegistrationRow {
   city?: string;
   state_province?: string;
   country?: string;
+  address_line_2: string;
+  address_city: string;
+  address_city: string;
+  address_region: string;
+  address_postal_code: string;
+  address_country: string;
+  addresses?: PatientAddressRow[];
+  next_of_kin_poa_verified: boolean;
+  next_of_kin_poa_attachment_id: string;
+  next_of_kin_poa_attachment_name: string;
   id_document_type: string;
   id_document_number: string;
   preferred_language: string;
@@ -135,6 +174,12 @@ export interface IdentityDetails {
   city?: string;
   state_province?: string;
   country?: string;
+  address_line_2?: string;
+  address_city?: string;
+  address_region?: string;
+  address_postal_code?: string;
+  address_country?: string;
+  addresses?: PatientAddressInput[];
   id_document_type?: string;
   id_document_number?: string;
   unhcr_number?: string;
@@ -295,6 +340,19 @@ export function updateRegistration(
   return apiRequest<RegistrationRow>(`/care/patients/${patientId}/registration/`, {
     method: "PATCH",
     body: payload,
+    accessToken,
+  });
+}
+
+export function setPowerOfAttorneyVerified(
+  accessToken: string,
+  patientId: string,
+  verified: boolean,
+  attachmentId?: string,
+) {
+  return apiRequest<RegistrationRow>(`/care/patients/${patientId}/power-of-attorney/`, {
+    method: "POST",
+    body: { verified, attachment_id: attachmentId },
     accessToken,
   });
 }
@@ -4029,7 +4087,28 @@ export interface ClientReport {
     date_of_birth: string;
     identity_label: string;
   };
-  registration: Record<string, string>;
+  registration: {
+    registered_at: string | null;
+    registered_on: string;
+    branch: string;
+    setting: string;
+    setting_label: string;
+    ward: string;
+    bed: string;
+    payer: string;
+    phone: string;
+    email: string;
+    address: string;
+    addresses: PatientAddressRow[];
+    national_id: string;
+    preferred_language: string;
+    marital_status: string;
+    occupation: string;
+    next_of_kin: string;
+    next_of_kin_relationship: string;
+    next_of_kin_phone: string;
+    referral_source: string;
+  };
   episode: {
     status_label: string;
     started_on: string;

@@ -67,6 +67,7 @@ RULES = [
     ("care/", _perms(CLINICAL), _perms(CLINICAL)),
     # Code lists every screen uses (no client data).
     ("care/valuesets/", None, None),
+    ("care/address-config/", None, None),
     ("care/billing-services/", _perms(CLINICAL, FINANCE), _perms(CLINICAL, FINANCE)),
     ("care/billing/", _perms(CLINICAL, FINANCE), _perms(FINANCE)),
     ("care/labs/", _perms(CLINICAL, LAB), _perms(CLINICAL, LAB)),

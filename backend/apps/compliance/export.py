@@ -21,6 +21,7 @@ from fhir.resources.R4B.codeableconcept import CodeableConcept
 from fhir.resources.R4B.coding import Coding
 from fhir.resources.R4B.reference import Reference
 
+from apps.client_registry.addressing import current_addresses, legacy_address_text
 from apps.dha_interop.fhir_mapper import (
     _urn,
     build_condition_resource,
@@ -188,7 +189,8 @@ def _record(patient):
             "sex": patient.get_gender_display() if patient.gender else "",
             "phone": patient.contact_phone,
             "email": patient.contact_email,
-            "address": patient.address,
+            "address": legacy_address_text(patient),
+            "addresses": current_addresses(patient),
             "national_id": patient.national_id,
             "preferred_language": patient.preferred_language,
             "next_of_kin": patient.next_of_kin.name if patient.next_of_kin else "",

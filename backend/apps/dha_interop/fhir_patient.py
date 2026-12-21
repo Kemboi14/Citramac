@@ -170,8 +170,35 @@ def build_patient_resource(patient):
                 telecom=points or None,
             )
         )
+    current_addresses = list(
+        patient.addresses.filter(is_current=True).order_by("purpose")
+    )
     address = None
-    if patient.address_format == "LOCAL":
+    if current_addresses:
+        address = []
+        for patient_address in current_addresses:
+            if patient_address.format == "LOCAL" and patient_address.purpose == "POSTAL":
+                lines = [patient_address.po_box_number]
+            else:
+                lines = [
+                    patient_address.street_number,
+                    patient_address.street_name,
+                    patient_address.unit,
+                    patient_address.building_name,
+                ]
+            address.append(
+                Address(
+                    use="home" if patient_address.purpose == "RESIDENTIAL" else None,
+                    type="physical" if patient_address.purpose == "RESIDENTIAL" else "postal",
+                    line=[line for line in lines if line] or None,
+                    city=patient_address.city or None,
+                    district=patient_address.county or None,
+                    state=patient_address.region or None,
+                    postalCode=patient_address.postal_code or None,
+                    country=patient_address.country_code or None,
+                )
+            )
+    elif patient.address_format == "LOCAL":
         # A Kenya PO Box address (2026-12-21): a postal address, county as the district.
         address = [
             Address(
@@ -196,6 +223,27 @@ def build_patient_resource(patient):
                 state=patient.state_province or None,
                 postalCode=patient.postal_code or None,
                 country=patient.country or None,
+            )
+        ]
+    elif any(
+        (
+            patient.address_line_2,
+            patient.address_city,
+            patient.county,
+            patient.address_region,
+            patient.address_postal_code,
+            patient.address_country,
+        )
+    ):
+        address_lines = [line for line in (patient.address, patient.address_line_2) if line]
+        address = [
+            Address(
+                line=address_lines or None,
+                city=patient.address_city or None,
+                district=patient.county or None,
+                state=patient.address_region or None,
+                postalCode=patient.address_postal_code or None,
+                country=patient.address_country or None,
             )
         ]
     elif patient.address or patient.county:

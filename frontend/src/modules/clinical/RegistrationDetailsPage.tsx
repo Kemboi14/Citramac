@@ -64,6 +64,21 @@ export function RegistrationDetailsPage() {
     row ? `Registration details — ${row.name}` : "Registration details",
   );
   const label = (set: string, code: string) => (code ? vs.label(set, code) : "");
+  const displayAddress = (address: NonNullable<RegistrationRow["addresses"]>[number]) =>
+    [
+      address.format === "LOCAL" && address.purpose === "POSTAL"
+        ? address.po_box_number
+        : [address.street_number, address.street_name].filter(Boolean).join(" "),
+      address.unit,
+      address.building_name,
+      address.city,
+      address.region,
+      address.postal_code,
+      address.county,
+      address.country_name,
+    ]
+      .filter(Boolean)
+      .join(", ");
 
   return (
     <div className="animate-fade-in">
@@ -119,7 +134,18 @@ export function RegistrationDetailsPage() {
           </Section>
           <Section title="Contact & identification">
             <Item label="Mobile phone" value={row.phone} />
-            <Item label="Address / location" value={row.address} wide />
+            {row.addresses?.length ? (
+              row.addresses.map((address) => (
+                <Item
+                  key={address.id}
+                  label={address.purpose === "RESIDENTIAL" ? "Residential address" : "Postal address"}
+                  value={displayAddress(address)}
+                  wide
+                />
+              ))
+            ) : (
+              <Item label="Address / location" value={row.address} wide />
+            )}
             <Item label="ID / passport" value={label("id-document-type", row.id_document_type)} />
             <Item label="Document number" value={row.id_document_number} />
             {(row.identifiers ?? [])

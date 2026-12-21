@@ -22,6 +22,7 @@ from django.utils.dateparse import parse_datetime
 
 from apps.mhp_program.models import PsychotherapySession
 from apps.triage.models import MentalStatusExam
+from apps.client_registry.addressing import current_addresses, legacy_address_text
 
 from . import facility_time, intake_schema, outcomes, records, services, tools
 from .models import (
@@ -178,7 +179,7 @@ def _intake_sections(intake, labels, can_view_restricted=False):
 
 
 def _address(patient):
-    return _text(patient.address)
+    return _text(legacy_address_text(patient))
 
 
 def _branch_for(patient, episode):
@@ -212,6 +213,7 @@ def _registration(patient, banner, episode):
         "phone": patient.contact_phone,
         "email": patient.contact_email,
         "address": _address(patient),
+        "addresses": current_addresses(patient),
         "national_id": patient.national_id,
         "preferred_language": patient.preferred_language,
         "marital_status": (patient.get_marital_status_display() if patient.marital_status else ""),

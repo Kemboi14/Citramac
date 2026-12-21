@@ -1,4 +1,5 @@
 from django.conf import settings
+from django.db import transaction
 from rest_framework import serializers
 
 from .models import (
@@ -10,6 +11,7 @@ from .models import (
     ErasureRequest,
     InsuranceCoverage,
     Patient,
+    PatientAddress,
 )
 
 
@@ -258,6 +260,31 @@ class AttachmentSerializer(serializers.ModelSerializer):
             return None
 
 
+class PatientAddressSerializer(serializers.ModelSerializer):
+    country_code = serializers.CharField(required=False, allow_blank=True)
+    country_name = serializers.CharField(required=False, allow_blank=True)
+
+    class Meta:
+        model = PatientAddress
+        fields = [
+            "id",
+            "purpose",
+            "format",
+            "po_box_number",
+            "street_name",
+            "street_number",
+            "unit",
+            "building_name",
+            "city",
+            "county",
+            "region",
+            "postal_code",
+            "country_code",
+            "country_name",
+        ]
+        read_only_fields = ["id"]
+
+
 class PatientListSerializer(serializers.ModelSerializer):
     """Matches the AppSheet reference table columns — docs/03-DESIGN-SYSTEM.md §3.5."""
 
@@ -301,6 +328,11 @@ class PatientDetailSerializer(serializers.ModelSerializer):
     emergency_contacts = EmergencyContactSerializer(many=True, read_only=True)
     allergy_records = AllergyRecordSerializer(many=True, read_only=True)
     insurance_coverages = InsuranceCoverageSerializer(many=True, read_only=True)
+    addresses = PatientAddressSerializer(
+        many=True,
+        required=False,
+        source="current_addresses",
+    )
     doctor_name = serializers.SerializerMethodField()
     registered_by_name = serializers.SerializerMethodField()
 
@@ -335,7 +367,14 @@ class PatientDetailSerializer(serializers.ModelSerializer):
             "contact_phone",
             "contact_email",
             "address",
+            "address_line_2",
+            "address_city",
             "county",
+            "address_region",
+            "address_postal_code",
+            "address_country",
+            "address_format",
+            "addresses",
             "next_of_kin",
             "allergy_status",
             "doctor",
@@ -393,6 +432,7 @@ class PatientDetailSerializer(serializers.ModelSerializer):
         "consent_captured_at",
     )
 
+    @transaction.atomic
     def update(self, instance, validated_data):
         changed = [
             f
@@ -406,7 +446,62 @@ class PatientDetailSerializer(serializers.ModelSerializer):
                     for f in changed
                 }
             )
-        return super().update(instance, validated_data)
+        addresses = validated_data.pop("current_addresses", serializers.empty)
+        legacy_fields = {
+            field: validated_data.pop(field)
+            for field in (
+                "address",
+                "address_line_2",
+                "address_city",
+                "county",
+                "address_region",
+                "address_postal_code",
+                "address_country",
+                "address_format",
+            )
+            if field in validated_data
+        }
+        patient = super().update(instance, validated_data)
+        if addresses is not serializers.empty:
+            self._apply_addresses(patient, {"addresses": addresses}, require_residential=True)
+        elif legacy_fields:
+            self._apply_addresses(patient, legacy_fields)
+        return patient
+
+    @transaction.atomic
+    def create(self, validated_data):
+        addresses = validated_data.pop("current_addresses", serializers.empty)
+        legacy_fields = {
+            field: validated_data.pop(field)
+            for field in (
+                "address",
+                "address_line_2",
+                "address_city",
+                "county",
+                "address_region",
+                "address_postal_code",
+                "address_country",
+                "address_format",
+            )
+            if field in validated_data
+        }
+        patient = super().create(validated_data)
+        if addresses is not serializers.empty:
+            self._apply_addresses(patient, {"addresses": addresses}, require_residential=True)
+        elif legacy_fields:
+            self._apply_addresses(patient, legacy_fields)
+        return patient
+
+    @staticmethod
+    def _apply_addresses(patient, payload, *, require_residential=False):
+        from django.core.exceptions import ValidationError as DjangoValidationError
+
+        from .addressing import apply_patient_addresses
+
+        try:
+            apply_patient_addresses(patient, payload, require_residential=require_residential)
+        except DjangoValidationError as exc:
+            raise serializers.ValidationError(exc.message_dict) from exc
 
     def validate(self, attrs):
         # Name, sex and date of birth became optional at model level for the

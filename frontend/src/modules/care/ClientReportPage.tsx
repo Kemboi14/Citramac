@@ -549,7 +549,26 @@ function OverviewTab({ report }: { report: ClientReport }) {
               .filter(Boolean)
               .join(" "),
           },
-          { label: "Address", value: r.address },
+          ...(r.addresses?.length
+            ? r.addresses.map((address) => ({
+                label:
+                  address.purpose === "RESIDENTIAL" ? "Residential address" : "Postal address",
+                value: [
+                  address.format === "LOCAL" && address.purpose === "POSTAL"
+                    ? address.po_box_number
+                    : [address.street_number, address.street_name].filter(Boolean).join(" "),
+                  address.unit,
+                  address.building_name,
+                  address.city,
+                  address.region,
+                  address.postal_code,
+                  address.county,
+                  address.country_name,
+                ]
+                  .filter(Boolean)
+                  .join(", "),
+              }))
+            : [{ label: "Address", value: r.address }]),
           { label: "Payer", value: r.payer },
           { label: "Referral source", value: r.referral_source },
           { label: "Branch", value: r.branch },

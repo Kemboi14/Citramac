@@ -9,7 +9,7 @@ from apps.accounts.tokens import issue_tokens
 from apps.tenancy.context import clear_tenant_context, platform_admin_context, set_tenant_context
 from apps.tenancy.models import Organization
 
-from .models import Appointment, Attachment, Patient
+from .models import Appointment, Attachment, Patient, PatientAddress
 
 
 class ClientRegistryTests(APITestCase):
@@ -63,6 +63,104 @@ class ClientRegistryTests(APITestCase):
         self.assertEqual(patient.organization_id, self.org_a.id)
         self.assertTrue(patient.citramac_number)
         self.assertEqual(patient.registered_by_id, self.clinician_a.id)
+
+    def test_patient_api_creates_structured_addresses_and_keeps_legacy_country_name(self):
+        response = self.client.post(
+            reverse("patient-list"),
+            {
+                "first_name": "Amina",
+                "last_name": "Kamau",
+                "gender": "FEMALE",
+                "date_of_birth": "1997-03-14",
+                "addresses": [
+                    {
+                        "purpose": "RESIDENTIAL",
+                        "format": "LOCAL",
+                        "city": "Nairobi",
+                        "county": "Nairobi",
+                    },
+                    {
+                        "purpose": "POSTAL",
+                        "format": "LOCAL",
+                        "po_box_number": "P.O. Box 123",
+                        "postal_code": "00100",
+                        "city": "Nairobi",
+                        "county": "Nairobi",
+                    },
+                ],
+            },
+            format="json",
+            **self._auth(self.access_a),
+        )
+        self.assertEqual(response.status_code, 201, response.data)
+        self.assertEqual(len(response.data["addresses"]), 2)
+        with platform_admin_context():
+            patient = Patient.objects.get(pk=response.data["id"])
+            self.assertEqual(patient.address_country, "Kenya")
+            self.assertEqual(
+                PatientAddress.objects.get(
+                    patient=patient,
+                    purpose=PatientAddress.PURPOSE_POSTAL,
+                ).postal_code,
+                "00100",
+            )
+            self.assertEqual(
+                PatientAddress.objects.filter(patient=patient, is_current=True).count(),
+                2,
+            )
+
+    def test_patient_api_legacy_address_write_stays_unverified_and_is_not_backfilled(self):
+        created = self.client.post(
+            reverse("patient-list"),
+            {
+                "first_name": "Legacy",
+                "last_name": "Address",
+                "gender": "FEMALE",
+                "date_of_birth": "1997-03-14",
+            },
+            format="json",
+            **self._auth(self.access_a),
+        )
+        self.assertEqual(created.status_code, 201, created.data)
+        updated = self.client.patch(
+            reverse("patient-detail", args=[created.data["id"]]),
+            {"address": "Old free-text address", "county": "County not in list"},
+            format="json",
+            **self._auth(self.access_a),
+        )
+        self.assertEqual(updated.status_code, 200, updated.data)
+        self.assertEqual(updated.data["address"], "Old free-text address")
+        self.assertEqual(updated.data["county"], "County not in list")
+        self.assertEqual(updated.data["addresses"], [])
+        with platform_admin_context():
+            self.assertFalse(PatientAddress.objects.filter(patient_id=created.data["id"]).exists())
+
+    def test_patient_address_api_is_tenant_isolated(self):
+        created = self.client.post(
+            reverse("patient-list"),
+            {
+                "first_name": "Private",
+                "last_name": "Address",
+                "gender": "FEMALE",
+                "date_of_birth": "1997-03-14",
+                "addresses": [
+                    {
+                        "purpose": "RESIDENTIAL",
+                        "format": "LOCAL",
+                        "city": "Nairobi",
+                        "county": "Nairobi",
+                    }
+                ],
+            },
+            format="json",
+            **self._auth(self.access_b),
+        )
+        self.assertEqual(created.status_code, 201, created.data)
+        response = self.client.get(
+            reverse("patient-detail", args=[created.data["id"]]),
+            **self._auth(self.access_a),
+        )
+        self.assertEqual(response.status_code, 404)
 
     def test_patient_list_is_tenant_isolated(self):
         self.client.post(

@@ -3559,3 +3559,27 @@ Reversibility: cheap.
 - The migrations (including `tenancy` for item 33) add nullable or blank columns only.
 - `0087` rewrites three served sets and has a reverse.
 - The fees are switched off by deactivating the two services.
+
+### 2026-12-21 — registration address formats, patient address purpose and POA evidence
+
+On the owner's confirmation of 2026-12-21:
+
+1. The structured address enhancement keeps `PatientAddress` as the source of truth for
+   current residential and postal addresses, tenant-scoped to the Patient. Legacy flat address
+   fields remain for older records and are synchronized only by the shared address service.
+2. Local Kenyan addresses use `Patient.address.line` for the PO Box, `city` for town and
+   `district` for county. International addresses use `line`, `city`, `state`, `postalCode`
+   and `country`. No identifier or terminology code is invented.
+3. `PatientAddress.format` is independent of address purpose. A Patient may have at most one
+   current `RESIDENTIAL` and one current `POSTAL` address.
+4. FHIR R4 emits one `Patient.address` per current structured address. Residential addresses use
+   `type=physical` and `use=home`; postal addresses use `type=postal`. Legacy-only records retain
+   their prior FHIR mapping.
+5. POA verification is local workforce/legal metadata on the existing `EmergencyContact`
+   relationship, with a staff member and timestamp, and requires a client `Attachment` as evidence.
+   It is not legal guardianship. `DocumentReference` publication remains unenabled until the
+   national IG supplies the profile and document-type binding. **VERIFY:** obtain that binding
+   before claiming outbound HIE support.
+
+The address and POA fields are additive; existing patient and contact records are not rewritten.
+Reversibility is cheap for these additive fields. Signed clinical records are unchanged.

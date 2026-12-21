@@ -182,6 +182,11 @@ class Patient(TenantScopedModel):
     city = models.CharField(max_length=100, blank=True)
     state_province = models.CharField("State / province", max_length=100, blank=True)
     country = models.CharField(max_length=100, blank=True)
+    address_line_2 = models.CharField(max_length=255, blank=True)
+    address_city = models.CharField(max_length=120, blank=True)
+    address_region = models.CharField(max_length=120, blank=True)
+    address_postal_code = models.CharField(max_length=32, blank=True)
+    address_country = models.CharField(max_length=120, blank=True)
 
     next_of_kin = models.ForeignKey(
         "client_registry.EmergencyContact",
@@ -326,6 +331,50 @@ class Patient(TenantScopedModel):
             return f"Unidentified person ({self.citramac_number or self.id})"
         return f"UNKNOWN CLIENT — {self.citramac_number or self.id}"
 
+    @property
+    def current_addresses(self):
+        return self.addresses.filter(is_current=True)
+
+
+class PatientAddress(TenantScopedModel):
+    PURPOSE_RESIDENTIAL = "RESIDENTIAL"
+    PURPOSE_POSTAL = "POSTAL"
+    PURPOSE_CHOICES = [
+        (PURPOSE_RESIDENTIAL, "Residential"),
+        (PURPOSE_POSTAL, "Postal"),
+    ]
+    FORMAT_LOCAL = "LOCAL"
+    FORMAT_INTERNATIONAL = "INTERNATIONAL"
+    FORMAT_CHOICES = [
+        (FORMAT_LOCAL, "Local (Kenya)"),
+        (FORMAT_INTERNATIONAL, "International"),
+    ]
+
+    patient = models.ForeignKey(Patient, on_delete=models.PROTECT, related_name="addresses")
+    purpose = models.CharField(max_length=12, choices=PURPOSE_CHOICES)
+    format = models.CharField(max_length=16, choices=FORMAT_CHOICES)
+    is_current = models.BooleanField(default=True)
+    po_box_number = models.CharField(max_length=64, blank=True)
+    street_name = models.CharField(max_length=255, blank=True)
+    street_number = models.CharField(max_length=64, blank=True)
+    unit = models.CharField(max_length=255, blank=True)
+    building_name = models.CharField(max_length=255, blank=True)
+    city = models.CharField(max_length=120, blank=True)
+    county = models.CharField(max_length=100, blank=True)
+    region = models.CharField(max_length=120, blank=True)
+    postal_code = models.CharField(max_length=32, blank=True)
+    country_code = models.CharField(max_length=2)
+    country_name = models.CharField(max_length=120)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=("patient", "purpose"),
+                condition=models.Q(is_current=True),
+                name="uniq_patient_current_address_purpose",
+            )
+        ]
+
 
 class EmergencyContact(TenantScopedModel):
     # BROUGHT_BY: the person who brought or referred an emergency arrival
@@ -363,6 +412,21 @@ class EmergencyContact(TenantScopedModel):
     # roles (LGL-DOC-06) — and free-text detail beside the coded relationship.
     id_number = models.CharField(max_length=64, blank=True)
     relationship_detail = models.CharField(max_length=150, blank=True)
+    power_of_attorney_attachment = models.ForeignKey(
+        "client_registry.Attachment",
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="+",
+    )
+    power_of_attorney_verified_at = models.DateTimeField(null=True, blank=True)
+    power_of_attorney_verified_by = models.ForeignKey(
+        "accounts.User",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="+",
+    )
 
     def __str__(self):
         return f"{self.name} ({self.relationship})"
