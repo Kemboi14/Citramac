@@ -118,7 +118,6 @@ export interface RegistrationRow {
   country?: string;
   address_line_2: string;
   address_city: string;
-  address_city: string;
   address_region: string;
   address_postal_code: string;
   address_country: string;

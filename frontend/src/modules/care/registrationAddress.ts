@@ -84,7 +84,23 @@ export function addressesForSubmit(
   }
   if (!forceResidential) {
     const saved = (existing ?? [])
-      .map(({ id: _id, ...address }) => comparable(address))
+      .map((address) =>
+        comparable({
+          purpose: address.purpose,
+          format: address.format,
+          po_box_number: address.po_box_number,
+          street_name: address.street_name,
+          street_number: address.street_number,
+          unit: address.unit,
+          building_name: address.building_name,
+          city: address.city,
+          county: address.county,
+          region: address.region,
+          postal_code: address.postal_code,
+          country_code: address.country_code,
+          country_name: address.country_name,
+        }),
+      )
       .sort((a, b) => a.purpose.localeCompare(b.purpose));
     const next = desired
       .map(comparable)

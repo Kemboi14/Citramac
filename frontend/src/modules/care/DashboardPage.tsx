@@ -128,17 +128,7 @@ function StatCard({
           : "border border-surface-border p-[18px]"
       } transition-[border-color,box-shadow,transform] duration-150 hover:-translate-y-px hover:border-brand-green hover:shadow-md focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-green motion-reduce:transform-none`}
     >
-      <div
-        className={
-          emphasis
-            ? "text-[13px] font-extrabold uppercase tracking-[.4px] text-ink-900"
-            : "text-[11px] font-semibold uppercase tracking-[.4px] text-ink-500"
-        }
-      >
-        {label}
-      </div>
-      <div className={`mt-1.5 min-h-[1lh] text-[11.5px] font-medium ${toneClass}`}>{change}</div>
-      <div className="mt-1 flex items-start justify-between gap-2">
+      <div className="flex items-start justify-between gap-2">
         <div
           className={`font-display font-extrabold text-brand-green-dark ${
             emphasis ? "text-[36px]" : "text-[28px]"
@@ -148,11 +138,15 @@ function StatCard({
         </div>
         <span
           aria-hidden
-          className="mt-1 text-ink-500 transition-colors group-hover:text-brand-green"
+          className="mt-2 text-ink-500 transition-colors group-hover:text-brand-green"
         >
           →
         </span>
       </div>
+      <div className="mt-0.5 text-[11px] font-semibold uppercase tracking-[.4px] text-ink-500">
+        {label}
+      </div>
+      <div className={`mt-1.5 min-h-[1lh] text-[11.5px] font-medium ${toneClass}`}>{change}</div>
     </Link>
   );
 }

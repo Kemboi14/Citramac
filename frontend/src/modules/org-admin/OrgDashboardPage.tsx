@@ -13,18 +13,16 @@ interface StatCardProps {
   icon: React.ReactNode;
   label: string;
   value: string | number;
-  description?: React.ReactNode;
   children?: React.ReactNode;
 }
 
-function StatCard({ icon, label, value, description, children }: StatCardProps) {
+function StatCard({ icon, label, value, children }: StatCardProps) {
   return (
     <div className={CARD_CLASS}>
       <div className="flex items-center gap-2 text-ink-500">
         {icon}
         <span className="text-xs font-semibold uppercase tracking-wide">{label}</span>
       </div>
-      {description && <p className="mt-1 text-xs text-ink-500">{description}</p>}
       <div className="mt-2 font-display text-3xl font-bold text-brand-green-dark">{value}</div>
       {children}
     </div>
@@ -93,8 +91,10 @@ export function OrgDashboardPage() {
               icon={<BedDouble size={16} />}
               label="Bed Occupancy"
               value={`${stats.bed_occupancy_percent}%`}
-              description={`${stats.beds_occupied}/${stats.beds_total} beds`}
             >
+              <p className="mt-1 text-xs text-ink-500">
+                {stats.beds_occupied}/{stats.beds_total} beds
+              </p>
               <ProgressBar percent={stats.bed_occupancy_percent} />
             </StatCard>
 

@@ -25,7 +25,7 @@ vi.mock("../../lib/carePathwayApi", () => ({
 }));
 
 describe("DashboardPage", () => {
-  it("shows each metric label before its figure", async () => {
+  it("shows each metric value before its label", async () => {
     render(
       <MemoryRouter initialEntries={["/clinical"]}>
         <Routes>
@@ -36,7 +36,7 @@ describe("DashboardPage", () => {
 
     const clientsCard = await screen.findByRole("link", { name: "My clients: open the list" });
     const cardText = clientsCard.textContent ?? "";
-    expect(cardText.indexOf("My clients")).toBeLessThan(cardText.indexOf("2"));
+    expect(cardText.indexOf("2")).toBeLessThan(cardText.indexOf("My clients"));
   });
 
   it.each(["My tasks", "Decisions waiting on me"])(
