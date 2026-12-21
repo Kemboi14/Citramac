@@ -17,11 +17,6 @@ class Migration(migrations.Migration):
         ),
         migrations.AddField(
             model_name='patient',
-            name='address_format',
-            field=models.CharField(blank=True, choices=[('LOCAL', 'Kenya (PO Box, town and county)'), ('INTERNATIONAL', 'International')], max_length=16),
-        ),
-        migrations.AddField(
-            model_name='patient',
             name='city',
             field=models.CharField(blank=True, max_length=100),
         ),
