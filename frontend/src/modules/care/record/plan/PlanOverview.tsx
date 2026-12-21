@@ -63,6 +63,7 @@ export function PlanOverview({
           ) : (
             <>
               <textarea
+                aria-label="How the client's difficulties fit together, in a few lines"
                 spellCheck
                 autoCorrect="on"
                 className={INPUT}

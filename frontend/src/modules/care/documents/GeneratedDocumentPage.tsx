@@ -342,69 +342,75 @@ export function GeneratedDocumentPage() {
                 </Link>
               ))}
             </div>
-            <table className={`${TABLE} mt-3`} aria-label="Document audit history">
-              <thead>
-                <tr>
-                  <th className={TH}>When</th>
-                  <th className={TH}>Who</th>
-                  <th className={TH}>What</th>
-                </tr>
-              </thead>
-              <tbody>
-                {doc.events.map((e) => (
-                  <tr key={e.id}>
-                    <td className={`${TD} whitespace-nowrap`}>{formatDateTime(e.at)}</td>
-                    <td className={TD}>
-                      {e.actor || "—"}
-                      <div className="text-[11px] text-ink-500">{e.roles}</div>
-                    </td>
-                    <td className={TD}>
-                      {e.action.replace(/_/g, " ")}
-                      {e.from || e.to ? ` (${e.from || "—"} → ${e.to || "—"})` : ""}
-                      {e.reason && <div className="text-[11px] text-ink-500">{e.reason}</div>}
-                    </td>
+            <div className="overflow-x-auto">
+              <table className={`${TABLE} mt-3`} aria-label="Document audit history">
+                <thead>
+                  <tr>
+                    <th className={TH}>When</th>
+                    <th className={TH}>Who</th>
+                    <th className={TH}>What</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
+                </thead>
+                <tbody>
+                  {doc.events.map((e) => (
+                    <tr key={e.id}>
+                      <td className={`${TD} whitespace-nowrap`}>{formatDateTime(e.at)}</td>
+                      <td className={TD}>
+                        {e.actor || "—"}
+                        <div className="text-[11px] text-ink-500">{e.roles}</div>
+                      </td>
+                      <td className={TD}>
+                        {e.action.replace(/_/g, " ")}
+                        {e.from || e.to ? ` (${e.from || "—"} → ${e.to || "—"})` : ""}
+                        {e.reason && <div className="text-[11px] text-ink-500">{e.reason}</div>}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
           </Card>
 
           <Card title="Disclosure log" bodyClassName="p-0">
             {doc.disclosures.length === 0 ? (
               <p className="px-4 py-3 text-[12.5px] text-ink-500">Not released.</p>
             ) : (
-              <table className={TABLE} aria-label="Disclosure log">
-                <thead>
-                  <tr>
-                    <th className={TH}>Released</th>
-                    <th className={TH}>To / purpose</th>
-                    <th className={TH}>Basis</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {doc.disclosures.map((d) => (
-                    <tr key={d.id}>
-                      <td className={TD}>
-                        {formatDateTime(d.released_at)}
-                        <div className="text-[11px] text-ink-500">
-                          {d.released_by} · v{d.version} · {d.channel}
-                        </div>
-                      </td>
-                      <td className={TD}>
-                        {recipientLabel(d.recipient_type)}
-                        {d.recipient_organization && ` — ${d.recipient_organization}`}
-                        <div className="text-[11px] text-ink-500">{d.purpose}</div>
-                      </td>
-                      <td className={TD}>
-                        {d.legal_basis}
-                        {d.legal_basis_reference && (
-                          <div className="text-[11px] text-ink-500">{d.legal_basis_reference}</div>
-                        )}
-                      </td>
+              <div className="overflow-x-auto">
+                <table className={TABLE} aria-label="Disclosure log">
+                  <thead>
+                    <tr>
+                      <th className={TH}>Released</th>
+                      <th className={TH}>To / purpose</th>
+                      <th className={TH}>Basis</th>
                     </tr>
-                  ))}
-                </tbody>
-              </table>
+                  </thead>
+                  <tbody>
+                    {doc.disclosures.map((d) => (
+                      <tr key={d.id}>
+                        <td className={TD}>
+                          {formatDateTime(d.released_at)}
+                          <div className="text-[11px] text-ink-500">
+                            {d.released_by} · v{d.version} · {d.channel}
+                          </div>
+                        </td>
+                        <td className={TD}>
+                          {recipientLabel(d.recipient_type)}
+                          {d.recipient_organization && ` — ${d.recipient_organization}`}
+                          <div className="text-[11px] text-ink-500">{d.purpose}</div>
+                        </td>
+                        <td className={TD}>
+                          {d.legal_basis}
+                          {d.legal_basis_reference && (
+                            <div className="text-[11px] text-ink-500">
+                              {d.legal_basis_reference}
+                            </div>
+                          )}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
             )}
           </Card>
         </div>

@@ -213,49 +213,51 @@ function AskForm({ stores, onDone }: { stores: Store[]; onDone: () => void }) {
           </ul>
         )}
         {lines.length > 0 && (
-          <table className={TABLE}>
-            <thead>
-              <tr>
-                <th className={TH}>Medicine</th>
-                <th className={TH}>Quantity</th>
-                <th className={TH}>
-                  <span className="sr-only">Remove</span>
-                </th>
-              </tr>
-            </thead>
-            <tbody>
-              {lines.map((l, i) => (
-                <tr key={l.drug.code}>
-                  <td className={TD}>{l.drug.label}</td>
-                  <td className={TD}>
-                    <input
-                      type="number"
-                      min={1}
-                      aria-label={`Quantity of ${l.drug.label}`}
-                      className={`${INPUT} w-28`}
-                      value={l.quantity}
-                      onChange={(e) =>
-                        setLines((ls) =>
-                          ls.map((x, j) =>
-                            j === i ? { ...x, quantity: Number(e.target.value) } : x,
-                          ),
-                        )
-                      }
-                    />
-                  </td>
-                  <td className={TD}>
-                    <button
-                      type="button"
-                      className={BTN_SM}
-                      onClick={() => setLines((ls) => ls.filter((_, j) => j !== i))}
-                    >
-                      Remove
-                    </button>
-                  </td>
+          <div className="overflow-x-auto">
+            <table className={TABLE}>
+              <thead>
+                <tr>
+                  <th className={TH}>Medicine</th>
+                  <th className={TH}>Quantity</th>
+                  <th className={TH}>
+                    <span className="sr-only">Remove</span>
+                  </th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
+              </thead>
+              <tbody>
+                {lines.map((l, i) => (
+                  <tr key={l.drug.code}>
+                    <td className={TD}>{l.drug.label}</td>
+                    <td className={TD}>
+                      <input
+                        type="number"
+                        min={1}
+                        aria-label={`Quantity of ${l.drug.label}`}
+                        className={`${INPUT} w-28`}
+                        value={l.quantity}
+                        onChange={(e) =>
+                          setLines((ls) =>
+                            ls.map((x, j) =>
+                              j === i ? { ...x, quantity: Number(e.target.value) } : x,
+                            ),
+                          )
+                        }
+                      />
+                    </td>
+                    <td className={TD}>
+                      <button
+                        type="button"
+                        className={BTN_SM}
+                        onClick={() => setLines((ls) => ls.filter((_, j) => j !== i))}
+                      >
+                        Remove
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         )}
         <Field label="Note (optional)" htmlFor="req-note">
           <input
@@ -405,40 +407,42 @@ function RequestRow({
               The supplying store has no in-date stock of these medicines.
             </p>
           ) : (
-            <table className={TABLE}>
-              <thead>
-                <tr>
-                  <th className={TH}>Batch</th>
-                  <th className={TH}>On hand</th>
-                  <th className={TH}>Issue</th>
-                </tr>
-              </thead>
-              <tbody>
-                {plan.map((p, i) => (
-                  <tr key={p.stock_item}>
-                    <td className={TD}>{p.label}</td>
-                    <td className={TD}>{p.available}</td>
-                    <td className={TD}>
-                      <input
-                        type="number"
-                        min={0}
-                        max={p.available}
-                        aria-label={`Quantity to issue from ${p.label}`}
-                        className={`${INPUT} w-24`}
-                        value={p.quantity}
-                        onChange={(e) =>
-                          setPlan((ps) =>
-                            ps.map((x, j) =>
-                              j === i ? { ...x, quantity: Number(e.target.value) } : x,
-                            ),
-                          )
-                        }
-                      />
-                    </td>
+            <div className="overflow-x-auto">
+              <table className={TABLE}>
+                <thead>
+                  <tr>
+                    <th className={TH}>Batch</th>
+                    <th className={TH}>On hand</th>
+                    <th className={TH}>Issue</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
+                </thead>
+                <tbody>
+                  {plan.map((p, i) => (
+                    <tr key={p.stock_item}>
+                      <td className={TD}>{p.label}</td>
+                      <td className={TD}>{p.available}</td>
+                      <td className={TD}>
+                        <input
+                          type="number"
+                          min={0}
+                          max={p.available}
+                          aria-label={`Quantity to issue from ${p.label}`}
+                          className={`${INPUT} w-24`}
+                          value={p.quantity}
+                          onChange={(e) =>
+                            setPlan((ps) =>
+                              ps.map((x, j) =>
+                                j === i ? { ...x, quantity: Number(e.target.value) } : x,
+                              ),
+                            )
+                          }
+                        />
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
           )}
           <div className="flex gap-2">
             <button

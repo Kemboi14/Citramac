@@ -52,6 +52,7 @@ export function SecurityAuditLogsPage() {
       <div className="flex items-center gap-2 rounded-lg border border-surface-border bg-surface-card px-3 py-2 shadow-sm sm:w-96">
         <Search className="h-4 w-4 text-ink-400" />
         <input
+          aria-label="Search actor, tenant, action"
           className="w-full text-sm text-ink-900 outline-none"
           placeholder="Search actor, tenant, action…"
           value={q}

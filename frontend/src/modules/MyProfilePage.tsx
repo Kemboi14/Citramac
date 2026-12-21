@@ -119,6 +119,7 @@ export function MyProfilePage() {
               First name
             </label>
             <input
+              aria-label="First name"
               type="text"
               value={firstName}
               onChange={(e) => setFirstName(e.target.value)}
@@ -130,6 +131,7 @@ export function MyProfilePage() {
               Last name
             </label>
             <input
+              aria-label="Last name"
               type="text"
               value={lastName}
               onChange={(e) => setLastName(e.target.value)}
@@ -141,6 +143,7 @@ export function MyProfilePage() {
               Mobile phone number
             </label>
             <input
+              aria-label="Mobile phone number"
               type="tel"
               value={phone}
               onChange={(e) => setPhone(e.target.value)}
@@ -153,6 +156,7 @@ export function MyProfilePage() {
               Organization
             </label>
             <input
+              aria-label="Organization"
               type="text"
               disabled
               value={profile.organization_name ?? "Platform"}

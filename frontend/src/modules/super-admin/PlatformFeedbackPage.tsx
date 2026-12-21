@@ -106,6 +106,7 @@ export function PlatformFeedbackPage() {
           ))}
         </select>
         <input
+          aria-label="Search name, role or feedback"
           className={`${INPUT} w-64`}
           type="search"
           placeholder="Search name, role or feedback"

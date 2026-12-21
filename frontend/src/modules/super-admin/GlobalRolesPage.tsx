@@ -380,110 +380,112 @@ export function GlobalRolesPage() {
           </div>
         )}
 
-        <table className="mt-4 w-full text-left text-sm">
-          <thead className="border-b border-surface-border text-xs font-semibold uppercase tracking-wide text-ink-500">
-            <tr>
-              <th className="px-6 py-3">Name</th>
-              <th className="px-6 py-3">Email</th>
-              <th className="px-6 py-3">Assign Role</th>
-              <th className="px-6 py-3">Status</th>
-              <th className="px-6 py-3">Last Login</th>
-              <th className="px-6 py-3">Actions</th>
-            </tr>
-          </thead>
-          <tbody>
-            {staff.map((s) => (
-              <tr key={s.id} className="border-b border-surface-border last:border-0">
-                <td className="px-6 py-3 font-medium text-ink-900">
-                  {s.first_name} {s.last_name}
-                </td>
-                <td className="px-6 py-3 text-ink-700">{s.email}</td>
-                <td className="px-6 py-3">
-                  {s.is_superuser ? (
-                    <span className="text-ink-700">Super Admin</span>
-                  ) : (
-                    <select
-                      className={FIELD_CLASS}
-                      aria-label={`Role for ${s.first_name} ${s.last_name}`}
-                      value={s.roles[0] ?? ""}
-                      disabled={busy || inviteRoles.length === 0}
-                      onChange={(event) =>
-                        event.target.value &&
-                        setPendingStaffRole({ staff: s, roleId: event.target.value })
-                      }
-                    >
-                      <option value="">No role</option>
-                      {s.roles[0] !== undefined &&
-                        !inviteRoles.some((role) => role.id === s.roles[0]) && (
-                          <option value={s.roles[0]} disabled>
-                            {roleName(s.roles[0])}
-                          </option>
-                        )}
-                      {inviteRoles.map((role) => (
-                        <option key={role.id} value={role.id}>
-                          {role.name}
-                        </option>
-                      ))}
-                    </select>
-                  )}
-                </td>
-                <td className="px-6 py-3">
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <span
-                      className={`rounded-full px-2 py-0.5 text-xs font-semibold ${
-                        s.is_active
-                          ? "bg-brand-green-tint text-brand-green-dark"
-                          : "bg-status-red-tint text-status-red"
-                      }`}
-                    >
-                      {s.is_active ? "Active" : s.last_login ? "Inactive" : "Invite pending"}
-                    </span>
-                    {s.is_locked && (
-                      <span className="rounded-full bg-status-red-tint px-2 py-0.5 text-xs font-semibold text-status-red">
-                        Locked
-                      </span>
-                    )}
-                    <InviteEmailPill invite={s.invite_email} />
-                  </div>
-                </td>
-                <td className="px-6 py-3 text-ink-700">
-                  {s.last_login ? new Date(s.last_login).toLocaleString() : "Never"}
-                </td>
-                <td className="px-6 py-3">
-                  <div className="flex flex-wrap gap-3">
-                    {!s.is_active && !s.last_login && (
-                      <button
-                        type="button"
-                        disabled={resendingId === s.id}
-                        className="text-sm font-semibold text-brand-green hover:underline disabled:opacity-60"
-                        onClick={() => handleResendInvite(s)}
-                      >
-                        {resendingId === s.id ? "Sending…" : "Resend invite"}
-                      </button>
-                    )}
-                    {s.is_locked && (
-                      <button
-                        type="button"
-                        disabled={unlockingId === s.id}
-                        className="text-sm font-semibold text-brand-green hover:underline disabled:opacity-60"
-                        onClick={() => handleUnlock(s)}
-                      >
-                        {unlockingId === s.id ? "Unlocking…" : "Unlock"}
-                      </button>
-                    )}
-                  </div>
-                </td>
-              </tr>
-            ))}
-            {staff.length === 0 && (
+        <div className="overflow-x-auto">
+          <table className="mt-4 w-full text-left text-sm">
+            <thead className="border-b border-surface-border text-xs font-semibold uppercase tracking-wide text-ink-500">
               <tr>
-                <td colSpan={6} className="px-6 py-6 text-center text-ink-500">
-                  No platform team members yet.
-                </td>
+                <th className="px-6 py-3">Name</th>
+                <th className="px-6 py-3">Email</th>
+                <th className="px-6 py-3">Assign Role</th>
+                <th className="px-6 py-3">Status</th>
+                <th className="px-6 py-3">Last Login</th>
+                <th className="px-6 py-3">Actions</th>
               </tr>
-            )}
-          </tbody>
-        </table>
+            </thead>
+            <tbody>
+              {staff.map((s) => (
+                <tr key={s.id} className="border-b border-surface-border last:border-0">
+                  <td className="px-6 py-3 font-medium text-ink-900">
+                    {s.first_name} {s.last_name}
+                  </td>
+                  <td className="px-6 py-3 text-ink-700">{s.email}</td>
+                  <td className="px-6 py-3">
+                    {s.is_superuser ? (
+                      <span className="text-ink-700">Super Admin</span>
+                    ) : (
+                      <select
+                        className={FIELD_CLASS}
+                        aria-label={`Role for ${s.first_name} ${s.last_name}`}
+                        value={s.roles[0] ?? ""}
+                        disabled={busy || inviteRoles.length === 0}
+                        onChange={(event) =>
+                          event.target.value &&
+                          setPendingStaffRole({ staff: s, roleId: event.target.value })
+                        }
+                      >
+                        <option value="">No role</option>
+                        {s.roles[0] !== undefined &&
+                          !inviteRoles.some((role) => role.id === s.roles[0]) && (
+                            <option value={s.roles[0]} disabled>
+                              {roleName(s.roles[0])}
+                            </option>
+                          )}
+                        {inviteRoles.map((role) => (
+                          <option key={role.id} value={role.id}>
+                            {role.name}
+                          </option>
+                        ))}
+                      </select>
+                    )}
+                  </td>
+                  <td className="px-6 py-3">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span
+                        className={`rounded-full px-2 py-0.5 text-xs font-semibold ${
+                          s.is_active
+                            ? "bg-brand-green-tint text-brand-green-dark"
+                            : "bg-status-red-tint text-status-red"
+                        }`}
+                      >
+                        {s.is_active ? "Active" : s.last_login ? "Inactive" : "Invite pending"}
+                      </span>
+                      {s.is_locked && (
+                        <span className="rounded-full bg-status-red-tint px-2 py-0.5 text-xs font-semibold text-status-red">
+                          Locked
+                        </span>
+                      )}
+                      <InviteEmailPill invite={s.invite_email} />
+                    </div>
+                  </td>
+                  <td className="px-6 py-3 text-ink-700">
+                    {s.last_login ? new Date(s.last_login).toLocaleString() : "Never"}
+                  </td>
+                  <td className="px-6 py-3">
+                    <div className="flex flex-wrap gap-3">
+                      {!s.is_active && !s.last_login && (
+                        <button
+                          type="button"
+                          disabled={resendingId === s.id}
+                          className="text-sm font-semibold text-brand-green hover:underline disabled:opacity-60"
+                          onClick={() => handleResendInvite(s)}
+                        >
+                          {resendingId === s.id ? "Sending…" : "Resend invite"}
+                        </button>
+                      )}
+                      {s.is_locked && (
+                        <button
+                          type="button"
+                          disabled={unlockingId === s.id}
+                          className="text-sm font-semibold text-brand-green hover:underline disabled:opacity-60"
+                          onClick={() => handleUnlock(s)}
+                        >
+                          {unlockingId === s.id ? "Unlocking…" : "Unlock"}
+                        </button>
+                      )}
+                    </div>
+                  </td>
+                </tr>
+              ))}
+              {staff.length === 0 && (
+                <tr>
+                  <td colSpan={6} className="px-6 py-6 text-center text-ink-500">
+                    No platform team members yet.
+                  </td>
+                </tr>
+              )}
+            </tbody>
+          </table>
+        </div>
       </div>
       <ConfirmDialog
         open={confirmSuperAdmin}

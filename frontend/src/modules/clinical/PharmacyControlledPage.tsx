@@ -245,64 +245,66 @@ function MarkedCard({
         {marked.length === 0 ? (
           <p className="text-sm text-ink-700">No medicine is marked controlled.</p>
         ) : (
-          <table className={TABLE}>
-            <thead>
-              <tr>
-                <th className={TH}>Medicine</th>
-                <th className={TH}>Note</th>
-                <th className={TH}>Marked by</th>
-                {canManage && (
-                  <th className={TH}>
-                    <span className="sr-only">Actions</span>
-                  </th>
-                )}
-              </tr>
-            </thead>
-            <tbody>
-              {marked.map((m) => (
-                <tr key={m.id}>
-                  <td className={TD}>{m.drug_label}</td>
-                  <td className={TD}>{m.note}</td>
-                  <td className={TD}>
-                    {m.marked_by_name} · {formatDateTime(m.marked_at)}
-                  </td>
+          <div className="overflow-x-auto">
+            <table className={TABLE}>
+              <thead>
+                <tr>
+                  <th className={TH}>Medicine</th>
+                  <th className={TH}>Note</th>
+                  <th className={TH}>Marked by</th>
                   {canManage && (
-                    <td className={`${TD} text-right`}>
-                      {removing === m.id ? (
-                        <div className="flex justify-end gap-2">
-                          <input
-                            className={`${INPUT} !w-auto`}
-                            aria-label="Why it is no longer controlled"
-                            placeholder="Why it is no longer controlled"
-                            value={reason}
-                            onChange={(e) => setReason(e.target.value)}
-                          />
+                    <th className={TH}>
+                      <span className="sr-only">Actions</span>
+                    </th>
+                  )}
+                </tr>
+              </thead>
+              <tbody>
+                {marked.map((m) => (
+                  <tr key={m.id}>
+                    <td className={TD}>{m.drug_label}</td>
+                    <td className={TD}>{m.note}</td>
+                    <td className={TD}>
+                      {m.marked_by_name} · {formatDateTime(m.marked_at)}
+                    </td>
+                    {canManage && (
+                      <td className={`${TD} text-right`}>
+                        {removing === m.id ? (
+                          <div className="flex justify-end gap-2">
+                            <input
+                              className={`${INPUT} !w-auto`}
+                              aria-label="Why it is no longer controlled"
+                              placeholder="Why it is no longer controlled"
+                              value={reason}
+                              onChange={(e) => setReason(e.target.value)}
+                            />
+                            <button
+                              type="button"
+                              className={`${BTN_GHOST} ${BTN_SM}`}
+                              disabled={!reason.trim()}
+                              onClick={() =>
+                                void run(() => unmarkControlled(accessToken!, m.id, reason.trim()))
+                              }
+                            >
+                              Remove
+                            </button>
+                          </div>
+                        ) : (
                           <button
                             type="button"
                             className={`${BTN_GHOST} ${BTN_SM}`}
-                            disabled={!reason.trim()}
-                            onClick={() =>
-                              void run(() => unmarkControlled(accessToken!, m.id, reason.trim()))
-                            }
+                            onClick={() => setRemoving(m.id)}
                           >
-                            Remove
+                            Remove…
                           </button>
-                        </div>
-                      ) : (
-                        <button
-                          type="button"
-                          className={`${BTN_GHOST} ${BTN_SM}`}
-                          onClick={() => setRemoving(m.id)}
-                        >
-                          Remove…
-                        </button>
-                      )}
-                    </td>
-                  )}
-                </tr>
-              ))}
-            </tbody>
-          </table>
+                        )}
+                      </td>
+                    )}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         )}
         {canManage && (
           <div className="flex flex-col gap-2">
@@ -423,36 +425,38 @@ function RegisterCard({ marked, stores }: { marked: ControlledMedicine[]; stores
           <p className="text-sm text-ink-700">No stock of this medicine in this store.</p>
         )}
         {rows && rows.length > 0 && (
-          <table className={TABLE}>
-            <thead>
-              <tr>
-                <th className={TH}>Date</th>
-                <th className={TH}>Entry</th>
-                <th className={TH}>Batch</th>
-                <th className={`${TH} text-right`}>In / out</th>
-                <th className={`${TH} text-right`}>Balance</th>
-                <th className={TH}>By</th>
-                <th className={TH}>Checked by</th>
-                <th className={TH}>Client</th>
-              </tr>
-            </thead>
-            <tbody>
-              {rows.map((r, i) => (
-                <tr key={i}>
-                  <td className={TD}>{r.at ? formatDateTime(r.at) : "—"}</td>
-                  <td className={TD}>{r.type}</td>
-                  <td className={TD}>{r.batch}</td>
-                  <td className={`${TD} text-right tabular-nums`}>
-                    {r.quantity > 0 ? `+${r.quantity}` : r.quantity}
-                  </td>
-                  <td className={`${TD} text-right tabular-nums`}>{r.balance}</td>
-                  <td className={TD}>{r.by}</td>
-                  <td className={TD}>{r.checked_by}</td>
-                  <td className={TD}>{r.client}</td>
+          <div className="overflow-x-auto">
+            <table className={TABLE}>
+              <thead>
+                <tr>
+                  <th className={TH}>Date</th>
+                  <th className={TH}>Entry</th>
+                  <th className={TH}>Batch</th>
+                  <th className={`${TH} text-right`}>In / out</th>
+                  <th className={`${TH} text-right`}>Balance</th>
+                  <th className={TH}>By</th>
+                  <th className={TH}>Checked by</th>
+                  <th className={TH}>Client</th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
+              </thead>
+              <tbody>
+                {rows.map((r, i) => (
+                  <tr key={i}>
+                    <td className={TD}>{r.at ? formatDateTime(r.at) : "—"}</td>
+                    <td className={TD}>{r.type}</td>
+                    <td className={TD}>{r.batch}</td>
+                    <td className={`${TD} text-right tabular-nums`}>
+                      {r.quantity > 0 ? `+${r.quantity}` : r.quantity}
+                    </td>
+                    <td className={`${TD} text-right tabular-nums`}>{r.balance}</td>
+                    <td className={TD}>{r.by}</td>
+                    <td className={TD}>{r.checked_by}</td>
+                    <td className={TD}>{r.client}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         )}
       </div>
     </Card>

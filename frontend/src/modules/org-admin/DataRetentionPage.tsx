@@ -1231,6 +1231,7 @@ function ArchivedSection() {
         <div className="relative">
           <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-ink-400" />
           <input
+            aria-label="Search name, UHID or client number"
             className={`${FIELD_CLASS} w-72 pl-8`}
             placeholder="Search name, UHID or client number…"
             value={search}
@@ -1427,6 +1428,7 @@ function LegalHoldsSection() {
           <div className="relative">
             <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-ink-400" />
             <input
+              aria-label="Name, UHID, client no. or national ID"
               className={`${FIELD_CLASS} w-72 pl-8`}
               placeholder="Name, UHID, client no. or national ID…"
               value={search}

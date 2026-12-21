@@ -168,6 +168,7 @@ export function DownloadRequestsPage() {
                 {declining === r.id && (
                   <div className="flex flex-wrap gap-2">
                     <input
+                      aria-label="Why is the download declined?"
                       className="min-w-[240px] flex-1 rounded-sm border border-surface-border bg-surface-card px-3 py-2 text-[12.5px] outline-none focus:border-brand-green"
                       placeholder="Why is the download declined?"
                       value={reason}

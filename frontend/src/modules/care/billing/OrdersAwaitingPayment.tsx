@@ -71,54 +71,56 @@ export function OrdersAwaitingPayment() {
           <p className="px-[18px] pb-4 text-sm text-ink-700">Nothing is waiting for payment.</p>
         ) : (
           orders && (
-            <table className={TABLE}>
-              <thead>
-                <tr>
-                  <th className={TH}>Client</th>
-                  <th className={TH}>Order</th>
-                  <th className={TH}>Status</th>
-                  <th className={TH}>
-                    <span className="sr-only">Actions</span>
-                  </th>
-                </tr>
-              </thead>
-              <tbody>
-                {orders.map((o) => (
-                  <tr key={`${o.kind}-${o.id}`}>
-                    <td className={TD}>
-                      {o.client_name}
-                      <div className="text-[12px] text-ink-500">{o.client_number}</div>
-                    </td>
-                    <td className={TD}>
-                      {o.kind === "medication" ? "Medicine" : "Lab test"}: {o.what}
-                      <div className="text-[12px] text-ink-500">
-                        {o.ordered_by || "—"} · {formatDateTime(o.ordered_at)}
-                      </div>
-                    </td>
-                    <td className={TD}>
-                      <OrderPaymentStatus clearance={o.clearance} compact />
-                    </td>
-                    <td className={TD}>
-                      <div className="flex flex-col items-start gap-1.5">
-                        {canBill && !o.on_bill && (
-                          <AddToBill
-                            item={{ ...o, quantity: 1 }}
-                            services={services}
-                            onAdded={() => void load()}
-                          />
-                        )}
-                        <Link
-                          className="text-[12.5px] font-semibold text-brand-green hover:underline"
-                          to={`/clinical/clients/${o.client_id}/billing`}
-                        >
-                          {o.on_bill ? "Take payment" : "Open client billing"}
-                        </Link>
-                      </div>
-                    </td>
+            <div className="overflow-x-auto">
+              <table className={TABLE}>
+                <thead>
+                  <tr>
+                    <th className={TH}>Client</th>
+                    <th className={TH}>Order</th>
+                    <th className={TH}>Status</th>
+                    <th className={TH}>
+                      <span className="sr-only">Actions</span>
+                    </th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
+                </thead>
+                <tbody>
+                  {orders.map((o) => (
+                    <tr key={`${o.kind}-${o.id}`}>
+                      <td className={TD}>
+                        {o.client_name}
+                        <div className="text-[12px] text-ink-500">{o.client_number}</div>
+                      </td>
+                      <td className={TD}>
+                        {o.kind === "medication" ? "Medicine" : "Lab test"}: {o.what}
+                        <div className="text-[12px] text-ink-500">
+                          {o.ordered_by || "—"} · {formatDateTime(o.ordered_at)}
+                        </div>
+                      </td>
+                      <td className={TD}>
+                        <OrderPaymentStatus clearance={o.clearance} compact />
+                      </td>
+                      <td className={TD}>
+                        <div className="flex flex-col items-start gap-1.5">
+                          {canBill && !o.on_bill && (
+                            <AddToBill
+                              item={{ ...o, quantity: 1 }}
+                              services={services}
+                              onAdded={() => void load()}
+                            />
+                          )}
+                          <Link
+                            className="text-[12.5px] font-semibold text-brand-green hover:underline"
+                            to={`/clinical/clients/${o.client_id}/billing`}
+                          >
+                            {o.on_bill ? "Take payment" : "Open client billing"}
+                          </Link>
+                        </div>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
           )
         )}
         {notCharged.length > 0 && (
@@ -131,40 +133,42 @@ export function OrdersAwaitingPayment() {
               linked to the medicine or test. Add each to the bill; tick &ldquo;use this line next
               time&rdquo; and later ones are charged automatically.
             </p>
-            <table className={TABLE}>
-              <thead>
-                <tr>
-                  <th className={TH}>Client</th>
-                  <th className={TH}>Handed over</th>
-                  <th className={TH}>
-                    <span className="sr-only">Actions</span>
-                  </th>
-                </tr>
-              </thead>
-              <tbody>
-                {notCharged.map((n) => (
-                  <tr key={`${n.kind}-${n.id}`}>
-                    <td className={TD}>
-                      {n.client_name}
-                      <div className="text-[12px] text-ink-500">{n.client_number}</div>
-                    </td>
-                    <td className={TD}>
-                      {n.kind === "dispense" ? "Medicine" : "Lab test"}: {n.what}
-                      <div className="text-[12px] text-ink-500">
-                        {n.handed_over_by || "—"} · {formatDateTime(n.handed_over_at)}
-                      </div>
-                    </td>
-                    <td className={TD}>
-                      {canBill ? (
-                        <AddToBill item={n} services={services} onAdded={() => void load()} />
-                      ) : (
-                        <span className="text-[12.5px] text-ink-500">For finance staff</span>
-                      )}
-                    </td>
+            <div className="overflow-x-auto">
+              <table className={TABLE}>
+                <thead>
+                  <tr>
+                    <th className={TH}>Client</th>
+                    <th className={TH}>Handed over</th>
+                    <th className={TH}>
+                      <span className="sr-only">Actions</span>
+                    </th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
+                </thead>
+                <tbody>
+                  {notCharged.map((n) => (
+                    <tr key={`${n.kind}-${n.id}`}>
+                      <td className={TD}>
+                        {n.client_name}
+                        <div className="text-[12px] text-ink-500">{n.client_number}</div>
+                      </td>
+                      <td className={TD}>
+                        {n.kind === "dispense" ? "Medicine" : "Lab test"}: {n.what}
+                        <div className="text-[12px] text-ink-500">
+                          {n.handed_over_by || "—"} · {formatDateTime(n.handed_over_at)}
+                        </div>
+                      </td>
+                      <td className={TD}>
+                        {canBill ? (
+                          <AddToBill item={n} services={services} onAdded={() => void load()} />
+                        ) : (
+                          <span className="text-[12.5px] text-ink-500">For finance staff</span>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
           </>
         )}
       </div>

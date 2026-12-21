@@ -619,6 +619,11 @@ export function BranchesPage() {
         <div className="relative">
           <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-ink-400" />
           <input
+            aria-label={
+              tab === "branches"
+                ? "Search by branch, org, or MFL code…"
+                : "Search by department, org, or branch…"
+            }
             className={`${FIELD_CLASS} w-72 pl-9`}
             placeholder={
               tab === "branches"

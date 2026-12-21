@@ -160,6 +160,7 @@ export function TenantLoginStep({
               <span className="relative flex items-center">
                 <MailIcon className="pointer-events-none absolute left-3 h-[17px] w-[17px] text-ink-400" />
                 <input
+                  aria-label="Email"
                   type="email"
                   autoComplete="email"
                   value={email}

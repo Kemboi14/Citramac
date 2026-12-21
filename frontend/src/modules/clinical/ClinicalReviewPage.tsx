@@ -131,6 +131,7 @@ export function ClinicalReviewPage() {
                 {r.status === "PENDING" && (
                   <div className="mt-3 flex flex-wrap items-end gap-2">
                     <input
+                      aria-label="Review notes"
                       className={`${FIELD_CLASS} w-full flex-1 sm:w-auto`}
                       placeholder="Review notes"
                       value={reviewNotes[r.id] ?? ""}

@@ -113,6 +113,7 @@ export function FamilyAttendancePicker({
             ))}
             {pickClinician ? (
               <select
+                aria-label="Add a clinician"
                 className={`${INPUT} w-auto py-1.5`}
                 autoFocus
                 value=""
@@ -195,6 +196,7 @@ export function FamilyAttendancePicker({
           {adding && (
             <div className="mt-2 grid gap-2 rounded-lg border border-surface-border p-3 sm:grid-cols-3">
               <input
+                aria-label="Full name"
                 className={INPUT}
                 placeholder="Full name *"
                 autoFocus
@@ -202,12 +204,14 @@ export function FamilyAttendancePicker({
                 onChange={(e) => setMember({ ...member, name: e.target.value })}
               />
               <input
+                aria-label="Relationship to the client"
                 className={INPUT}
                 placeholder="Relationship (e.g. Mother)"
                 value={member.relationship}
                 onChange={(e) => setMember({ ...member, relationship: e.target.value })}
               />
               <input
+                aria-label="Phone"
                 className={INPUT}
                 placeholder="Phone"
                 inputMode="tel"

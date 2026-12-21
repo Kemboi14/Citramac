@@ -492,6 +492,7 @@ export function WardBedManagementPage() {
                           </div>
                         )}
                         <select
+                          aria-label="Bed status"
                           className="mt-1 rounded-sm border border-surface-border bg-surface-card px-1 py-0.5 text-[11px] text-ink-900 outline-none"
                           value={bed.status}
                           disabled={busy}

@@ -134,6 +134,7 @@ function DaysListEditor({
       </div>
       <div className="flex items-center gap-2">
         <input
+          aria-label="Days"
           type="number"
           min={1}
           max={max}

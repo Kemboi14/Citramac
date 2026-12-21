@@ -101,6 +101,7 @@ export function LocationFields({
             </select>
           ) : (
             <input
+              aria-label="County"
               className={fieldClass(errors?.county)}
               aria-invalid={Boolean(errors?.county)}
               aria-describedby={errors?.county ? `${errorIdPrefix}-county-error` : undefined}
@@ -130,6 +131,7 @@ export function LocationFields({
             </select>
           ) : (
             <input
+              aria-label="Sub-county"
               className={fieldClass(errors?.subCounty)}
               aria-invalid={Boolean(errors?.subCounty)}
               aria-describedby={errors?.subCounty ? `${errorIdPrefix}-subCounty-error` : undefined}

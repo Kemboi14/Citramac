@@ -1078,6 +1078,7 @@ function OrganizationDrawer({
                   onChange={(e) => setField("primary_color", e.target.value)}
                 />
                 <input
+                  aria-label="Primary colour (hex)"
                   className={`${fieldInputClass("primary_color")} flex-1`}
                   aria-invalid={Boolean(fieldErrors.primary_color)}
                   aria-describedby={
@@ -1777,6 +1778,7 @@ export function OrganizationsPage() {
         <div className="relative">
           <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-ink-400" />
           <input
+            aria-label="Search organizations"
             className={`${FIELD_CLASS} w-72 pl-9`}
             placeholder="Search organizations…"
             value={search}

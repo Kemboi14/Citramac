@@ -747,6 +747,7 @@ export function SubscriptionsPage() {
                 </td>
                 <td className="px-4 py-3">
                   <select
+                    aria-label="Subscription status"
                     className={`rounded-sm border-0 px-2 py-0.5 text-xs font-semibold outline-none ${
                       SUBSCRIPTION_STATUS_TINT[sub.status]
                     }`}

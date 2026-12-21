@@ -152,6 +152,7 @@ export function OatModule({ patientId }: { patientId: string }) {
           ))}
         </select>
         <input
+          aria-label="OAT clinic / service"
           className={INPUT}
           placeholder="OAT clinic / service"
           value={clinic}

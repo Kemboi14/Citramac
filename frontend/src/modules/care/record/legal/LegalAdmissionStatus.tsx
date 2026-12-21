@@ -761,6 +761,7 @@ function VoluntaryForm({ doc, data, busy, run }: PanelProps & { doc: LegalDocume
             </div>
             {sig.signer_kind === "GUARDIAN" && (
               <select
+                aria-label="Parent or guardian who signed"
                 className={INPUT}
                 value={(sig.related_person_id as string) ?? ""}
                 onChange={(e) => setSig({ ...sig, related_person_id: e.target.value })}
@@ -892,6 +893,7 @@ function InvoluntaryForm({ doc, data, busy, run }: PanelProps & { doc: LegalDocu
       {!data.client.id_number_present && draft && (
         <div className="grid grid-cols-1 gap-2 sm:grid-cols-[160px_1fr]">
           <select
+            aria-label="Client identity document type"
             className={INPUT}
             value={clientId.client_id_kind}
             onChange={(e) => setClientId({ ...clientId, client_id_kind: e.target.value })}
@@ -945,6 +947,7 @@ function InvoluntaryForm({ doc, data, busy, run }: PanelProps & { doc: LegalDocu
       <h5 className="mt-2 text-[12px] font-bold">{form.parts.B}</h5>
       {draft && (
         <select
+          aria-label="Applicant"
           className={INPUT}
           value={applicant.applicant_related_person_id}
           onChange={(e) => choosePerson(e.target.value)}
@@ -960,6 +963,7 @@ function InvoluntaryForm({ doc, data, busy, run }: PanelProps & { doc: LegalDocu
       )}
       <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
         <input
+          aria-label={labels.applicantFullName}
           className={INPUT}
           disabled={!draft}
           placeholder={labels.applicantFullName}
@@ -967,6 +971,7 @@ function InvoluntaryForm({ doc, data, busy, run }: PanelProps & { doc: LegalDocu
           onChange={(e) => setApplicant({ ...applicant, applicant_name: e.target.value })}
         />
         <input
+          aria-label={labels.applicantPhone}
           className={INPUT}
           disabled={!draft}
           placeholder={`${labels.applicantPhone} (+254…)`}
@@ -974,6 +979,7 @@ function InvoluntaryForm({ doc, data, busy, run }: PanelProps & { doc: LegalDocu
           onChange={(e) => setApplicant({ ...applicant, applicant_phone: e.target.value })}
         />
         <input
+          aria-label={labels.applicantAddress}
           className={INPUT}
           disabled={!draft}
           placeholder={labels.applicantAddress}
@@ -1004,6 +1010,7 @@ function InvoluntaryForm({ doc, data, busy, run }: PanelProps & { doc: LegalDocu
           )}
         </div>
         <select
+          aria-label="Applicant's relationship to the client"
           className={INPUT}
           disabled={!draft}
           value={applicant.applicant_relationship}
@@ -1107,6 +1114,7 @@ function RecommendationForm({ doc, data, busy, run }: PanelProps & { doc: LegalD
                     onChange={(e) => setExam(e.target.value)}
                   />
                   <select
+                    aria-label="Examination encounter"
                     className={INPUT}
                     value={encounter}
                     onChange={(e) => setEncounter(e.target.value)}

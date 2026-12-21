@@ -74,46 +74,50 @@ export function ReportsPage() {
 
       <div className="grid grid-cols-1 items-start gap-4 sm:grid-cols-2">
         <Card title="Operational overview" bodyClassName="p-0">
-          <table className={TABLE} aria-label="Operational report">
-            <thead>
-              <tr>
-                <th className={TH}>Measure</th>
-                <th className={TH}>Current</th>
-              </tr>
-            </thead>
-            <tbody>
-              {metrics.map(([label, value]) => (
-                <tr key={label} className="hover:bg-surface-bg">
-                  <td className={TD}>{label}</td>
-                  <td className={`${TD} tabular-nums`}>
-                    <strong>{value}</strong>
-                  </td>
+          <div className="overflow-x-auto">
+            <table className={TABLE} aria-label="Operational report">
+              <thead>
+                <tr>
+                  <th className={TH}>Measure</th>
+                  <th className={TH}>Current</th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
+              </thead>
+              <tbody>
+                {metrics.map(([label, value]) => (
+                  <tr key={label} className="hover:bg-surface-bg">
+                    <td className={TD}>{label}</td>
+                    <td className={`${TD} tabular-nums`}>
+                      <strong>{value}</strong>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         </Card>
         <Card title="Clients in care by latest triage priority" bodyClassName="p-0">
-          <table className={TABLE} aria-label="Clients in care by latest triage priority">
-            <thead>
-              <tr>
-                <th className={TH}>Priority</th>
-                <th className={TH}>Clients</th>
-              </tr>
-            </thead>
-            <tbody>
-              {distribution.map(({ priority, count }) => (
-                <tr key={priority} className="hover:bg-surface-bg">
-                  <td className={TD}>
-                    <PriorityPill priority={priority} />
-                  </td>
-                  <td className={`${TD} tabular-nums`}>
-                    <strong>{count}</strong>
-                  </td>
+          <div className="overflow-x-auto">
+            <table className={TABLE} aria-label="Clients in care by latest triage priority">
+              <thead>
+                <tr>
+                  <th className={TH}>Priority</th>
+                  <th className={TH}>Clients</th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
+              </thead>
+              <tbody>
+                {distribution.map(({ priority, count }) => (
+                  <tr key={priority} className="hover:bg-surface-bg">
+                    <td className={TD}>
+                      <PriorityPill priority={priority} />
+                    </td>
+                    <td className={`${TD} tabular-nums`}>
+                      <strong>{count}</strong>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         </Card>
       </div>
     </div>
