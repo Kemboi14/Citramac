@@ -19,6 +19,11 @@ urlpatterns = [
         name="care-approved-assessments",
     ),
     path(
+        "care/facility-settings/",
+        views.FacilitySettingsView.as_view(),
+        name="care-facility-settings",
+    ),
+    path(
         "care/psychotherapy/assist-settings/",
         views.PsychotherapyAssistSettingsView.as_view(),
         name="care-psy-assist-settings",
@@ -168,6 +173,11 @@ urlpatterns = [
         "care/clients/<uuid:patient_id>/triages/<uuid:triage_id>/end/",
         views.ClientTriageEndView.as_view(),
         name="care-client-triage-end",
+    ),
+    path(
+        "care/clients/<uuid:patient_id>/priority-actions/",
+        views.ClientPriorityActionsView.as_view(),
+        name="care-client-priority-actions",
     ),
     path(
         "care/clients/<uuid:patient_id>/banner/",
@@ -410,6 +420,11 @@ urlpatterns = [
         "care/clients/<uuid:patient_id>/safety-plan/sign/",
         plan_views.SafetyPlanSignView.as_view(),
         name="care-safety-plan-sign",
+    ),
+    path(
+        "care/clients/<uuid:patient_id>/safety-plan/defer/",
+        plan_views.SafetyPlanDeferView.as_view(),
+        name="care-safety-plan-defer",
     ),
     path(
         "care/clients/<uuid:patient_id>/safety-plan/copy/",

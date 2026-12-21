@@ -34,6 +34,9 @@ from .models import CarePlan, CareTask
 TRIAGE_TO_PLAN = {
     "safety_plan": "safety",
     "enhanced_observation": "safety",
+    # Meeting 2026-12-18: every recommended assessment reaches the care plan.
+    "suicide_risk_assessment": "safety",
+    "emergency_intervention": "medical_review",
     "psychiatric_review": "psych_review",
     "psychiatric_review_withdrawal": "psych_review",
     "urgent_psychiatric_review": "psych_review",

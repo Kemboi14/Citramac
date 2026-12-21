@@ -114,6 +114,10 @@ export const AutoResizeTextarea = forwardRef<HTMLTextAreaElement, AutoResizeText
 
     const field = (
       <textarea
+        // Clinical notes are read by others: the browser's spell check and, on
+        // phones and tablets, autocorrect are on unless a caller turns them off.
+        spellCheck
+        autoCorrect="on"
         {...props}
         ref={setRef}
         className={plain ? className : `${TEXTAREA} ${className}`}

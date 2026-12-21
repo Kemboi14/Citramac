@@ -1320,6 +1320,8 @@ export function PsychiatryAssessmentPage() {
                         <label className={`${FIELD_LABEL} md:col-span-2`}>
                           Brief scheduling note (optional)
                           <textarea
+                            spellCheck
+                            autoCorrect="on"
                             className={`${INPUT} min-h-20`}
                             maxLength={500}
                             value={sessionNote}

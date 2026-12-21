@@ -308,6 +308,8 @@ export function SupervisionRequestDetailPage() {
               <label className={LABEL_CLASS}>
                 Completion notes (optional)
                 <textarea
+                  spellCheck
+                  autoCorrect="on"
                   rows={4}
                   className={FIELD_CLASS}
                   value={completionNotes}

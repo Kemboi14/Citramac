@@ -1,5 +1,7 @@
 """Safety plan, MDT review and senior co-signature (mockup v4 stage 4)."""
 
+from datetime import timedelta
+
 from django.db import transaction
 from django.utils import timezone
 from rest_framework.exceptions import PermissionDenied, ValidationError
@@ -57,6 +59,58 @@ def save_safety_plan(plan, data):
     if plan.language not in ("en", "sw"):
         raise ValidationError({"language": "Use en or sw."})
     plan.save()
+    return plan
+
+
+DEFER_REASON_MIN = 10
+DEFER_MAX_DAYS = 7
+
+
+@transaction.atomic
+def defer_safety_plan(plan, user, reason, revisit_by):
+    """Meeting 2026-12-18: "unable to establish a safety plan with the client".
+    Recorded on the open draft with the reason and when it will be revisited; the
+    client's Safety Plan tasks stay open (in progress), due at that time, so the
+    plan is not lost. Signing the plan later is what completes them."""
+    from apps.sysadmin_audit.audit import write_event
+    from apps.sysadmin_audit.models import AuditLogEntry
+
+    from .models import CareTask
+
+    plan = SafetyPlan.objects.select_for_update().get(pk=plan.pk)
+    if plan.signed_at:
+        raise ValidationError({"detail": "This version is signed — start a revision."})
+    reason = (reason or "").strip()
+    if len(reason) < DEFER_REASON_MIN:
+        raise ValidationError({"reason": "Say why a plan can't be established with the client."})
+    now = timezone.now()
+    if revisit_by is None or revisit_by <= now:
+        raise ValidationError({"revisit_by": "Choose when the plan will be revisited."})
+    if revisit_by > now + timedelta(days=DEFER_MAX_DAYS):
+        raise ValidationError(
+            {"revisit_by": f"Revisit within {DEFER_MAX_DAYS} days — the risk is current."}
+        )
+    plan.deferred_at = now
+    plan.deferred_by = user
+    plan.deferred_reason = reason
+    plan.revisit_by = revisit_by
+    plan.save(
+        update_fields=["deferred_at", "deferred_by", "deferred_reason", "revisit_by", "updated_at"]
+    )
+    tasks = episode_scope.in_current_episode(
+        CareTask.objects.filter(
+            patient=plan.patient, action_code="safety_plan", status__in=CareTask.OPEN_STATUSES
+        ),
+        plan.patient,
+    )
+    tasks.update(status="PENDING", due_at=revisit_by, updated_at=now)
+    write_event(
+        plan.organization_id,
+        AuditLogEntry.ACTION_UPDATE,
+        "SafetyPlan",
+        plan.id,
+        {"deferred": True, "revisit_by": revisit_by.isoformat(), "version": plan.version},
+    )
     return plan
 
 

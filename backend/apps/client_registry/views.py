@@ -10,6 +10,7 @@ from apps.retention.mixins import NoHardDeleteMixin
 from apps.sysadmin_audit.mixins import AuditedReadMixin
 from config.errors import error_response
 
+from .care_status import care_status
 from .consent import capture_consent
 from .erasure import execute_erasure
 from .identity import generate_citramac_number
@@ -160,22 +161,10 @@ class PatientViewSet(AuditedReadMixin, NoHardDeleteMixin, viewsets.ModelViewSet)
             triage_state = triage.effective_status if triage else ""
             if triage and last_admission and last_admission.admitted_at >= triage.arrival_at:
                 triage_state = ""
-            if admission:
-                status_label = "Inpatient"
-            elif triage_state in TRIAGE_QUEUE_STATES:
+            if not admission and triage_state in TRIAGE_QUEUE_STATES:
                 status_label = EFFECTIVE_STATUS_LABELS[triage_state]
-            elif (
-                last_admission
-                and last_admission.status == "DISCHARGED"
-                and episode
-                and episode.status in EpisodeOfCare.OPEN_STATUSES
-                and (triage is None or last_admission.admitted_at >= triage.arrival_at)
-            ):
-                status_label = "Discharged from inpatient"
-            elif episode:
-                status_label = episode.get_status_display()
             else:
-                status_label = "Active"
+                status_label = care_status(admission, last_admission, episode, triage)
 
             team_parts = []
             clinician = (
@@ -891,6 +880,28 @@ class CaseloadView(APIView):
         ):
             priorities[patient_id] = priority
 
+        # Meeting 2026-12-18: open Priority Clinical Actions per client.
+        from apps.care_pathway import priority_actions
+
+        pca_counts = priority_actions.open_counts(patient_ids)
+
+        # Meeting 2026-12-18 (item 5): the same client status as the registry.
+        from apps.care_pathway.models import EpisodeOfCare
+
+        latest_admission = {}
+        for adm in Admission.objects.filter(patient_id__in=patient_ids).order_by("admitted_at"):
+            latest_admission[adm.patient_id] = adm
+        episodes = {}
+        for episode in EpisodeOfCare.objects.filter(patient_id__in=patient_ids).order_by(
+            "period_start"
+        ):
+            episodes[episode.patient_id] = episode
+        latest_triage = {}
+        for triage in TriageEncounter.objects.filter(patient_id__in=patient_ids).order_by(
+            "arrival_at"
+        ):
+            latest_triage[triage.patient_id] = triage
+
         next_appointments = {}
         for appointment in Appointment.objects.filter(
             patient_id__in=patient_ids,
@@ -914,8 +925,14 @@ class CaseloadView(APIView):
                     "care_setting": "INPATIENT" if admission else "OUTPATIENT",
                     "ward": admission.bed.ward.name if admission else None,
                     "bed": admission.bed.bed_number if admission else None,
-                    "status": admission.get_status_display() if admission else "Active",
+                    "status": care_status(
+                        admission,
+                        latest_admission.get(patient.id),
+                        episodes.get(patient.id),
+                        latest_triage.get(patient.id),
+                    ),
                     "priority": priorities.get(patient.id, ""),
+                    "priority_actions_open": pca_counts.get(patient.id, 0),
                     "diagnosis": (
                         {
                             "code": diagnosis.shown_code,

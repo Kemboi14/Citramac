@@ -321,6 +321,8 @@ function HandoverForm({
             {p.label} {p.required && <span className="text-priority-red">*</span>}
           </span>
           <textarea
+            spellCheck
+            autoCorrect="on"
             className={INPUT}
             rows={2}
             placeholder={p.hint}

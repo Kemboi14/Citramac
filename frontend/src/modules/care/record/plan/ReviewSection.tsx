@@ -155,6 +155,8 @@ export function ReviewSection({
                 Summary of the review <span className="text-priority-red">*</span>
               </span>
               <textarea
+                spellCheck
+                autoCorrect="on"
                 className={INPUT}
                 rows={3}
                 placeholder="Progress against the goals, what the team agreed and why"

@@ -33,10 +33,14 @@ export function AllergySection({
   patientId,
   vs,
   onChanged,
+  thirdParty = false,
 }: {
   patientId: string;
   vs: ValueSetsApi;
   onChanged: () => void;
+  /** At triage, someone other than the client is giving the information: what is
+   * added is kept unconfirmed for the clinician at intake (meeting 2026-12-18). */
+  thirdParty?: boolean;
 }) {
   const { accessToken } = useAuth();
   const [data, setData] = useState<IntakeAllergy | null>(null);
@@ -140,6 +144,34 @@ export function AllergySection({
         </label>
       </div>
 
+      {!thirdParty &&
+        data.info_source === "THIRD_PARTY_REPORT" &&
+        !data.confirmed_at &&
+        data.status !== "UNKNOWN" && (
+          <Callout tone="warning">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span>
+                This allergy information was given by someone other than the client. Confirm it with
+                the client.
+              </span>
+              <button
+                type="button"
+                className={`${BTN} ${BTN_SM}`}
+                disabled={busy}
+                onClick={() =>
+                  void run((t) =>
+                    updateIntakeAllergy(t, patientId, {
+                      confirm: true,
+                      info_source: "CLIENT_REPORT",
+                    }),
+                  )
+                }
+              >
+                Confirmed with the client
+              </button>
+            </div>
+          </Callout>
+        )}
       {data.status === "UNKNOWN" && (
         <Callout tone="warning">
           Allergy status unknown — prescribing stays locked until it is recorded.
@@ -266,6 +298,7 @@ export function AllergySection({
         <AddAllergyDialog
           patientId={patientId}
           vs={vs}
+          unconfirmed={thirdParty}
           onClose={() => setAdding(false)}
           onSaved={(next) => {
             setAdding(false);
@@ -283,9 +316,11 @@ function AddAllergyDialog({
   vs,
   onClose,
   onSaved,
+  unconfirmed = false,
 }: {
   patientId: string;
   vs: ValueSetsApi;
+  unconfirmed?: boolean;
   onClose: () => void;
   onSaved: (data: IntakeAllergy) => void;
 }) {
@@ -312,6 +347,7 @@ function AddAllergyDialog({
       ...form,
       substance: form.substance.trim(),
       reaction: form.reaction.trim(),
+      unconfirmed: unconfirmed || undefined,
     })
       .then(onSaved)
       .catch((e) => setError(errorText(e, "Couldn't add the allergy.")))

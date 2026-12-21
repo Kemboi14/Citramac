@@ -60,13 +60,24 @@ EFFECTIVE_STATUS_LABELS = {
 
 
 def concept_labels():
-    """(valueset id, code) → display, for every active served concept."""
-    return {
+    """(valueset id, code) → display, for every active served concept, with
+    the current organisation's waiting areas (facility_settings)."""
+    from apps.tenancy.context import get_current_organization_id
+    from apps.tenancy.models import Organization
+
+    from . import facility_settings
+
+    labels = {
         (valueset_id, code): display
         for valueset_id, code, display in LocalConcept.objects.filter(active=True).values_list(
             "valueset_id", "code", "display"
         )
     }
+    org_id = get_current_organization_id()
+    if org_id:
+        org = Organization.objects.filter(pk=org_id).first()
+        labels.update(facility_settings.labels_for(org))
+    return labels
 
 
 def user_display(user):
@@ -283,7 +294,7 @@ def _apply_details(patient, data, clear=False):
     if data.get("sex"):
         patient.gender = _coded(data, "sex", Patient.GENDER_CHOICES)
     take("contact_phone", "phone")
-    take("address")
+    _apply_address(patient, data, clear)
     take("id_document_type")
     take("id_document_number")
     take("preferred_language")
@@ -326,6 +337,75 @@ def _apply_details(patient, data, clear=False):
             patient.national_id = data["id_document_number"]
         elif data.get("id_document_type") == "PASSPORT":
             patient.passport_number = data["id_document_number"]
+
+
+ADDRESS_PARTS = {
+    Patient.ADDRESS_LOCAL: ("po_box", "postal_code", "town", "county"),
+    Patient.ADDRESS_INTERNATIONAL: (
+        "street",
+        "unit",
+        "city",
+        "state_province",
+        "postal_code",
+        "country",
+    ),
+}
+ADDRESS_FIELDS = (
+    "po_box",
+    "postal_code",
+    "town",
+    "county",
+    "street",
+    "unit",
+    "city",
+    "state_province",
+    "country",
+)
+
+
+def compose_address(patient):
+    """The one-line address every screen and print reads, from the parts."""
+    if patient.address_format == Patient.ADDRESS_LOCAL:
+        box = f"P.O. Box {patient.po_box}" if patient.po_box else ""
+        if box and patient.postal_code:
+            box = f"{box}-{patient.postal_code}"
+        county = f"{patient.county} County" if patient.county else ""
+        parts = [box, patient.town, county]
+    elif patient.address_format == Patient.ADDRESS_INTERNATIONAL:
+        parts = [
+            patient.street,
+            f"Unit {patient.unit}" if patient.unit else "",
+            patient.city,
+            " ".join(p for p in (patient.state_province, patient.postal_code) if p),
+            patient.country,
+        ]
+    else:
+        return patient.address
+    return ", ".join(p for p in parts if p)
+
+
+def _apply_address(patient, data, clear):
+    """The client's address: in parts, in the Kenya (PO Box) or international
+    format (meeting 2026-12-18), or as one line from older screens. Town and
+    county are required for a Kenya address."""
+    fmt = _coded(data, "address_format", Patient.ADDRESS_FORMAT_CHOICES)
+    if not fmt:
+        value = data.get("address")
+        if value not in (None, ""):
+            patient.address = value
+        elif clear and "address" in data:
+            patient.address = ""
+        return
+    values = {f: str(data.get(f) or "").strip() for f in ADDRESS_FIELDS}
+    if fmt == Patient.ADDRESS_LOCAL:
+        missing = {f: "Required for a Kenya address." for f in ("town", "county") if not values[f]}
+        if missing:
+            raise ValidationError(missing)
+    patient.address_format = fmt
+    keep = ADDRESS_PARTS[fmt]
+    for field in ADDRESS_FIELDS:
+        setattr(patient, field, values[field] if field in keep else "")
+    patient.address = compose_address(patient)
 
 
 def _claimed_identifiers(data):
@@ -450,6 +530,9 @@ def _apply_next_of_kin(patient, data):
         "is_guardian": bool(data.get("next_of_kin_is_guardian")),
         "guardian_legal_status": (data.get("guardian_legal_status") or "").strip(),
         "may_be_informed": bool(data.get("next_of_kin_may_be_informed")),
+        "is_power_of_attorney": bool(data.get("next_of_kin_is_power_of_attorney")),
+        # The client's own words beside "Other" (pastor, employer, colleague…).
+        "relationship_detail": (data.get("next_of_kin_relationship_detail") or "").strip()[:150],
     }
     current = patient.next_of_kin
     # Any changed detail (not just the name) is a new contact row; the old one
@@ -565,6 +648,9 @@ def register_arrival(user, data):
             ),
             identity_status=identity,
         )
+        # Meeting 2026-12-18 (item 33): the facility's default patient category.
+        if user.organization.default_patient_category:
+            patient.patient_category = user.organization.default_patient_category
 
     if identity == Patient.IDENTITY_IDENTIFIED:
         if patient.pk and patient.identity_status != Patient.IDENTITY_IDENTIFIED:
@@ -613,6 +699,10 @@ def register_arrival(user, data):
         opened_at=now,
     )
     visit_number = TriageEncounter.objects.filter(patient=patient).count() + 1
+    # Meeting 2026-12-18: registration is the paid consultation (entry_fees).
+    from . import entry_fees
+
+    entry_fees.charge_consultation(patient, episode, user, now)
     return TriageEncounter.objects.create(
         organization_id=patient.organization_id,
         patient=patient,
@@ -980,16 +1070,29 @@ def sign_triage(triage_encounter, user, payload):
 
 
 def apply_triage_allergies(patient, answers, user):
-    """TRI-A-06: triage confirms or updates the one central allergy record."""
+    """TRI-A-06: triage confirms or updates the one central allergy record.
+    Allergies are asked here, not at registration (meeting 2026-12-18). When
+    someone other than the client gave the information, the record says so and
+    is left for the clinician at intake to confirm with the client."""
     allergy_status = answers.get("a_allergy_status")
+    informant = answers.get("b_informant") or ""
+    third_party = bool(informant) and informant != "client"
+    verification = "UNCONFIRMED" if third_party else "CONFIRMED"
+    if allergy_status in ("none", "known"):
+        patient.allergy_info_source = "THIRD_PARTY_REPORT" if third_party else "CLIENT_REPORT"
+        fields = ["allergy_status", "allergy_info_source", "updated_at"]
+        if third_party:
+            patient.allergy_confirmed_at = None
+            patient.allergy_confirmed_by = None
+            fields += ["allergy_confirmed_at", "allergy_confirmed_by"]
     if allergy_status == "none":
         patient.allergy_status = "NONE"
-        patient.save(update_fields=["allergy_status", "updated_at"])
+        patient.save(update_fields=fields)
     elif allergy_status == "known":
         patient.allergy_status = "ACTIVE_ALLERGIES"
-        patient.save(update_fields=["allergy_status", "updated_at"])
+        patient.save(update_fields=fields)
         _record_allergies(
-            patient, _allergy_items(answers.get("a_allergy_detail")), user, "TRIAGE", "CONFIRMED"
+            patient, _allergy_items(answers.get("a_allergy_detail")), user, "TRIAGE", verification
         )
     elif allergy_status == "unknown":
         patient.allergy_status = "UNKNOWN"
@@ -1376,9 +1479,35 @@ def banner_for(patient, include_journey=False):
             else None
         ),
     }
+    from . import priority_actions
+
+    # Meeting 2026-12-18: the working diagnosis and the open Priority Clinical
+    # Actions sit with the priority at the top of the client's record.
+    banner["diagnosis"] = primary_diagnosis(patient)
+    banner["priority_actions_open"] = priority_actions.open_count(patient)
     if include_journey:
         banner["journey_status"] = journey_status_for(patient, episode, latest_te, signed)
+        banner["journey_status"]["priority-actions"] = (
+            "incomplete"
+            if not signed
+            else ("in_progress" if banner["priority_actions_open"] else "complete")
+        )
     return banner
+
+
+def primary_diagnosis(patient):
+    """The client's primary (else latest) active diagnosis, as the caseload shows it."""
+    from apps.clinical_encounter.models import DiagnosisCode
+
+    diagnosis = (
+        DiagnosisCode.objects.filter(encounter__patient=patient, status="ACTIVE")
+        .select_related("icd11_code")
+        .order_by("-is_primary", "-noted_at")
+        .first()
+    )
+    if diagnosis is None:
+        return None
+    return {"code": diagnosis.shown_code, "description": diagnosis.shown_label}
 
 
 def journey_status_for(patient, episode, latest_triage, signed_triage):

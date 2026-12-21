@@ -762,6 +762,8 @@ function ReceiveStockForm({ store, onReceived }: { store: Store; onReceived: () 
 
         <Field label="Note (optional)" htmlFor="rcv-note">
           <textarea
+            spellCheck
+            autoCorrect="on"
             id="rcv-note"
             className={INPUT}
             rows={2}

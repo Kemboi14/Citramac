@@ -160,8 +160,28 @@ class Patient(TenantScopedModel):
 
     contact_phone = models.CharField(max_length=32, blank=True)
     contact_email = models.EmailField(blank=True)
+    # `address` is the one-line text every screen, print and report reads. From
+    # 2026-12-21 registration captures it in parts, in one of two formats, and
+    # composes the line from them (compose_address); older records keep only the
+    # text. FHIR R4: Patient.address (line, city, district, state, postalCode,
+    # country); a PO Box address is type "postal".
+    ADDRESS_LOCAL = "LOCAL"
+    ADDRESS_INTERNATIONAL = "INTERNATIONAL"
+    ADDRESS_FORMAT_CHOICES = [
+        (ADDRESS_LOCAL, "Kenya (PO Box, town and county)"),
+        (ADDRESS_INTERNATIONAL, "International"),
+    ]
     address = models.TextField(blank=True)
+    address_format = models.CharField(max_length=16, choices=ADDRESS_FORMAT_CHOICES, blank=True)
+    po_box = models.CharField("PO Box", max_length=32, blank=True)
+    postal_code = models.CharField("Postal / ZIP code", max_length=20, blank=True)
+    town = models.CharField(max_length=100, blank=True)
     county = models.CharField(max_length=100, blank=True)
+    street = models.CharField("Street name and number", max_length=255, blank=True)
+    unit = models.CharField("Unit / apartment number", max_length=64, blank=True)
+    city = models.CharField(max_length=100, blank=True)
+    state_province = models.CharField("State / province", max_length=100, blank=True)
+    country = models.CharField(max_length=100, blank=True)
 
     next_of_kin = models.ForeignKey(
         "client_registry.EmergencyContact",
@@ -334,6 +354,10 @@ class EmergencyContact(TenantScopedModel):
     may_be_informed = models.BooleanField(
         default=False, help_text="Client agreed this person may be told about their care."
     )
+    # An adult client's appointed attorney (power of attorney), distinct from a
+    # minor's legal guardian (meeting 2026-12-18). FHIR R4: RelatedPerson.relationship
+    # carries the role as text; no HL7 v3 RoleCode is invented for it.
+    is_power_of_attorney = models.BooleanField(default=False)
     # Statutory applicant details (master prompt LGL-I-B-02/05): the person's
     # own National ID/Passport number — masked in the UI except for authorised
     # roles (LGL-DOC-06) — and free-text detail beside the coded relationship.

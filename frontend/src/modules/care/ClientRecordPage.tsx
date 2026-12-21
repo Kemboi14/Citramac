@@ -21,6 +21,7 @@ import { SnapshotView } from "./record/SnapshotView";
 import { EpisodesView } from "./record/EpisodesView";
 import { TimelineView } from "./record/TimelineView";
 import { TriageStage } from "./record/TriageStage";
+import { PriorityActionsStage } from "./record/PriorityActionsStage";
 import type { RecordViewProps } from "./record/types";
 import { Breadcrumbs, carriedTrail, type Crumb } from "./shared/Breadcrumbs";
 
@@ -33,6 +34,7 @@ const VIEWS = new Set<string>([
   "attachments",
   "episodes",
   "triage",
+  "priority-actions",
   "intake",
   "care-plan",
   "interventions",
@@ -59,6 +61,8 @@ function renderView(view: RecordView, props: RecordViewProps) {
       return <EpisodesView {...props} />;
     case "triage":
       return <TriageStage {...props} />;
+    case "priority-actions":
+      return <PriorityActionsStage {...props} />;
     case "intake":
       return <IntakeStage {...props} />;
     case "care-plan":

@@ -55,6 +55,9 @@ export function ObservationModule({ patientId }: { patientId: string }) {
   const [o2, setO2] = useState(false);
   const [result, setResult] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  // Meeting 2026-12-18: vital signs are taken at triage, so the latest set is
+  // shown here and a new one is recorded only when asked for.
+  const [newSet, setNewSet] = useState(false);
 
   const load = useCallback(async () => {
     if (!accessToken) return;
@@ -108,6 +111,8 @@ export function ObservationModule({ patientId }: { patientId: string }) {
       setSkip({});
       setAvpu("");
       setO2(false);
+      setNewSet(false);
+      setState(await getObservation(accessToken, patientId));
     } catch (e) {
       setError(errorText(e, "Couldn't record the observations."));
     } finally {
@@ -334,86 +339,112 @@ export function ObservationModule({ patientId }: { patientId: string }) {
 
       <div>
         <div className={FIELD_LABEL}>Observation set (vital signs)</div>
-        <p className="text-[11px] text-ink-500">
-          Leave a box blank if it was not measured — a blank is never scored as normal; say why if
-          you can.
-        </p>
-        <div className="mt-1 grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-4">
-          {VITALS.map((v) => (
-            <div
-              key={v.key}
-              className="flex flex-col gap-1 rounded-md border border-surface-border p-2"
-            >
-              <label className="text-[11px] font-semibold text-ink-900" htmlFor={`vit-${v.key}`}>
-                {v.label} <span className="font-normal text-ink-500">{v.unit}</span>
-              </label>
-              <input
-                id={`vit-${v.key}`}
-                type="number"
-                step="any"
-                className={INPUT}
-                value={vit[v.key] ?? ""}
-                onChange={(e) => setVit((x) => ({ ...x, [v.key]: e.target.value }))}
-              />
-              {!vit[v.key] && (
-                <select
-                  aria-label={`${v.label} not measured reason`}
-                  className={INPUT}
-                  value={skip[v.key] ?? ""}
-                  onChange={(e) =>
-                    setSkip((x) => {
-                      const n = { ...x };
-                      if (e.target.value) n[v.key] = e.target.value;
-                      else delete n[v.key];
-                      return n;
-                    })
-                  }
-                >
-                  <option value="">Not recorded</option>
-                  {REASONS.map((r) => (
-                    <option key={r}>{r}</option>
-                  ))}
-                </select>
-              )}
-            </div>
-          ))}
-          <div className="flex flex-col gap-1 rounded-md border border-surface-border p-2">
-            <label className="text-[11px] font-semibold" htmlFor="vit-avpu">
-              Consciousness (ACVPU)
-            </label>
-            <select
-              id="vit-avpu"
-              className={INPUT}
-              value={avpu}
-              onChange={(e) => setAvpu(e.target.value)}
-            >
-              <option value="">— not recorded —</option>
-              {ACVPU.map(([c, l]) => (
-                <option key={c} value={c}>
-                  {l}
-                </option>
-              ))}
-            </select>
-            <label className="flex items-center gap-2 text-[12px]">
-              <input type="checkbox" checked={o2} onChange={(e) => setO2(e.target.checked)} />{" "}
-              Supplemental O₂
-            </label>
-          </div>
-        </div>
-        <button
-          type="button"
-          className={`${BTN} ${BTN_SM} mt-2`}
-          disabled={busy || (!Object.values(vit).some(Boolean) && !avpu)}
-          onClick={() => void saveSet()}
-        >
-          Record observations
-        </button>
-        {result && (
-          <Callout className="mt-2" role="status">
-            {result}
-          </Callout>
+        {state.latest_vitals ? (
+          <p className="mt-1 text-[12.5px] text-ink-700">
+            Latest: {formatDateTime(state.latest_vitals.at)}
+            {state.latest_vitals.by ? ` by ${state.latest_vitals.by}` : ""}
+            {" — "}
+            {VITALS.filter((v) => state.latest_vitals?.values[v.key])
+              .map((v) => `${v.label} ${state.latest_vitals?.values[v.key]} ${v.unit}`)
+              .join(" · ") || "no values"}
+            {state.latest_vitals.ews ? ` · ${state.latest_vitals.ews}` : ""}
+          </p>
+        ) : (
+          <p className="mt-1 text-[12.5px] text-ink-500">No observation set recorded yet.</p>
+        )}
+        {!newSet && (
+          <button
+            type="button"
+            className={`${BTN_GHOST} ${BTN_SM} mt-2`}
+            onClick={() => setNewSet(true)}
+          >
+            Record a new observation set
+          </button>
         )}
       </div>
+      {newSet && (
+        <div>
+          <p className="text-[11px] text-ink-500">
+            Leave a box blank if it was not measured — a blank is never scored as normal; say why if
+            you can.
+          </p>
+          <div className="mt-1 grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-4">
+            {VITALS.map((v) => (
+              <div
+                key={v.key}
+                className="flex flex-col gap-1 rounded-md border border-surface-border p-2"
+              >
+                <label className="text-[11px] font-semibold text-ink-900" htmlFor={`vit-${v.key}`}>
+                  {v.label} <span className="font-normal text-ink-500">{v.unit}</span>
+                </label>
+                <input
+                  id={`vit-${v.key}`}
+                  type="number"
+                  step="any"
+                  className={INPUT}
+                  value={vit[v.key] ?? ""}
+                  onChange={(e) => setVit((x) => ({ ...x, [v.key]: e.target.value }))}
+                />
+                {!vit[v.key] && (
+                  <select
+                    aria-label={`${v.label} not measured reason`}
+                    className={INPUT}
+                    value={skip[v.key] ?? ""}
+                    onChange={(e) =>
+                      setSkip((x) => {
+                        const n = { ...x };
+                        if (e.target.value) n[v.key] = e.target.value;
+                        else delete n[v.key];
+                        return n;
+                      })
+                    }
+                  >
+                    <option value="">Not recorded</option>
+                    {REASONS.map((r) => (
+                      <option key={r}>{r}</option>
+                    ))}
+                  </select>
+                )}
+              </div>
+            ))}
+            <div className="flex flex-col gap-1 rounded-md border border-surface-border p-2">
+              <label className="text-[11px] font-semibold" htmlFor="vit-avpu">
+                Consciousness (ACVPU)
+              </label>
+              <select
+                id="vit-avpu"
+                className={INPUT}
+                value={avpu}
+                onChange={(e) => setAvpu(e.target.value)}
+              >
+                <option value="">— not recorded —</option>
+                {ACVPU.map(([c, l]) => (
+                  <option key={c} value={c}>
+                    {l}
+                  </option>
+                ))}
+              </select>
+              <label className="flex items-center gap-2 text-[12px]">
+                <input type="checkbox" checked={o2} onChange={(e) => setO2(e.target.checked)} />{" "}
+                Supplemental O₂
+              </label>
+            </div>
+          </div>
+          <button
+            type="button"
+            className={`${BTN} ${BTN_SM} mt-2`}
+            disabled={busy || (!Object.values(vit).some(Boolean) && !avpu)}
+            onClick={() => void saveSet()}
+          >
+            Record observations
+          </button>
+        </div>
+      )}
+      {result && (
+        <Callout className="mt-2" role="status">
+          {result}
+        </Callout>
+      )}
     </div>
   );
 }

@@ -203,6 +203,13 @@ V5_SAFETY = {
     "safety_obs": "ARMS_LENGTH",
     "safety_location": "QUIET_ROOM",
     "safety_observer": "L. Wambui",
+    "safety_observer_role": "staff",
+    # Meeting 2026-12-18: confirmed with the client before signing.
+    "m_discussed": "yes",
+    "m_consent": "yes",
+    # The recommended priority assessments are tested on their own
+    # (test_priority_actions); elsewhere the clinician says why they're not needed.
+    "n_not_needed_reason": "Covered by the clinician on duty in this test.",
 }
 
 

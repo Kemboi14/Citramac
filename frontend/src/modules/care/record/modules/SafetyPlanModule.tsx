@@ -1,8 +1,10 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { Link } from "react-router-dom";
 import { useAuth } from "../../../../auth/useAuth";
 import {
   getClientCareTeam,
   getPlanWorkspace,
+  deferSafetyPlan,
   giveSafetyPlanCopy,
   openSafetyPlan,
   peekSafetyPlan,
@@ -20,7 +22,8 @@ import { formatDateTime } from "../../shared/format";
 import { BTN, BTN_GHOST, FIELD_LABEL, INPUT } from "../../shared/styles";
 import { Callout, ErrorNote, Tag } from "../../shared/ui";
 import { errorText } from "../../triage/helpers";
-import { SAFETY_KEYS, SAFETY_LABELS } from "../plan/safetyLabels";
+import { SAFETY_KEYS, SAFETY_LABELS, SAFETY_PROMPTS } from "../plan/safetyLabels";
+import { clientRecordPath } from "../../shared/recordRoutes";
 import { toLocalInput } from "../../../../lib/dates";
 
 const SECTION =
@@ -79,17 +82,42 @@ export function SafetyPlanModule({ patientId }: { patientId: string }) {
     }
   }
 
-  async function savePlan(patch: Partial<SafetyPlanDoc>) {
-    if (!accessToken || !plan) return;
+  // Saves run one after another, so an older one can never overwrite a newer
+  // one; signing waits for the last (fields save when they lose focus).
+  const saving = useRef<Promise<void>>(Promise.resolve());
+  function savePlan(patch: Partial<SafetyPlanDoc>) {
+    if (!accessToken || !plan) return saving.current;
     setError(null);
-    setPlan({ ...plan, ...patch });
+    setPlan((current) => (current ? { ...current, ...patch } : current));
+    saving.current = saving.current.then(async () => {
+      try {
+        setPlan(await saveSafetyPlan(accessToken, patientId, patch));
+        setSaved("Safety plan draft saved.");
+      } catch (e) {
+        setError(errorText(e, "Couldn't save the safety plan."));
+        throw e;
+      }
+    });
+    return saving.current.catch(() => undefined);
+  }
+
+  /** Saves what is being typed, then waits for every save to finish. */
+  async function flushSaves() {
+    const active = document.activeElement;
+    if (active instanceof HTMLElement) active.blur();
     try {
-      setPlan(await saveSafetyPlan(accessToken, patientId, patch));
-      setSaved("Safety plan draft saved.");
-    } catch (e) {
-      setError(errorText(e, "Couldn't save the safety plan."));
+      await saving.current;
+      return true;
+    } catch {
+      return false;
     }
   }
+
+  const [deferring, setDeferring] = useState(false);
+  const [deferReason, setDeferReason] = useState("");
+  const [revisitBy, setRevisitBy] = useState(() =>
+    toLocalInput(new Date(Date.now() + 24 * 60 * 60 * 1000)),
+  );
 
   async function run(
     call: () => Promise<SafetyPlanDoc>,
@@ -191,6 +219,7 @@ export function SafetyPlanModule({ patientId }: { patientId: string }) {
             {SAFETY_KEYS.map((k) => (
               <label key={`${plan.id}-${k}`} className="flex flex-col gap-1">
                 <span className={FIELD_LABEL}>{labels[k]}</span>
+                {!locked && <span className="text-[11.5px] text-ink-500">{SAFETY_PROMPTS[k]}</span>}
                 <AutoResizeTextarea
                   rows={2}
                   disabled={locked}
@@ -206,112 +235,13 @@ export function SafetyPlanModule({ patientId }: { patientId: string }) {
             VERIFY: confirm the facility crisis line number locally before giving this to the
             client.
           </p>
-          {locked && (plan.signatures ?? []).length > 0 && (
-            <ul className="flex flex-col gap-0.5 text-[12.5px] text-ink-700">
-              {plan.signatures.map((sig) => (
-                <li key={sig.id}>
-                  {sig.role_label}: {sig.signer_name}
-                  {sig.method === "UNABLE" ? ` — unable to sign: ${sig.unable_reason}` : ""} ·{" "}
-                  {formatDateTime(sig.captured_at)}
-                </li>
-              ))}
-            </ul>
+          {!locked && plan.deferred_at && (
+            <Callout tone="warning">
+              Unable to establish a safety plan with the client yet — {plan.deferred_reason} (
+              {plan.deferred_by}, {formatDateTime(plan.deferred_at)}). Revisit by{" "}
+              {plan.revisit_by ? formatDateTime(plan.revisit_by) : "—"}.
+            </Callout>
           )}
-          {!locked && signing && (
-            <div className="flex flex-col gap-2 rounded-lg border border-surface-border p-3">
-              <p className="text-[12.5px] text-ink-700">
-                The client signs version {plan.version} as it reads now, or you record why they
-                cannot; you sign as witness. Changing the plan afterwards needs a new version.
-              </p>
-              <div className="flex flex-wrap gap-2">
-                <SignaturePad label="Client's signature" allowUnable onChange={setClientSig} />
-                <SignaturePad label="Your signature as witness" onChange={setWitnessSig} />
-              </div>
-            </div>
-          )}
-          <div className="flex flex-wrap items-center gap-2">
-            {!locked && !signing && (
-              <button type="button" className={BTN} onClick={() => setSigning(true)}>
-                Sign safety plan
-              </button>
-            )}
-            {!locked && signing && (
-              <>
-                <button
-                  type="button"
-                  className={BTN}
-                  disabled={!clientSig || !witnessSig}
-                  onClick={() =>
-                    accessToken &&
-                    clientSig &&
-                    witnessSig &&
-                    void run(
-                      () =>
-                        signSafetyPlan(accessToken, patientId, {
-                          client: clientSig,
-                          witness: witnessSig,
-                        }),
-                      "Couldn't sign the safety plan.",
-                      "Safety plan signed.",
-                    ).then((ok) => {
-                      if (!ok) return; // a failed save keeps the drawings
-                      setSigning(false);
-                      setClientSig(null);
-                      setWitnessSig(null);
-                    })
-                  }
-                >
-                  Sign version {plan.version}
-                </button>
-                <button
-                  type="button"
-                  className={BTN_GHOST}
-                  onClick={() => {
-                    setSigning(false);
-                    setClientSig(null);
-                    setWitnessSig(null);
-                  }}
-                >
-                  Cancel
-                </button>
-              </>
-            )}
-            {locked && !plan.copy_given_at && (
-              <button
-                type="button"
-                className={BTN}
-                onClick={() =>
-                  accessToken &&
-                  void run(
-                    () => giveSafetyPlanCopy(accessToken, patientId),
-                    "Couldn't record the copy.",
-                    "Copy recorded.",
-                  )
-                }
-              >
-                Record that the client was given a copy
-              </button>
-            )}
-            {locked && (
-              <button
-                type="button"
-                className={BTN_GHOST}
-                onClick={() =>
-                  accessToken &&
-                  void run(
-                    () => openSafetyPlan(accessToken, patientId),
-                    "Couldn't start a revision.",
-                    "Revision started.",
-                  )
-                }
-              >
-                Start a revision
-              </button>
-            )}
-            {plan.copy_given_at && (
-              <Tag tone="brand">Copy given {formatDateTime(plan.copy_given_at)}</Tag>
-            )}
-          </div>
         </section>
       )}
 
@@ -381,6 +311,192 @@ export function SafetyPlanModule({ patientId }: { patientId: string }) {
           </div>
         </div>
       </section>
+
+      {plan && (
+        // Signing comes last (meeting 2026-12-18): the plan, the crisis plan and
+        // the 72-hour contact are completed first.
+        <section className={SECTION} aria-label="Sign the safety plan">
+          <h3 className={HEADING}>Sign the safety plan</h3>
+          {locked && (plan.signatures ?? []).length > 0 && (
+            <ul className="flex flex-col gap-0.5 text-[12.5px] text-ink-700">
+              {plan.signatures.map((sig) => (
+                <li key={sig.id}>
+                  {sig.role_label}: {sig.signer_name}
+                  {sig.method === "UNABLE" ? ` — unable to sign: ${sig.unable_reason}` : ""} ·{" "}
+                  {formatDateTime(sig.captured_at)}
+                </li>
+              ))}
+            </ul>
+          )}
+          {!locked && signing && (
+            <div className="flex flex-col gap-2 rounded-lg border border-surface-border p-3">
+              <p className="text-[12.5px] text-ink-700">
+                The client signs version {plan.version} as it reads now, or you record why they
+                cannot; you sign as witness. Changing the plan afterwards needs a new version.
+              </p>
+              <div className="flex flex-wrap gap-2">
+                <SignaturePad label="Client's signature" allowUnable onChange={setClientSig} />
+                <SignaturePad label="Your signature as witness" onChange={setWitnessSig} />
+              </div>
+            </div>
+          )}
+          <div className="flex flex-wrap items-center gap-2">
+            {!locked && !signing && (
+              <button
+                type="button"
+                className={BTN}
+                onClick={() => void flushSaves().then((ok) => ok && setSigning(true))}
+              >
+                Sign safety plan
+              </button>
+            )}
+            {!locked && signing && (
+              <>
+                <button
+                  type="button"
+                  className={BTN}
+                  disabled={!clientSig || !witnessSig}
+                  onClick={async () => {
+                    if (!accessToken || !clientSig || !witnessSig) return;
+                    // Sign what is on screen: every edit is saved first.
+                    if (!(await flushSaves())) return;
+                    const ok = await run(
+                      () =>
+                        signSafetyPlan(accessToken, patientId, {
+                          client: clientSig,
+                          witness: witnessSig,
+                        }),
+                      "Couldn't sign the safety plan.",
+                      "Safety plan signed.",
+                    );
+                    if (!ok) return; // a failed save keeps the drawings
+                    setSigning(false);
+                    setClientSig(null);
+                    setWitnessSig(null);
+                  }}
+                >
+                  Sign safety plan
+                </button>
+                <button
+                  type="button"
+                  className={BTN_GHOST}
+                  onClick={() => {
+                    setSigning(false);
+                    setClientSig(null);
+                    setWitnessSig(null);
+                  }}
+                >
+                  Cancel
+                </button>
+              </>
+            )}
+            {locked && !plan.copy_given_at && (
+              <button
+                type="button"
+                className={BTN}
+                onClick={() =>
+                  accessToken &&
+                  void run(
+                    () => giveSafetyPlanCopy(accessToken, patientId),
+                    "Couldn't record the copy.",
+                    "Copy recorded.",
+                  )
+                }
+              >
+                Record that the client was given a copy
+              </button>
+            )}
+            {locked && (
+              <button
+                type="button"
+                className={BTN_GHOST}
+                onClick={() =>
+                  accessToken &&
+                  void run(
+                    () => openSafetyPlan(accessToken, patientId),
+                    "Couldn't start a revision.",
+                    "Revision started.",
+                  )
+                }
+              >
+                Start a revision
+              </button>
+            )}
+            {plan.copy_given_at && (
+              <Tag tone="brand">Copy given {formatDateTime(plan.copy_given_at)}</Tag>
+            )}
+          </div>
+          {!locked && !deferring && (
+            <button
+              type="button"
+              className={`${BTN_GHOST} w-fit`}
+              onClick={() => setDeferring(true)}
+            >
+              Unable to establish a safety plan with the client
+            </button>
+          )}
+          {!locked && deferring && (
+            <div className="flex flex-col gap-2 rounded-lg border border-surface-border p-3">
+              <p className="text-[12.5px] text-ink-700">
+                For a client who cannot yet say their warning signs or contacts (acutely unwell,
+                intoxicated, too distressed). The draft stays open and the Safety Plan task stays
+                with you, due when you will revisit it.
+              </p>
+              <label className="flex flex-col gap-1">
+                <span className={FIELD_LABEL}>Why a plan can&apos;t be established now</span>
+                <AutoResizeTextarea
+                  rows={2}
+                  value={deferReason}
+                  onChange={(e) => setDeferReason(e.target.value)}
+                />
+              </label>
+              <label className="flex max-w-[260px] flex-col gap-1">
+                <span className={FIELD_LABEL}>Revisit by</span>
+                <input
+                  type="datetime-local"
+                  className={INPUT}
+                  value={revisitBy}
+                  onChange={(e) => setRevisitBy(e.target.value)}
+                />
+              </label>
+              <div className="flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  className={BTN}
+                  disabled={deferReason.trim().length < 10 || !revisitBy}
+                  onClick={async () => {
+                    if (!accessToken) return;
+                    await flushSaves();
+                    const ok = await run(
+                      () =>
+                        deferSafetyPlan(accessToken, patientId, {
+                          reason: deferReason.trim(),
+                          revisit_by: new Date(revisitBy).toISOString(),
+                        }),
+                      "Couldn't record that.",
+                      "Recorded: the safety plan will be revisited.",
+                    );
+                    if (ok) setDeferring(false);
+                  }}
+                >
+                  Record and revisit later
+                </button>
+                <button type="button" className={BTN_GHOST} onClick={() => setDeferring(false)}>
+                  Cancel
+                </button>
+              </div>
+            </div>
+          )}
+          {(locked || plan.deferred_at) && (
+            <Link
+              className={`${BTN_GHOST} w-fit`}
+              to={clientRecordPath(patientId, "priority-actions")}
+            >
+              Back to Priority Clinical Actions
+            </Link>
+          )}
+        </section>
+      )}
     </div>
   );
 }

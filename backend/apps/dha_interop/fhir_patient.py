@@ -139,6 +139,12 @@ def _relationship(contact):
         detail = f" — {contact.relationship}" if contact.relationship else ""
         return CodeableConcept(text=f"Brought the client to the facility{detail}")
     text = "Guardian" if contact.is_guardian else (contact.relationship or "Next of kin")
+    if contact.relationship_detail and not contact.is_guardian:
+        text = f"{text} — {contact.relationship_detail}"
+    if getattr(contact, "is_power_of_attorney", False):
+        # Text only: no RoleCode for an appointed attorney is asserted (VERIFY with
+        # the national IG before coding it).
+        text = f"{text}; holds power of attorney"
     coding = []
     if not contact.is_guardian:
         # HL7 v2 table 0131 "N" = next-of-kin. VERIFY against the national IG.
@@ -165,7 +171,34 @@ def build_patient_resource(patient):
             )
         )
     address = None
-    if patient.address or patient.county:
+    if patient.address_format == "LOCAL":
+        # A Kenya PO Box address (2026-12-21): a postal address, county as the district.
+        address = [
+            Address(
+                use="home",
+                type="postal",
+                text=patient.address or None,
+                line=[f"P.O. Box {patient.po_box}"] if patient.po_box else None,
+                city=patient.town or None,
+                district=patient.county or None,
+                postalCode=patient.postal_code or None,
+                country="KE",
+            )
+        ]
+    elif patient.address_format == "INTERNATIONAL":
+        lines = [patient.street, f"Unit {patient.unit}" if patient.unit else ""]
+        address = [
+            Address(
+                use="home",
+                text=patient.address or None,
+                line=[line for line in lines if line] or None,
+                city=patient.city or None,
+                state=patient.state_province or None,
+                postalCode=patient.postal_code or None,
+                country=patient.country or None,
+            )
+        ]
+    elif patient.address or patient.county:
         address = [Address(text=patient.address or None, district=patient.county or None)]
     links = []
     if patient.merged_into_id:

@@ -1114,7 +1114,7 @@ class CaseloadTests(APITestCase):
         self.assertEqual(row["name"], "Amina Test")
         self.assertEqual(row["setting"], "INPATIENT")
         self.assertEqual(row["priority"], "ORANGE")
-        self.assertEqual(row["status"], "Inpatient")
+        self.assertEqual(row["status"], "Admitted")
         self.assertEqual(row["allergies"], ["Penicillin"])
         self.assertEqual(row["responsible_team"], "clinician@org-caseload.test · Ward A team")
 

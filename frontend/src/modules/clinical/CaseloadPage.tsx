@@ -90,9 +90,9 @@ export function CaseloadPage() {
     (row) => row.priority === "RED" || row.priority === "ORANGE",
   ).length;
 
-  const openRecord = (row: CaseloadRow) => {
+  const openRecord = (row: CaseloadRow, view: "intake" | "priority-actions" = "intake") => {
     selectPatient(row.id, row.name);
-    navigate(clientRecordPath(row.id, "intake"));
+    navigate(clientRecordPath(row.id, view));
   };
 
   return (
@@ -155,6 +155,9 @@ export function CaseloadPage() {
                   Client
                 </SortHeader>
                 <th className={TH}>Diagnosis</th>
+                <th className={TH} title="Priority Clinical Actions — assessments triage flagged">
+                  PCA
+                </th>
                 <SortHeader controls={controls} sortKey="setting">
                   Care Setting
                 </SortHeader>
@@ -169,10 +172,10 @@ export function CaseloadPage() {
               </tr>
             </thead>
             <tbody>
-              {isLoading && <TableSkeletonRows columns={7} />}
+              {isLoading && <TableSkeletonRows columns={8} />}
               {!isLoading && visible.length === 0 && (
                 <tr>
-                  <td colSpan={7}>
+                  <td colSpan={8}>
                     <EmptyState
                       title={rows.length === 0 ? "No clients assigned yet" : "No clients match"}
                     >
@@ -196,6 +199,20 @@ export function CaseloadPage() {
                     {row.diagnosis
                       ? `${row.diagnosis.code} — ${row.diagnosis.description}`
                       : "Not recorded"}
+                  </td>
+                  <td className={TD}>
+                    {(row.priority_actions_open ?? 0) > 0 ? (
+                      <button
+                        type="button"
+                        onClick={() => openRecord(row, "priority-actions")}
+                        aria-label={`${row.priority_actions_open} priority clinical actions open for ${row.name}`}
+                        className="whitespace-nowrap rounded-[9px] bg-priority-orange-tint px-2.5 py-1 text-xs font-bold text-priority-orange transition-colors duration-150 hover:underline"
+                      >
+                        {row.priority_actions_open} open
+                      </button>
+                    ) : (
+                      <span className="text-[12px] text-ink-500">None</span>
+                    )}
                   </td>
                   <td className={TD}>
                     <span

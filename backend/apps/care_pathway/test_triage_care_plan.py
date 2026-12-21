@@ -68,8 +68,9 @@ class TriageCarePlanTests(CarePathwayApiTestCase):
             sra = self.task("suicide_risk_assessment")
             intake = self.task("comprehensive_intake")
             safety = self.task("safety_plan")
-        self.assertIsNone(sra.care_plan_activity_id)
-        self.assertEqual(triage_care_plan.task_link(sra), f"/clinical/triage/{self.te_id}")
+        # Meeting 2026-12-18: the suicide risk assessment now joins the safety action.
+        self.assertIsNotNone(sra.care_plan_activity_id)
+        self.assertIsNone(intake.care_plan_activity_id)
         self.assertEqual(triage_care_plan.task_link(intake), f"/clinical/clients/{self.pid}/intake")
         self.assertEqual(
             triage_care_plan.task_link(safety),
@@ -208,7 +209,7 @@ class SectionNSeveralCliniciansTests(CarePathwayApiTestCase):
         response = self.post(
             [
                 {
-                    "action": "suicide_risk_assessment",
+                    "action": "comprehensive_intake",
                     "assignees": [str(self.colleague.pk), str(self.nurse.pk)],
                 }
             ]
@@ -216,7 +217,7 @@ class SectionNSeveralCliniciansTests(CarePathwayApiTestCase):
         self.assertEqual(response.status_code, 201, response.data)
         with platform_admin_context():
             tasks = CareTask.objects.filter(
-                triage_encounter_id=self.te_id, action_code="suicide_risk_assessment"
+                triage_encounter_id=self.te_id, action_code="comprehensive_intake"
             )
             self.assertEqual(tasks.count(), 2)
             self.assertTrue(all(t.care_plan_activity_id is None for t in tasks))

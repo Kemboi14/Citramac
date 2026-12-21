@@ -46,6 +46,23 @@ SAFETY = {
     "safety_location": "QUIET_ROOM",
     "safety_observer": "L. Wambui",
 }
+
+# Meeting 2026-12-18: what every in-person signature now records alongside the
+# answers under test (the gates themselves: test_priority_actions).
+SIGN_OFF = {
+    "m_discussed": "yes",
+    "m_consent": "yes",
+    "n_not_needed_reason": "Covered by the clinician on duty in this test.",
+}
+
+
+def with_sign_off(answers):
+    out = {**SIGN_OFF, **answers}
+    if out.get("safety_observer"):
+        out.setdefault("safety_observer_role", "staff")
+    return out
+
+
 ALCOHOL_WD = {
     "g_use": "yes",
     "g_alcohol_last": "yesterday evening",
@@ -67,8 +84,12 @@ class RulesTests(SimpleTestCase):
     def test_completed_negative_screen_is_green_and_owner_approved(self):
         result = rec()
         self.assertEqual(result["recommendation"], "GREEN")
-        self.assertEqual(result["rules_version"], "2026-11-16.2")
-        self.assertEqual(result["ruleset_label"], "Approved by the project owner, 2026-11-16")
+        self.assertEqual(result["rules_version"], v5.RULES_VERSION)
+        self.assertEqual(
+            result["ruleset_label"],
+            "Approved by the project owner, 2026-11-16; amended per the clinical meeting of "
+            "2026-12-18",
+        )
 
     def test_every_triage_priority_uses_the_same_psychiatric_review_action(self):
         cases = {
@@ -266,7 +287,11 @@ class FindingStoreApiTests(CarePathwayApiTestCase):
         self.te_id = registered.data["triage_encounter_id"]
 
     def sign_v5(self, answers, priority=None, **extra):
-        body = {"answers": answers, "task_assignees": self.assign_all(), **extra}
+        body = {
+            "answers": with_sign_off(answers),
+            "task_assignees": self.assign_all(),
+            **extra,
+        }
         if priority:
             body["final_priority"] = priority
         return self.client.post(
@@ -290,7 +315,7 @@ class FindingStoreApiTests(CarePathwayApiTestCase):
         }
         response = self.sign_v5(answers)
         self.assertEqual(response.status_code, 201, response.data)
-        self.assertEqual(response.data["rules_version"], "2026-11-16.2")
+        self.assertEqual(response.data["rules_version"], v5.RULES_VERSION)
         self.assertEqual(response.data["final_priority"], "ORANGE")
         with platform_admin_context():
             codes = set(

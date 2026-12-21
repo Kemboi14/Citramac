@@ -1103,6 +1103,15 @@ class SafetyPlan(TenantScopedModel):
     signed_by = models.ForeignKey(
         "accounts.User", on_delete=models.SET_NULL, null=True, blank=True, related_name="+"
     )
+    # Meeting 2026-12-18: a plan could not be established with the client (an
+    # acute client who cannot yet say their warning signs or contacts). The
+    # clinician records why and when it will be revisited; the draft stays open.
+    deferred_at = models.DateTimeField(null=True, blank=True)
+    deferred_by = models.ForeignKey(
+        "accounts.User", on_delete=models.SET_NULL, null=True, blank=True, related_name="+"
+    )
+    deferred_reason = models.TextField(blank=True)
+    revisit_by = models.DateTimeField(null=True, blank=True)
 
     class Meta(TenantScopedModel.Meta):
         ordering = ["-version"]

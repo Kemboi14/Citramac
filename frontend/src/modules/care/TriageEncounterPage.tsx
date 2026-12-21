@@ -19,6 +19,7 @@ import { TriageSummaryView } from "./triage/TriageSummaryView";
 import { errorText } from "./triage/helpers";
 import { Breadcrumbs } from "./shared/Breadcrumbs";
 import { BTN_GHOST, BTN_SM } from "./shared/styles";
+import { clientRecordPath } from "./shared/recordRoutes";
 
 // docs/15-CLINICAL-WORKSPACE-V3.md §1.6 / §1.7 — /clinical/triage/:triageId.
 // A "Re-check due" encounter opens the quick re-check; anything else opens the
@@ -67,6 +68,7 @@ export function TriageEncounterScreen({
   inClientRecord?: boolean;
 }) {
   const { accessToken } = useAuth();
+  const navigate = useNavigate();
   const [detail, setDetail] = useState<TriageEncounterDetail | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [reloadKey, setReloadKey] = useState(0);
@@ -208,6 +210,9 @@ export function TriageEncounterScreen({
           onSigned={() => {
             setReloadKey((k) => k + 1);
             onChanged?.();
+            // Meeting 2026-12-18: signing triage leads straight to the
+            // assessments it recommended, before intake.
+            navigate(clientRecordPath(detail.patient_id, "priority-actions"));
           }}
         />
       </>

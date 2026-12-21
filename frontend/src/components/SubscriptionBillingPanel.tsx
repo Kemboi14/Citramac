@@ -271,6 +271,8 @@ export function SubscriptionBillingPanel({
                     <label className="flex flex-col gap-1.5 text-sm font-medium text-ink-700">
                       Why is this statement being corrected?
                       <textarea
+                        spellCheck
+                        autoCorrect="on"
                         className="rounded-sm border border-surface-border bg-surface-card px-3 py-2 text-sm text-ink-900 outline-none focus:border-brand-green"
                         rows={2}
                         value={reason}

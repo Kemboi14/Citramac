@@ -250,7 +250,8 @@ VALUESETS = {
         "Who is providing the information?",
         [
             ("client", "Client"),
-            ("family", "Family/parent"),
+            ("family", "Family"),
+            ("parent", "Parent"),
             ("friend", "Friend"),
             ("police", "Police"),
             ("ambulance", "Ambulance"),
@@ -314,8 +315,10 @@ VALUESETS = {
     "triage-orientation": (
         "Orientation",
         [
-            ("oriented", "Appears oriented"),
-            ("disoriented", "Disoriented/confused"),
+            # Meeting 2026-12-18: the three orientations and "partially oriented".
+            ("oriented", "Oriented to time, place and person"),
+            ("partial", "Partially oriented"),
+            ("disoriented", "Disoriented"),
             ("unable", "Unable to assess"),
         ],
     ),

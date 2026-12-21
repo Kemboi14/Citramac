@@ -565,6 +565,11 @@ def _safety_row(plan):
         # The client's and the witness's signatures on this version (2026-11-26).
         "signatures": [signature_row(r) for r in plan_extras.current_signatures(plan)],
         **{f: getattr(plan, f) for f in plan_extras.SAFETY_FIELDS},
+        # Meeting 2026-12-18: a plan that could not yet be established with the client.
+        "deferred_at": plan.deferred_at,
+        "deferred_by": _user_name(plan.deferred_by),
+        "deferred_reason": plan.deferred_reason,
+        "revisit_by": plan.revisit_by,
     }
 
 
@@ -605,6 +610,29 @@ class SafetyPlanSignView(APIView):
         return Response(
             _safety_row(
                 plan_extras.sign_safety_plan(plan, request.user, request.data.get("signatures"))
+            )
+        )
+
+
+class SafetyPlanDeferView(APIView):
+    """Unable to establish a safety plan with the client yet: why, and when it
+    will be revisited (plan_extras.defer_safety_plan)."""
+
+    @clinical_only()
+    def post(self, request, patient_id):
+        from django.utils.dateparse import parse_datetime
+
+        patient = _patient(patient_id)
+        plan = plan_extras.open_safety_plan(patient, request.user)
+        raw = request.data.get("revisit_by")
+        revisit_by = parse_datetime(raw) if isinstance(raw, str) else None
+        if revisit_by is not None and timezone.is_naive(revisit_by):
+            revisit_by = timezone.make_aware(revisit_by)
+        return Response(
+            _safety_row(
+                plan_extras.defer_safety_plan(
+                    plan, request.user, request.data.get("reason"), revisit_by
+                )
             )
         )
 

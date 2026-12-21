@@ -408,6 +408,8 @@ function CompleteAction({
       <label className="flex flex-col gap-1.5">
         <span className={FIELD_LABEL}>What was achieved</span>
         <textarea
+          spellCheck
+          autoCorrect="on"
           className={INPUT}
           rows={3}
           placeholder="e.g. Four family sessions held; family agreed a support plan"

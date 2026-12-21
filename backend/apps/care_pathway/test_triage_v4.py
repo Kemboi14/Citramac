@@ -57,6 +57,23 @@ SAFETY = {
     "safety_location": "QUIET_ROOM",
     "safety_observer": "L. Wambui",
 }
+
+# Meeting 2026-12-18: what every in-person signature now records alongside the
+# answers under test (the gates themselves: test_priority_actions).
+SIGN_OFF = {
+    "m_discussed": "yes",
+    "m_consent": "yes",
+    "n_not_needed_reason": "Covered by the clinician on duty in this test.",
+}
+
+
+def with_sign_off(answers):
+    out = {**SIGN_OFF, **answers}
+    if out.get("safety_observer"):
+        out.setdefault("safety_observer_role", "staff")
+    return out
+
+
 # v5 equivalents for the signing tests (new triages are signed on v5 only).
 SUICIDAL = {"d_suicidal": "yes", "d_act_now": "no"}  # ORANGE
 V5_VITALS = {
@@ -222,7 +239,11 @@ class TriageSigningApiTests(CarePathwayApiTestCase):
         self.psych_auth = {"HTTP_AUTHORIZATION": f"Bearer {issue_tokens(self.psych)[0]}"}
 
     def sign_v5(self, answers, priority=None, auth=None, te_id=None, **extra):
-        body = {"answers": answers, "task_assignees": self.assign_all(), **extra}
+        body = {
+            "answers": with_sign_off(answers),
+            "task_assignees": self.assign_all(),
+            **extra,
+        }
         if priority:
             body["final_priority"] = priority
         return self.client.post(
