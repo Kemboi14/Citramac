@@ -354,6 +354,7 @@ VALUESETS = {
             ("accepted", "Offered — accepted"),
             ("declined", "Offered — declined"),
             ("not_offered", "Not yet offered"),
+            ("other", "Other"),
         ],
     ),
     "triage-v4-clinician-gender": (

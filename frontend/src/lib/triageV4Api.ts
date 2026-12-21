@@ -53,6 +53,8 @@ export interface TriageV4Evaluation extends TriageEvaluation {
   finding_items?: V4FindingItem[];
   ews?: EwsResult | null;
   recommended_actions?: string[];
+  /** Recommended priority assessments neither completed nor assigned (v5, 2026-12-18). */
+  pending_recommendations?: { code: string; label: string }[];
   safety_required?: boolean;
   /** v5: an acute medical concern (reported, or a critical measurement) asks for the next step. */
   medical_escalation?: boolean;

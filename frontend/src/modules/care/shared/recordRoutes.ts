@@ -14,6 +14,8 @@ export const RECORD_VIEWS = [
 export const JOURNEY_STAGES = [
   { key: "snapshot", label: "Capture" },
   { key: "triage", label: "Triage" },
+  // Meeting 2026-12-18: the assessments triage recommended, done before intake.
+  { key: "priority-actions", label: "Priority Clinical Actions" },
   { key: "intake", label: "Intake" },
   { key: "care-plan", label: "Care Plan" },
   { key: "interventions", label: "Interventions" },
@@ -31,6 +33,7 @@ export type RecordView =
   | "attachments"
   | "episodes"
   | "triage"
+  | "priority-actions"
   | "intake"
   | "care-plan"
   | "interventions"
@@ -40,6 +43,7 @@ export type RecordView =
 
 export const JOURNEY_KEYS = new Set<string>([
   "triage",
+  "priority-actions",
   "intake",
   "care-plan",
   "interventions",

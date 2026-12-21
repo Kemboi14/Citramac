@@ -3449,3 +3449,113 @@ orders.
 Migrations `ipd_ward 0017` and `pharmacy 0015` add one nullable / blank column each. FHIR:
 MedicationRequest.status `draft` for an unconfirmed order. Reversibility: cheap; no data is
 rewritten except declined orders, which are stopped from now on.
+
+### 2026-12-21 — clinical meeting of 2026-12-18 (Mary and Evans): registration, triage, priority actions, safety plan, care plan, fees
+
+From the meeting notes and their task list. Owner's choices of 2026-12-21:
+- a recommended assessment must be **completed or assigned** before triage is signed;
+- the consultation fee is **charged at registration**;
+- the belongings check is asked **when admission is chosen**;
+- **build everything not waiting on others**.
+
+Left out: moving the subway line (deferred to pilot feedback) and the phase-2 SNOMED / laboratory
+items. Process diagram (item 34): `docs/triage-next-step-process.md`.
+
+1. **Registration.**
+   - The tab is "Routine registration".
+   - The address is structured (`client_registry 0036`): a Kenyan postal address (P.O. Box, postal
+     code, town, county — town and county required), an international one, or no fixed abode.
+     `Patient.address` stays as the composed one-line text.
+   - The next of kin records a power of attorney and, for "Other", the relationship.
+   - Allergies are no longer asked at routine registration. Emergency registration keeps its
+     question.
+   - The section is "Referral and payment".
+   - FHIR: `Patient.address` (Kenya: `line` "P.O. Box N", `city` town, `district` county,
+     `postalCode`, `country` "KE"; international: `line`/`city`/`state`/`postalCode`/`country`).
+     The power of attorney is in `Patient.contact.relationship.text` only. **VERIFY** a coded
+     relationship with DHA before using one.
+2. **Dashboard and caseload.**
+   - The four My Work boxes are emphasised.
+   - The caseload has a PCA column with the client's open priority clinical actions.
+   - The banner shows the diagnosis (clinical staff only) and the open-action count.
+   - Triage that has not been started reads "Start".
+3. **Triage v5** (`RULES_VERSION 2026-12-21.1`; served sets in `care_pathway 0087`):
+   - **Orientation** is "Oriented to time, place and person / Partially oriented / Disoriented /
+     Unable to assess". *Partially oriented* is treated like *disoriented*: the same finding, and
+     ORANGE. **VERIFY** with the clinical lead.
+   - **Wording and fields.**
+     - The serious-harm and immediate-danger options say "to others".
+     - The consent-to-vital-signs box is removed.
+     - The chaperone list gains "Other" (described).
+     - The informant list gains "Parent".
+   - **Named observer** (RED/ORANGE): a role is required (staff picked from the list, family, or
+     other), and the relationship is required for family or other.
+   - **Belongings check** is its own section, required when an admission assessment is chosen or a
+     ward bed is the safe location. It has:
+     - yes/no and the staff member who did it;
+     - the items removed (checklist with "None");
+     - where they are stored.
+
+     The item list `triage-belongings-item` is a **starter list until Evans supplies the
+     facility's**; changing it is a data change.
+   - **Allergies** are recorded in triage (AllergyIntolerance). When someone other than the client
+     answered, the records are `verificationStatus` unconfirmed with the source recorded as a
+     third-party report (`THIRD_PARTY_REPORT`), and intake asks for them to be confirmed with
+     the client.
+   - **Before signing**, the clinician ticks that the recommendations were discussed and that the
+     client agrees to proceed and pay (asked only when the client is present).
+   - **Sign-off gate.** Each recommended priority assessment must be assigned (registered as a
+     task, or raised by the signature), or the clinician records why it is not needed (≥10
+     characters). The evaluation lists what is still pending.
+   - **Duplicates.** A psychiatric review already raised for the triage is not listed again among
+     the tasks raised by signing. H does not raise a second urgent medical review when Section N
+     already has one. When the withdrawal review is due, it is the one psychiatric review raised.
+4. **Priority Clinical Actions.**
+   - A journey stop between triage and intake.
+   - Signing a v5 triage goes there.
+   - Each open assessment from the triage is listed with a link to where it is done.
+   - It is a view over `Task` (FHIR R4 `Task`). No new resource.
+5. **Safety plan.**
+   - The six sections use Stanley–Brown plain wording, with a staff prompt under each.
+     The Kiswahili labels are unchanged; **VERIFY** a translation.
+   - Edits save in order, and signing waits for them.
+   - Signing is at the bottom, as "Sign safety plan".
+   - "Unable to establish a safety plan with the client" records a reason and a revisit time
+     within 7 days (`care_pathway 0088`). The Safety Plan tasks stay open, due then, and signing
+     the plan later completes them.
+   - FHIR: the plan stays a `CarePlan`; the deferral is its audit trail, not a new status.
+6. **Observation and safety.** The latest observation set (usually triage's) is shown read-only.
+   A new set is recorded only on request, so vital signs are not asked twice.
+7. **Care plan.**
+   - "Suicide risk assessment" now belongs to the safety action, and "Immediate emergency
+     intervention" to medical review.
+   - Tasks raised by the signature itself (urgent medical review, psychiatric reviews, referral)
+     join the episode's care plan like Section N tasks.
+   - A task needing a coded outcome is still never completed by the plan.
+8. **Fees** (`care_pathway/entry_fees.py`). Each fee is a `ChargeItem` priced from the facility
+   tariff by service name. No amount is in code: set "Consultation" and "Assessment" in Org Admin.
+   - Registration charges "Consultation" once per client per facility day. Unidentified and
+     unknown emergency arrivals are not charged at the door.
+   - Signing triage with further assessment agreed (`m_consent`) and tasks raised charges
+     "Assessment", less that day's consultation (5,000 − 1,000 = 4,000 top-up).
+   - An inpatient admission the same facility day voids the assessment charge. If the client was
+     admitted earlier that day, none is raised. A later day is not waived.
+9. **Spell check and autocorrect** are on for free-text boxes, and off for names and identifiers.
+10. **Client status** (item 5, `client_registry/care_status.py`). The Client Registry and My
+    Caseload show one status: Admitted, Outpatient, Follow-up (discharged from a stay, episode still
+    open) or Discharged (no open episode). The registry shows the triage-queue states in its place
+    while a client is in the queue. Inpatient / outpatient stays the separate setting column. It
+    is derived from `Encounter` and `EpisodeOfCare.status`, with nothing stored. The terms are
+    provisional until the pilot confirms them.
+11. **Facility settings** (item 33, `care_pathway/facility_settings.py`, `tenancy` migration; Org
+    Admin → Wards & beds):
+    - **Waiting areas.** The facility's own list for "Where the person waits". Standard areas can
+      be renamed or hidden, and custom ones added (codes `AREA_…`). The served set is overlaid per
+      organisation, and so are labels on records. `WARD_BED` keeps its admission meaning.
+    - **Default category.** The patient category a new registration starts with.
+    - Every change is audited. This is organisational configuration, with no FHIR change.
+
+Reversibility: cheap.
+- The migrations (including `tenancy` for item 33) add nullable or blank columns only.
+- `0087` rewrites three served sets and has a reverse.
+- The fees are switched off by deactivating the two services.

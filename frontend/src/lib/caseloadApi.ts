@@ -16,6 +16,8 @@ export interface CaseloadRow {
   next_appointment: { scheduled_for: string; appointment_type: string } | null;
   /** Latest signed triage priority; "" when the client has not been triaged. */
   priority: PriorityOrBlank;
+  /** Open Priority Clinical Actions (tasks raised by triage), meeting 2026-12-18. */
+  priority_actions_open?: number;
 }
 
 export function getCaseload(accessToken: string) {

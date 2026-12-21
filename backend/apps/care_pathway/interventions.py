@@ -77,6 +77,35 @@ def served_observation():
     }
 
 
+def _latest_vitals(patient):
+    """The latest observation set this episode (usually the one taken at
+    triage), shown read-only so it is not asked again (meeting 2026-12-18)."""
+    from . import care_plan
+
+    ews, vital = care_plan._latest_ews(patient)
+    if vital is None:
+        return None
+    values = {
+        key: (str(getattr(vital, key)) if getattr(vital, key) is not None else None)
+        for key in (
+            "heart_rate",
+            "systolic_bp",
+            "diastolic_bp",
+            "respiratory_rate",
+            "temperature_c",
+            "spo2",
+            "blood_glucose_mmol",
+            "consciousness",
+        )
+    }
+    return {
+        "at": vital.recorded_at,
+        "by": _name(vital.recorded_by),
+        "values": values,
+        "ews": ews["label"] if ews else "",
+    }
+
+
 def observation_state(patient):
     now = timezone.now()
     level = episode_scope.in_current_episode(
@@ -125,6 +154,7 @@ def observation_state(patient):
         ),
         "rotation_due": rotation_due,
         "rotation_overdue": bool(rotation_due and now > rotation_due),
+        "latest_vitals": _latest_vitals(patient),
         "entries": [
             {
                 "id": str(e.id),

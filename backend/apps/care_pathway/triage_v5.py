@@ -52,15 +52,16 @@ from .triage_v4 import (  # noqa: F401 — shared with v4, re-exported for calle
     VITALS_COMPLETION_MINUTES,
     parse_local_datetime,
     pep_deadline,
-    safety_text,
     seen_targets,
     stamp_findings,
     vital_problems,
     vitals_text,
 )
 
-RULES_VERSION = "2026-11-16.2"
-RULESET_LABEL = "Approved by the project owner, 2026-11-16"
+RULES_VERSION = "2026-12-21.1"
+RULESET_LABEL = (
+    "Approved by the project owner, 2026-11-16; amended per the clinical meeting of 2026-12-18"
+)
 SCHEMA = "v5"
 
 # Section G table rows, in the spec's order; Khat (miraa) kept as its own row
@@ -109,6 +110,34 @@ VALUESETS = {
             ("urgent_medical_review", "Urgent medical review here"),
             ("psychiatric_review", "Psychiatric review"),
             ("refer_out", "Refer to another facility"),
+        ],
+    ),
+    # Meeting 2026-12-18: who the named observer is (staff from the list, family
+    # or someone else, with their name and role).
+    "triage-observer-role": (
+        "Named observer — role",
+        [
+            ("staff", "Staff member"),
+            ("family", "Family member"),
+            ("other", "Other"),
+        ],
+    ),
+    # Meeting 2026-12-18: items removed at the belongings check. A starter list
+    # until the clinical lead (Evans) supplies the facility's standard one —
+    # revising it is a data change to this served set, not a release.
+    "triage-belongings-item": (
+        "Items removed",
+        [
+            ("none", "None"),
+            ("sharps", "Sharp objects (blades, razors, scissors)"),
+            ("ligatures", "Belts, cords, laces or straps"),
+            ("medicines", "Medicines"),
+            ("substances", "Alcohol or other substances"),
+            ("lighters", "Lighters or matches"),
+            ("glass", "Glass items"),
+            ("plastic_bags", "Plastic bags"),
+            ("cables", "Phone chargers and cables"),
+            ("other", "Other"),
         ],
     ),
     # Where the recorded vital signs come from (owner, 2026-10-28).
@@ -161,7 +190,9 @@ _PREFIXES = (
     "safety_",
     "pref_",
 )
-_KEYS = {"schema", "consent_obs", "chaperone", "vconf", "acvpu"}
+# "consent_obs" (consent to vital signs) left the form on 2026-12-18: vital signs
+# are taken on clinical indication. Older signed triages keep their answer.
+_KEYS = {"schema", "chaperone", "chaperone_other", "vconf", "acvpu"}
 _REMOTE_R = {"r_disposition", "r_callback_at", "r_callback_owner", "r_advice"}
 _PRESENT_PREFIXES = (
     "d_",
@@ -179,7 +210,82 @@ _PRESENT_PREFIXES = (
     "safety_",
     "pref_",
 )
-_PRESENT_KEYS = {"consent_obs", "chaperone", "vconf", "acvpu"}
+_PRESENT_KEYS = {"chaperone", "chaperone_other", "vconf", "acvpu"}
+
+# Meeting 2026-12-18 — the belongings check is its own section, answered for a
+# client being considered for admission (yes / no, with the staff member who
+# did it or will do it).
+BELONGINGS_KEYS = (
+    "safety_belongings",
+    "safety_belongings_by",
+    "safety_belongings_by_name",
+    "safety_removed",
+    "safety_removed_other",
+    "safety_stored",
+)
+
+
+def admission_considered(a):
+    """Admission is on the table: chosen in N, or the person waits on a ward bed."""
+    return "admission_assessment" in _list(a, "n_actions") or (
+        _text(a, "safety_location") == "WARD_BED"
+    )
+
+
+def removed_items(a):
+    """The items removed at the belongings check; an older draft's free text
+    counts as "Other"."""
+    value = a.get("safety_removed")
+    if isinstance(value, str):
+        return ["other"] if value.strip() else []
+    return _list(a, "safety_removed")
+
+
+def belongings_problems(a, admission=False):
+    """The belongings check, when admission is considered: a yes / no, the staff
+    member, and with "yes" what was removed and where it is kept."""
+    if present_of(a) != "yes" or not (admission or admission_considered(a)):
+        return []
+    out = []
+    answer = _text(a, "safety_belongings")
+    if answer not in ("yes", "no"):
+        out.append(("Belongings checked — yes or no", "safety_belongings"))
+    if not _text(a, "safety_belongings_by"):
+        out.append(
+            (
+                "Belongings — the staff member who checked them, or who will",
+                "safety_belongings_by",
+            )
+        )
+    if answer == "yes":
+        items = removed_items(a)
+        if not items:
+            out.append(("Belongings — items removed (or None)", "safety_removed"))
+        if "other" in items and not _text(a, "safety_removed_other"):
+            out.append(("Belongings — describe the other items", "safety_removed_other"))
+        if [i for i in items if i != "none"] and not _text(a, "safety_stored"):
+            out.append(("Belongings — where the items are stored", "safety_stored"))
+    return out
+
+
+def recommendation_problems(a):
+    """Meeting 2026-12-18: before signing in person, the recommendations were
+    discussed with the client or family and they agree to proceed and to pay."""
+    if present_of(a) != "yes":
+        return []
+    out = []
+    if _text(a, "m_discussed") != "yes":
+        out.append(
+            ("Confirm the recommendations were discussed with the client or family", "m_discussed")
+        )
+    if _text(a, "m_consent") != "yes":
+        out.append(
+            (
+                "Confirm the client or family agrees to the next steps and their payment",
+                "m_consent",
+            )
+        )
+    return out
 
 
 def is_v5(answers):
@@ -313,8 +419,25 @@ def clean_answers(answers):
             drop |= {"j_flags", "j_flags_other"}
         elif "other" not in _list(a, "j_flags"):
             drop.add("j_flags_other")
-        if _text(a, "safety_items_checked") != "yes":
-            drop |= {"safety_removed", "safety_stored"}
+        drop.add("safety_items_checked")  # replaced by safety_belongings (2026-12-18)
+        if isinstance(a.get("safety_removed"), str):
+            text = a["safety_removed"].strip()
+            a["safety_removed"] = ["other"] if text else []
+            if text and not _text(a, "safety_removed_other"):
+                a["safety_removed_other"] = text
+        if _text(a, "safety_belongings") != "yes":
+            drop |= {"safety_removed", "safety_removed_other", "safety_stored"}
+        elif "other" not in removed_items(a):
+            drop.add("safety_removed_other")
+        if not _text(a, "safety_belongings"):
+            drop |= {"safety_belongings_by", "safety_belongings_by_name"}
+        if _text(a, "chaperone") != "other":
+            drop.add("chaperone_other")
+        role = _text(a, "safety_observer_role")
+        if role != "staff":
+            drop.add("safety_observer_staff")
+        if role not in ("family", "other"):
+            drop.add("safety_observer_relation")
         for key in VITALS:
             if _text(a, key):
                 drop.add("nm_" + key[2:])
@@ -410,6 +533,9 @@ def required_problems(a):
             _text(a, "duty_victim") and _text(a, "duty_informed")
         ):
             out.append(("Duty to protect: named person and who has been informed", "duty_victim"))
+        if _text(a, "chaperone") == "other" and not _text(a, "chaperone_other"):
+            out.append(("Chaperone — describe “Other”", "chaperone_other"))
+        out += belongings_problems(a)
         out += vital_problems(a)
         if vitals_entered(a):
             measured = parse_local_datetime(_text(a, "v_measured_at"))
@@ -454,7 +580,19 @@ def required_problems(a):
     return out
 
 
-safety_problems = v4.safety_problems
+def safety_problems(a, final_priority):
+    """v4's RED / ORANGE waiting-area checks, and the named observer's role
+    (meeting 2026-12-18): a staff member from the list, or family / other with
+    their relationship or role."""
+    out = v4.safety_problems(a, final_priority)
+    if present_of(a) != "yes" or final_priority not in ("RED", "ORANGE"):
+        return out
+    role = _text(a, "safety_observer_role")
+    if not role:
+        out.append(("Named observer — role (staff, family or other)", "safety_observer_role"))
+    elif role in ("family", "other") and not _text(a, "safety_observer_relation"):
+        out.append(("Named observer — their relationship or role", "safety_observer_relation"))
+    return out
 
 
 # ── The declarative rule set (same condition language as triage_v4) ──
@@ -550,21 +688,21 @@ RULES = [
         "scope": "present",
         "when": {"all": [_YES("e_means"), {"any": [_YES("e_thoughts"), _YES("e_behaviour")]}]},
         "priority": "RED",
-        "reason": "Risk to others + access to means capable of serious harm",
+        "reason": "Risk to others + access to means capable of serious harm to others",
     },
     {
         "id": "E-DANGER",
         "scope": "present",
         "when": _YES("e_danger"),
         "priority": "RED",
-        "reason": "Current behaviour suggests immediate danger",
+        "reason": "Current behaviour suggests immediate danger to others",
     },
     {
         "id": "E-DANGER-UNCERTAIN",
         "scope": "present",
         "when": _eq("e_danger", "uncertain"),
         "priority": "ORANGE",
-        "reason": "Uncertain whether behaviour suggests immediate danger",
+        "reason": "Uncertain whether behaviour suggests immediate danger to others",
     },
     # v5 — v4 "homicidal ideation, named victim" (RED, duty to protect).
     {
@@ -585,9 +723,11 @@ RULES = [
     {
         "id": "F-DISORIENTED",
         "scope": "present",
-        "when": _eq("f_orientation", "disoriented"),
+        # "Partially oriented" (2026-12-18) was part of "disoriented/confused"
+        # before the options were split, so it keeps the same priority.
+        "when": {"in": ["f_orientation", ["disoriented", "partial"]]},
         "priority": "ORANGE",
-        "reason": "Disoriented / confused (observed)",
+        "reason": "Disoriented or partially oriented (observed)",
     },
     {
         "id": "F-AGGRESSIVE",
@@ -945,7 +1085,7 @@ def _alerts(a, facts):
         if (
             _text(a, "acvpu") in ("C", "V", "P", "U")
             or "loss_consciousness" in _list(a, "h_flags")
-            or _text(a, "f_orientation") == "disoriented"
+            or _text(a, "f_orientation") in ("disoriented", "partial")
         ):
             add("ALTERED_CONSCIOUSNESS")
         if facts["withdrawal"] or _text(a, "g_stopped") == "yes":
@@ -1297,7 +1437,47 @@ def _findings(a, labels, score):
         )
     if _text(a, "safety_obs") or _text(a, "safety_location"):
         observed("Waiting-room safety", safety_text(a, labels))
+    if _text(a, "safety_belongings"):
+        observed("Belongings check", belongings_text(a, labels))
     return items
+
+
+def safety_text(a, labels):
+    """Waiting-area safety: v4's line with the observer's role; the belongings
+    check has its own line (belongings_text)."""
+    base = {k: v for k, v in a.items() if k not in ("safety_removed", "safety_stored")}
+    out = v4.safety_text(base, labels)
+    role = _text(a, "safety_observer_role")
+    if _text(a, "safety_observer") and role:
+        detail = (
+            _text(a, "safety_observer_relation")
+            if role in ("family", "other")
+            else _label(labels, "triage-observer-role", role)
+        )
+        if detail:
+            out += f" ({detail})"
+    return out
+
+
+def belongings_text(a, labels):
+    """One line for the summary and the signed record."""
+    by = _text(a, "safety_belongings_by_name") or "staff member not named"
+    if _text(a, "safety_belongings") != "yes":
+        return f"Not yet checked — assigned to {by}"
+    items = [
+        (
+            _text(a, "safety_removed_other")
+            if i == "other"
+            else _label(labels, "triage-belongings-item", i)
+        )
+        for i in removed_items(a)
+    ]
+    out = f"Checked by {by}"
+    if items:
+        out += f" · removed: {', '.join(i for i in items if i)}"
+    if _text(a, "safety_stored"):
+        out += f" → {_text(a, 'safety_stored')}"
+    return out
 
 
 def _facility(a, prefix):
@@ -1434,8 +1614,8 @@ def domain_findings(a, labels=None):
             yn("no-yes-unknown", "e_behaviour", "recent threatening / aggressive behaviour"),
             f"concern: {_text(a, 'e_concern')}" if _text(a, "e_concern") else "",
             yn("no-yes", "e_act", "recent violent act"),
-            yn("no-yes-unknown", "e_means", "access to means"),
-            yn("no-yes-uncertain", "e_danger", "immediate danger"),
+            yn("no-yes-unknown", "e_means", "access to means of serious harm to others"),
+            yn("no-yes-uncertain", "e_danger", "immediate danger to others"),
             "identifiable person at risk" if _text(a, "e_named") == "yes" else "",
         ),
         pick("e_thoughts", "e_behaviour", "e_concern", "e_act", "e_means", "e_danger", "e_named"),
@@ -1464,7 +1644,7 @@ def domain_findings(a, labels=None):
     if observation:
         abnormal = (
             _text(a, "acvpu") in ("C", "V", "P", "U")
-            or _text(a, "f_orientation") in ("disoriented", "unable")
+            or _text(a, "f_orientation") in ("disoriented", "partial", "unable")
             or _text(a, "f_behaviour") not in ("", "calm")
         )
         add(

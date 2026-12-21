@@ -63,6 +63,8 @@ export function PlanOverview({
           ) : (
             <>
               <textarea
+                spellCheck
+                autoCorrect="on"
                 className={INPUT}
                 rows={2}
                 defaultValue={f.text}

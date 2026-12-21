@@ -174,6 +174,8 @@ export function AdjustBatchForm({
           ))}
         <Field label="What happened" htmlFor="adj-note">
           <textarea
+            spellCheck
+            autoCorrect="on"
             id="adj-note"
             className={INPUT}
             rows={2}
@@ -493,6 +495,8 @@ export function ReturnToSupplierForm({
           htmlFor="ret-note"
         >
           <textarea
+            spellCheck
+            autoCorrect="on"
             id="ret-note"
             className={INPUT}
             rows={2}
@@ -879,6 +883,8 @@ export function TransferForm({
 
         <Field label="Note (optional)" htmlFor="trf-note">
           <textarea
+            spellCheck
+            autoCorrect="on"
             id="trf-note"
             className={INPUT}
             rows={2}

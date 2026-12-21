@@ -98,6 +98,7 @@ function StatCard({
   change,
   tone,
   to,
+  emphasis = false,
 }: {
   value: ReactNode;
   label: string;
@@ -105,6 +106,8 @@ function StatCard({
   tone?: "up" | "down";
   /** Where the card opens — the list behind the number. */
   to: string;
+  /** The "My work" cards: larger and bolder so they stand out from branch figures. */
+  emphasis?: boolean;
 }) {
   const toneClass =
     tone === "up" ? "text-brand-green" : tone === "down" ? "text-priority-red" : "text-ink-900";
@@ -118,14 +121,31 @@ function StatCard({
         document.getElementById(to.slice(1))?.scrollIntoView({ behavior: "smooth" });
       }}
       aria-label={`${label}: open the list`}
-      className="group block rounded-lg border border-surface-border bg-surface-card p-[18px] shadow-sm transition-[border-color,box-shadow,transform] duration-150 hover:-translate-y-px hover:border-brand-green hover:shadow-md focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-green motion-reduce:transform-none"
+      data-emphasis={emphasis || undefined}
+      className={`group block rounded-lg bg-surface-card shadow-sm ${
+        emphasis
+          ? "border-2 border-brand-green/60 p-[22px]"
+          : "border border-surface-border p-[18px]"
+      } transition-[border-color,box-shadow,transform] duration-150 hover:-translate-y-px hover:border-brand-green hover:shadow-md focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-green motion-reduce:transform-none`}
     >
-      <div className="text-[11px] font-semibold uppercase tracking-[.4px] text-ink-500">
+      <div
+        className={
+          emphasis
+            ? "text-[13px] font-extrabold uppercase tracking-[.4px] text-ink-900"
+            : "text-[11px] font-semibold uppercase tracking-[.4px] text-ink-500"
+        }
+      >
         {label}
       </div>
       <div className={`mt-1.5 min-h-[1lh] text-[11.5px] font-medium ${toneClass}`}>{change}</div>
       <div className="mt-1 flex items-start justify-between gap-2">
-        <div className="font-display text-[28px] font-extrabold text-brand-green-dark">{value}</div>
+        <div
+          className={`font-display font-extrabold text-brand-green-dark ${
+            emphasis ? "text-[36px]" : "text-[28px]"
+          }`}
+        >
+          {value}
+        </div>
         <span
           aria-hidden
           className="mt-1 text-ink-500 transition-colors group-hover:text-brand-green"
@@ -315,12 +335,14 @@ export function DashboardPage() {
           <StatCard
             value={n(data?.mine?.clients)}
             label="My clients"
+            emphasis
             to="/clinical/caseload"
             change="On your caseload"
           />
           <StatCard
             value={taskCount(() => true)}
             label="My tasks"
+            emphasis
             to="/clinical/tasks"
             change={overdue > 0 ? `${overdue} overdue` : ""}
             tone="down"
@@ -328,12 +350,14 @@ export function DashboardPage() {
           <StatCard
             value={n(data?.mine?.appointments_today.length)}
             label="My appointments today"
+            emphasis
             to="/clinical/appointments"
             change=""
           />
           <StatCard
             value={taskCount((t) => t.why === "Decision for you")}
             label="Decisions waiting on me"
+            emphasis
             to="/clinical/tasks"
             change={tasks?.some((t) => t.why === "Decision for you") ? "Co-sign or approve" : ""}
             tone="down"

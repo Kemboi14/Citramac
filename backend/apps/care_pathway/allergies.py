@@ -121,17 +121,21 @@ def _clean(data, partial):
 @transaction.atomic
 def add_record(patient, user, data):
     """A clinician records a reaction: it is confirmed by being clinician-entered,
-    unless they record it as suspected, which assigns its review (allergy_review)."""
+    unless they record it as suspected, which assigns its review (allergy_review),
+    or it was reported at triage by someone other than the client (`unconfirmed`)."""
     cleaned = _clean(data, partial=False)
     if data.get("suspected"):
         allergy_review.add_suspected(patient, user, cleaned, data)
         patient.refresh_from_db()
         return payload(patient, user)
+    # At triage, a reaction reported by someone other than the client is kept
+    # unconfirmed until it is confirmed with the client (meeting 2026-12-18).
+    third_party = bool(data.get("unconfirmed"))
     AllergyRecord.objects.create(
         organization_id=patient.organization_id,
         patient=patient,
-        source="CLINICIAN",
-        verification_status="CONFIRMED",
+        source="TRIAGE" if third_party else "CLINICIAN",
+        verification_status="UNCONFIRMED" if third_party else "CONFIRMED",
         recorded_by=user,
         **cleaned,
     )

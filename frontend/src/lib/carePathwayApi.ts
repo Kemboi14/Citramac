@@ -62,6 +62,11 @@ export interface RegistrationRow {
   next_of_kin: string;
   next_of_kin_relationship: string;
   next_of_kin_phone: string;
+  next_of_kin_relationship_detail?: string;
+  next_of_kin_is_guardian?: boolean;
+  guardian_legal_status?: string;
+  next_of_kin_may_be_informed?: boolean;
+  next_of_kin_is_power_of_attorney?: boolean;
   referral_source: string;
   /** A temporary (unidentified / unknown) record awaiting identity resolution. */
   is_temporary: boolean;
@@ -72,6 +77,16 @@ export interface RegistrationRow {
   living_with_disability: string;
   disability_details: string;
   address: string;
+  address_format?: AddressFormat | "";
+  po_box?: string;
+  postal_code?: string;
+  town?: string;
+  county?: string;
+  street?: string;
+  unit?: string;
+  city?: string;
+  state_province?: string;
+  country?: string;
   id_document_type: string;
   id_document_number: string;
   preferred_language: string;
@@ -93,6 +108,9 @@ export interface EmergencyArrival {
   brought_by: { name: string; relationship: string; phone: string } | null;
 }
 
+/** Kenya (PO Box, town, county) or international (street, city, country). */
+export type AddressFormat = "LOCAL" | "INTERNATIONAL";
+
 /** Identity and social details sent by a registration or an identity resolution. */
 export interface IdentityDetails {
   first_name?: string;
@@ -104,7 +122,19 @@ export interface IdentityDetails {
   estimated_age?: number | null;
   sex?: string;
   phone?: string;
+  /** One line; the server composes it from the parts when a format is sent. */
   address?: string;
+  /** "" clears the format (no fixed abode). */
+  address_format?: AddressFormat | "";
+  po_box?: string;
+  postal_code?: string;
+  town?: string;
+  county?: string;
+  street?: string;
+  unit?: string;
+  city?: string;
+  state_province?: string;
+  country?: string;
   id_document_type?: string;
   id_document_number?: string;
   unhcr_number?: string;
@@ -218,6 +248,9 @@ export interface RegistrationPayload extends IdentityDetails {
   next_of_kin_is_guardian?: boolean;
   guardian_legal_status?: string;
   next_of_kin_may_be_informed?: boolean;
+  next_of_kin_is_power_of_attorney?: boolean;
+  /** The words beside "Other" (pastor, employer, colleague…). */
+  next_of_kin_relationship_detail?: string;
   /** Recorded against the facility's active data-sharing wording, looked up by the server. */
   hie_consent?: HieConsentPayload;
   /** Agreement to SMS / email about appointments; recorded against the facility's wording. */
@@ -273,6 +306,7 @@ export function resolveIdentity(
     next_of_kin_name?: string;
     next_of_kin_phone?: string;
     next_of_kin_relationship?: string;
+    next_of_kin_relationship_detail?: string;
     merge_into_patient_id?: string;
     merge_reason?: string;
   },
@@ -482,6 +516,8 @@ export interface ClientTriageRow {
   versions: number;
   rechecks: number;
   in_progress: boolean;
+  /** False while an awaiting triage has nothing recorded: the button reads "Start". */
+  started?: boolean;
 }
 
 export function listClientTriages(accessToken: string, patientId: string) {
@@ -1107,6 +1143,10 @@ export interface ClientBanner {
   latest_signed_triage_encounter_id: string | null;
   journey_status?: Partial<Record<JourneyStageKey, JourneyStageStatus>>;
   psychiatry_encounter_id: string | null;
+  /** Primary (else latest) active diagnosis; null for non-clinical staff. */
+  diagnosis?: { code: string; description: string } | null;
+  /** Open Priority Clinical Actions (tasks raised by triage). */
+  priority_actions_open?: number;
 }
 
 /** An opaque fingerprint of the banner; polled to notice changes (not audited). */
@@ -1174,7 +1214,36 @@ export function endCareTeamMember(accessToken: string, patientId: string, member
 }
 
 export type JourneyStageKey =
-  "triage" | "intake" | "care-plan" | "interventions" | "outcomes" | "billing" | "follow-up";
+  | "triage"
+  | "priority-actions"
+  | "intake"
+  | "care-plan"
+  | "interventions"
+  | "outcomes"
+  | "billing"
+  | "follow-up";
+
+/** One open Priority Clinical Action: a task raised by triage (meeting 2026-12-18). */
+export interface PriorityAction {
+  id: string;
+  action_code: string;
+  label: string;
+  detail: string;
+  status: "INITIATED" | "PENDING";
+  priority: "" | "routine" | "urgent" | "asap";
+  due_at: string | null;
+  assignee: string;
+  assignee_id: string | null;
+  triage_encounter_id: string;
+  /** The screen the work is done on. */
+  link: string;
+}
+
+export function getPriorityActions(accessToken: string, patientId: string) {
+  return apiRequest<{ results: PriorityAction[] }>(`/care/clients/${patientId}/priority-actions/`, {
+    accessToken,
+  });
+}
 export type JourneyStageStatus = "complete" | "in_progress" | "incomplete";
 
 export function getClientBanner(accessToken: string, patientId: string, includeJourney = false) {
@@ -2522,6 +2591,8 @@ export function addIntakeAllergy(
     suspected?: boolean;
     reviewer?: string;
     review_note?: string;
+    /** Reported at triage by someone other than the client: kept unconfirmed. */
+    unconfirmed?: boolean;
   },
 ) {
   return apiRequest<IntakeAllergy>(`/care/clients/${patientId}/allergy/`, {
@@ -2849,6 +2920,11 @@ export interface SafetyPlanDoc {
   reasons_for_living: string;
   keepsake: string;
   language: "en" | "sw";
+  /** Unable to establish a plan with the client yet (meeting 2026-12-18). */
+  deferred_at?: string | null;
+  deferred_by?: string;
+  deferred_reason?: string;
+  revisit_by?: string | null;
 }
 
 /** The latest safety plan, read only — creates nothing (null when there is none). */
@@ -2885,6 +2961,19 @@ export function signSafetyPlan(
   return apiRequest<SafetyPlanDoc>(`/care/clients/${patientId}/safety-plan/sign/`, {
     method: "POST",
     body: { signatures },
+    accessToken,
+  });
+}
+
+/** "Unable to establish a safety plan with the client": why, and when it is revisited. */
+export function deferSafetyPlan(
+  accessToken: string,
+  patientId: string,
+  body: { reason: string; revisit_by: string },
+) {
+  return apiRequest<SafetyPlanDoc>(`/care/clients/${patientId}/safety-plan/defer/`, {
+    method: "POST",
+    body,
     accessToken,
   });
 }
@@ -2994,6 +3083,13 @@ export interface ObservationState {
   observer: { name: string; gender: string; since: string } | null;
   rotation_due: string | null;
   rotation_overdue: boolean;
+  /** The latest observation set this episode (usually from triage), read-only. */
+  latest_vitals?: {
+    at: string;
+    by: string;
+    values: Record<string, string | null>;
+    ews: string;
+  } | null;
   entries: {
     id: string;
     at: string;
@@ -4112,3 +4208,37 @@ export function listClientEpisodes(accessToken: string, patientId: string) {
     accessToken,
   });
 }
+
+// ── Facility settings (meeting 2026-12-18, item 33) ──
+
+export interface WaitingArea {
+  code: string;
+  display: string;
+  active: boolean;
+  standard: boolean;
+}
+
+export interface FacilitySettings {
+  waiting_areas: WaitingArea[];
+  default_patient_category: string;
+  patient_categories: { code: string; display: string }[];
+  changed_by: string;
+  changed_at: string | null;
+  can_edit: boolean;
+}
+
+export const getFacilitySettings = (t: string) =>
+  apiRequest<FacilitySettings>("/care/facility-settings/", { accessToken: t });
+
+export const updateFacilitySettings = (
+  t: string,
+  body: {
+    waiting_areas?: { code?: string; display: string; active: boolean }[];
+    default_patient_category?: string;
+  },
+) =>
+  apiRequest<FacilitySettings>("/care/facility-settings/", {
+    method: "PUT",
+    body,
+    accessToken: t,
+  });

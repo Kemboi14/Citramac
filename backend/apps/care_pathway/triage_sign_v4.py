@@ -95,12 +95,31 @@ def sign_triage_v4(triage_encounter, user, payload, rules=v4):
             ]
         )
     # Every task the signature raises is assigned to a named person first.
-    plan = _plan(answers, labels, rules)
+    plan = _plan(answers, labels, rules, triage_encounter)
     assignees, unassigned = _signing_assignees(
         triage_encounter, plan, payload.get("task_assignees")
     )
     if unassigned:
         raise _error(unassigned)
+    if getattr(rules, "SCHEMA", "") == "v5":
+        # Meeting 2026-12-18: a recommended priority assessment is completed or
+        # assigned before triage is signed (priority_actions).
+        from . import priority_actions
+
+        pending = priority_actions.sign_problems(
+            triage_encounter, answers, result.get("recommended_actions") or [], labels, plan
+        )
+        # An admission assessment already registered as a task (N is cleared
+        # once registered) still asks for the belongings check.
+        admission = triage_encounter.tasks.filter(action_code="admission_assessment").exists()
+        pending += rules.belongings_problems(answers, admission=admission)
+        pending += rules.recommendation_problems(answers)
+        if pending:
+            raise _error(pending)
+        if not priority_actions.pending_recommendations(
+            triage_encounter, result.get("recommended_actions") or [], labels, plan
+        ):
+            answers.pop(priority_actions.NOT_NEEDED_KEY, None)
     downgrade = triage_rules.PRIORITY_RANK[final] < triage_rules.PRIORITY_RANK[recommended]
     senior = plan_extras.can_cosign(user)
 
@@ -186,6 +205,13 @@ def sign_triage_v4(triage_encounter, user, payload, rules=v4):
         _record_vitals(encounter, user, answers, now)
         _record_observation(patient, user, answers, assessment.version, labels)
     _create_tasks(triage_encounter, user, plan, assignees, final)
+    _link_signing_tasks(triage_encounter, user)
+    if answers.get("m_consent") == "yes" and triage_encounter.tasks.exists():
+        # Meeting 2026-12-18: further assessment agreed — the assessment fee,
+        # topped up from the day's consultation (entry_fees).
+        from . import entry_fees
+
+        entry_fees.charge_assessment(patient, triage_encounter.episode, user, now)
     if any(spec["focus"] == "DUTY_TO_PROTECT" for spec in plan):
         plan_extras.request_cosign(
             patient,
@@ -293,11 +319,18 @@ def _record_observation(patient, user, answers, version, labels):
 ASSIGNEE_KEY = "task_assignee_{}"
 
 
-def signing_tasks(answers, labels, rules=v4):
+def signing_tasks(answers, labels, rules=v4, te=None):
     """The tasks a signature of these (cleaned) answers will raise, in order:
     [{"focus", "label", "role", "due_at", "priority"}]. Each one needs a named
     assignee before the triage can be signed (task_assignees). `role` is who
-    usually does it — shown as guidance, never stored as the owner."""
+    usually does it — shown as guidance, never stored as the owner.
+
+    A psychiatric review already raised for this triage encounter is not raised
+    again (_signing_assignees), so it is not listed (meeting 2026-12-18: no
+    duplicate tasks in the sign-off dialog)."""
+    from . import psychiatric_review, triage_psychiatric_review
+
+    once = (psychiatric_review.FOCUS, triage_psychiatric_review.FOCUS)
     return [
         {
             "focus": spec["focus"],
@@ -306,12 +339,30 @@ def signing_tasks(answers, labels, rules=v4):
             "due_at": spec["due"].isoformat() if spec["due"] else None,
             "priority": spec["priority"],
         }
-        for spec in _plan(answers, labels, rules)
+        for spec in _plan(answers, labels, rules, te)
+        if not (te is not None and spec["focus"] in once and _existing(te, spec["focus"]))
     ]
 
 
-def _plan(answers, labels, rules):
+def _section_n_codes(answers, te):
+    """Section N actions ticked now or already registered as tasks for `te`."""
+    codes = set(answers.get("n_actions") or [])
+    if te is not None and te.pk:
+        codes |= set(
+            te.tasks.filter(focus_type="")
+            .exclude(status="CANCELLED")
+            .values_list("action_code", flat=True)
+        )
+    return codes
+
+
+def _plan(answers, labels, rules, te=None):
     from . import psychiatric_review, triage_psychiatric_review
+
+    # Meeting 2026-12-18 (no duplicate tasks): an urgent medical review the
+    # clinician has ticked or registered in Section N is not raised again by H.
+    # (A Section N psychiatric review is reused by H's — triage_psychiatric_review.)
+    section_n = _section_n_codes(answers, te)
 
     flags = answers.get("flags") or []
     # v4 flags, or the v5 answers that open the same detail blocks.
@@ -354,14 +405,17 @@ def _plan(answers, labels, rules):
         )
     # v5 H — the next step chosen for an acute medical concern.
     step = answers.get("h_next")
-    if step == "urgent_medical_review":
+    withdrawal = rules.withdrawal_reasons(answers) if hasattr(rules, "withdrawal_reasons") else []
+    if step == "urgent_medical_review" and "urgent_medical_review" not in section_n:
         add(
             "URGENT_MEDICAL_REVIEW",
             "Urgent medical review — acute medical concern",
             "Medical officer on duty",
             priority="asap",
         )
-    elif step == "psychiatric_review":
+    elif step == "psychiatric_review" and not withdrawal:
+        # One psychiatric review: the withdrawal review below, when its
+        # criteria are met, is that review.
         focus = (
             triage_psychiatric_review.FOCUS
             if getattr(rules, "SCHEMA", "") == "v5"
@@ -387,16 +441,14 @@ def _plan(answers, labels, rules):
             "Senior clinician",
             priority="asap",
         )
-    if hasattr(rules, "withdrawal_reasons"):
-        reasons = rules.withdrawal_reasons(answers)
-        if reasons:
-            add(
-                psychiatric_review.FOCUS,
-                psychiatric_review.label(reasons),
-                psychiatric_review.OWNER,
-                priority="",
-                reasons=reasons,
-            )
+    if withdrawal:
+        add(
+            psychiatric_review.FOCUS,
+            psychiatric_review.label(withdrawal),
+            psychiatric_review.OWNER,
+            priority="",
+            reasons=withdrawal,
+        )
     return plan
 
 
@@ -434,6 +486,23 @@ def _signing_assignees(te, plan, chosen):
                 (f"Assign “{spec['label']}” to a named person", ASSIGNEE_KEY.format(focus))
             )
     return out, problems
+
+
+def _link_signing_tasks(te, user):
+    """Meeting 2026-12-18 (care plan showed only three of the recommended
+    tasks): tasks raised by the signature itself — urgent medical review,
+    psychiatric reviews, referral — join the episode's care plan like the
+    Section N tasks do (triage_care_plan.link_registered_tasks). Tasks with a
+    coded outcome are never completed by the care plan (_complete skips them)."""
+    from . import triage_care_plan
+
+    tasks = te.tasks.filter(
+        care_plan_activity__isnull=True,
+        status__in=CareTask.OPEN_STATUSES,
+        action_code__in=list(triage_care_plan.TRIAGE_TO_PLAN),
+    ).exclude(focus_type="")
+    if tasks:
+        triage_care_plan.link_registered_tasks(te, [(t, []) for t in tasks], user)
 
 
 def _create_tasks(te, user, plan, assignees, final):

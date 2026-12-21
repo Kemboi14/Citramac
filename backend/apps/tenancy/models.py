@@ -255,6 +255,15 @@ class Organization(TimestampedModel):
     psy_dictation_enabled = models.BooleanField(default=False)
     psy_assist_changed_by = models.CharField(max_length=255, blank=True)
     psy_assist_changed_at = models.DateTimeField(null=True, blank=True)
+    # Clinical meeting 2026-12-18 (item 33): the facility's own waiting areas
+    # offered at triage ("Where the person waits") — [{"code", "display",
+    # "active"}]; empty means the standard list (care_pathway.facility_settings).
+    waiting_areas = models.JSONField(default=list, blank=True)
+    # The patient category a new registration starts with (Patient.CARE_TYPE_CHOICES
+    # code); blank means the platform default, Outpatient.
+    default_patient_category = models.CharField(max_length=32, blank=True)
+    facility_settings_changed_by = models.CharField(max_length=255, blank=True)
+    facility_settings_changed_at = models.DateTimeField(null=True, blank=True)
 
     # Self-service SMS gateway (Org Admin's own "SMS Configuration" settings
     # screen, right next to Email Configuration) — used for OTP-over-SMS

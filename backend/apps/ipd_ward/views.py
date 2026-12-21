@@ -262,6 +262,10 @@ class AdmissionViewSet(AuditedReadMixin, NoHardDeleteMixin, viewsets.ModelViewSe
                 delivered_at=admitted_at,
                 created_by=user,
             )
+        # Meeting 2026-12-18: a same-day inpatient admission waives the assessment fee.
+        from apps.care_pathway import entry_fees
+
+        entry_fees.waive_assessment_for_admission(patient, user, admitted_at)
 
     @action(detail=False, methods=["get"], url_path="eligible-patients")
     def eligible_patients(self, request):

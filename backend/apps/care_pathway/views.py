@@ -109,20 +109,76 @@ class ValueSetsView(APIView):
         valuesets = LocalValueSet.objects.prefetch_related("concepts")
         if ids:
             valuesets = valuesets.filter(id__in=ids)
-        return Response(
-            {
-                vs.id: {
-                    "title": vs.title,
-                    "version": vs.version,
-                    "concepts": [
-                        {"code": c.code, "display": c.display}
-                        for c in vs.concepts.all()
-                        if c.active
-                    ],
-                }
-                for vs in valuesets
+        from . import facility_settings
+
+        out = {
+            vs.id: {
+                "title": vs.title,
+                "version": vs.version,
+                "concepts": [
+                    {"code": c.code, "display": c.display} for c in vs.concepts.all() if c.active
+                ],
             }
-        )
+            for vs in valuesets
+        }
+        org = getattr(request.user, "organization", None)
+        location = out.get(facility_settings.LOCATION_SET)
+        if location is not None and org is not None:
+            # Meeting 2026-12-18 (item 33): the facility's own waiting areas.
+            location["concepts"] = [
+                {"code": a["code"], "display": a["display"]}
+                for a in facility_settings.waiting_areas(org)
+            ]
+        return Response(out)
+
+
+class FacilitySettingsView(APIView):
+    """GET / PUT care/facility-settings/ — the organisation's waiting areas and
+    default patient category (facility_settings.py). PUT by its Org Admin."""
+
+    def get(self, request):
+        from . import facility_settings
+
+        org = request.user.organization
+        return Response(facility_settings.payload(org, _is_org_admin(request.user)))
+
+    def put(self, request):
+        from apps.sysadmin_audit.audit import write_event
+        from apps.sysadmin_audit.models import AuditLogEntry
+
+        from . import facility_settings
+
+        if not _is_org_admin(request.user):
+            raise PermissionDenied("Only an Org Admin can change these settings.")
+        org = request.user.organization
+        fields = []
+        if "waiting_areas" in request.data:
+            org.waiting_areas = facility_settings.clean_waiting_areas(request.data["waiting_areas"])
+            fields.append("waiting_areas")
+        if "default_patient_category" in request.data:
+            org.default_patient_category = facility_settings.clean_default_category(
+                request.data["default_patient_category"]
+            )
+            fields.append("default_patient_category")
+        if fields:
+            org.facility_settings_changed_by = f"{user_display(request.user)} (Org Admin)"
+            org.facility_settings_changed_at = timezone.now()
+            org.save(
+                update_fields=[
+                    *fields,
+                    "facility_settings_changed_by",
+                    "facility_settings_changed_at",
+                    "updated_at",
+                ]
+            )
+            write_event(
+                org.id,
+                AuditLogEntry.ACTION_UPDATE,
+                "Organization",
+                org.id,
+                {"event": "FACILITY_SETTINGS_CHANGED", "fields": fields},
+            )
+        return Response(facility_settings.payload(org, True))
 
 
 # ── Registration (doc 15 §1.4) ──
@@ -197,6 +253,11 @@ def _registration_row(patient):
         ).exists(),
         "next_of_kin": next_of_kin.name if next_of_kin else "",
         "next_of_kin_relationship": next_of_kin.relationship if next_of_kin else "",
+        "next_of_kin_relationship_detail": next_of_kin.relationship_detail if next_of_kin else "",
+        "next_of_kin_is_guardian": bool(next_of_kin and next_of_kin.is_guardian),
+        "guardian_legal_status": next_of_kin.guardian_legal_status if next_of_kin else "",
+        "next_of_kin_may_be_informed": bool(next_of_kin and next_of_kin.may_be_informed),
+        "next_of_kin_is_power_of_attorney": bool(next_of_kin and next_of_kin.is_power_of_attorney),
         "next_of_kin_phone": next_of_kin.phone if next_of_kin else "",
         "referral_source": patient.referral_source,
         # A temporary record awaiting identity resolution.
@@ -208,6 +269,8 @@ def _registration_row(patient):
         "living_with_disability": patient.living_with_disability,
         "disability_details": patient.disability_details,
         "address": patient.address,
+        "address_format": patient.address_format,
+        **{field: getattr(patient, field) for field in services.ADDRESS_FIELDS},
         "id_document_type": patient.id_document_type,
         "id_document_number": patient.id_document_number or patient.national_id,
         "preferred_language": patient.preferred_language,
@@ -519,27 +582,38 @@ def _worklist_row(item):
     }
 
 
-def _evaluate(answers, labels):
+def _evaluate(answers, labels, te=None):
     """Each answer set is evaluated by the rule set of its schema: v5, v4, or
-    (anything else) the v3 rules (triage_rules.py)."""
-    from .triage_sign_v4 import signing_tasks
+    (anything else) the v3 rules (triage_rules.py). With the triage encounter,
+    a v5 evaluation also lists the recommended assessments still pending."""
+    from . import priority_actions
+    from .triage_sign_v4 import _plan, signing_tasks
 
     if triage_v5.is_v5(answers):
         from . import approved_assessments
 
         result = triage_v5.evaluate(answers, labels, approved_assessments.names())
         cleaned = triage_v5.clean_answers(answers)
-        result["signing_tasks"] = signing_tasks(cleaned, labels, triage_v5)
+        result["signing_tasks"] = signing_tasks(cleaned, labels, triage_v5, te)
         # The answers signing will ask for, as they stand now, so the form can stop
         # a step from being left with one unanswered and point at it.
         result["required_missing"] = [
             {"key": key, "message": message}
             for message, key in triage_v5.required_problems(cleaned)
         ]
+        if te is not None:
+            result["pending_recommendations"] = priority_actions.pending_recommendations(
+                te,
+                result.get("recommended_actions") or [],
+                labels,
+                _plan(cleaned, labels, triage_v5, te),
+            )
         return result
     if triage_v4.is_v4(answers):
         result = triage_v4.evaluate(answers, labels)
-        result["signing_tasks"] = signing_tasks(triage_v4.clean_answers(answers), labels, triage_v4)
+        result["signing_tasks"] = signing_tasks(
+            triage_v4.clean_answers(answers), labels, triage_v4, te
+        )
         return result
     return triage_rules.evaluate(answers, labels)
 
@@ -648,7 +722,7 @@ class TriageEncounterView(APIView):
                 "schema": rules.SCHEMA if rules else "v3",
                 "draft": _assessment_payload(draft),
                 "signed": _assessment_payload(signed),
-                "evaluation": _evaluate(answers, labels),
+                "evaluation": _evaluate(answers, labels, te),
                 "tasks": CareTaskSerializer(
                     te.tasks.select_related("care_plan_activity"), many=True
                 ).data,
@@ -688,7 +762,7 @@ class TriageDraftView(APIView):
         return Response(
             {
                 "draft_saved_at": _iso(draft.draft_saved_at),
-                "evaluation": _evaluate(answers, services.concept_labels()),
+                "evaluation": _evaluate(answers, services.concept_labels(), te),
             }
         )
 
@@ -722,8 +796,8 @@ class TriageFacilityLookupView(APIView):
 
 class TriageEvaluateView(APIView):
     def post(self, request, pk):
-        _triage(pk)
-        return Response(_evaluate(request.data.get("answers") or {}, services.concept_labels()))
+        te = _triage(pk)
+        return Response(_evaluate(request.data.get("answers") or {}, services.concept_labels(), te))
 
 
 class TriageSignView(APIView):
@@ -1739,6 +1813,10 @@ class ClientTriagesView(APIView):
                     )
                     or te.status
                     in (TriageEncounter.STATUS_AWAITING, TriageEncounter.STATUS_IN_TRIAGE),
+                    # Nothing recorded yet: the button reads "Start", not "Continue".
+                    "started": draft is not None
+                    or bool(signed)
+                    or te.status != TriageEncounter.STATUS_AWAITING,
                 }
             )
         return Response({"results": rows})
@@ -1767,6 +1845,19 @@ class ClientTriageEndView(APIView):
         return Response({"id": str(te.id), "status": "ENDED_UNSIGNED"})
 
 
+class ClientPriorityActionsView(APIView):
+    """Priority Clinical Actions (meeting 2026-12-18): the client's open tasks raised
+    by triage, each with the screen it is done on (priority_actions.py)."""
+
+    @clinical_only()
+    def get(self, request, patient_id):
+        from . import priority_actions
+
+        patient = _patient(patient_id)
+        log_view(patient)
+        return Response({"results": priority_actions.items(patient)})
+
+
 class ClientBannerView(APIView):
     def get(self, request, patient_id):
         patient = _patient(patient_id)
@@ -1775,6 +1866,9 @@ class ClientBannerView(APIView):
             patient,
             include_journey=request.query_params.get("journey") == "true",
         )
+        if not is_clinical_staff(request.user):
+            # The diagnosis is a clinical read (2026-12-03, audit finding 1).
+            banner["diagnosis"] = None
         if str(patient.pk) != str(patient_id):
             # Opened by a merged temporary record's id: the page moves to the client.
             banner["opened_as"] = str(patient_id)

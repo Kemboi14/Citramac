@@ -217,7 +217,7 @@ export function TriageStage({ patientId, banner, onRecordChanged }: RecordViewPr
               className={`${row.in_progress ? BTN : BTN_GHOST} ${BTN_SM}`}
               onClick={() => setOpenId(row.id)}
             >
-              {row.in_progress ? "Continue" : "Open"}
+              {row.in_progress ? (row.started === false ? "Start" : "Continue") : "Open"}
             </button>
           </li>
         ))}

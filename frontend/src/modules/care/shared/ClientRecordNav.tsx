@@ -31,6 +31,8 @@ function persistedStatus(
   switch (key) {
     case "triage":
       return status.triage;
+    case "priority-actions":
+      return status["priority-actions"];
     case "intake":
       return status.intake;
     case "care-plan":

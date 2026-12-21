@@ -99,8 +99,17 @@ const ITEMS = new Map<string, { label: string; valuesets?: string[] }>([
     },
   ],
   ["e_act", { label: "Recent violent act?", valuesets: YES_NO_FAMILY }],
-  ["e_means", { label: "Known access to means of serious harm?", valuesets: YES_NO_FAMILY }],
-  ["e_danger", { label: "Current behaviour suggests immediate danger?", valuesets: YES_NO_FAMILY }],
+  [
+    "e_means",
+    {
+      label: "Known access to means capable of serious harm to others?",
+      valuesets: YES_NO_FAMILY,
+    },
+  ],
+  [
+    "e_danger",
+    { label: "Current behaviour suggests immediate danger to others?", valuesets: YES_NO_FAMILY },
+  ],
   ["e_concern", { label: "Who/what is the concern?" }],
   ["f_change", { label: "Major change in mental state now?", valuesets: YES_NO_FAMILY }],
   ["f_features", { label: "Observed features", valuesets: ["triage-mental-state-feature"] }],
@@ -153,6 +162,15 @@ const ITEMS = new Map<string, { label: string; valuesets?: string[] }>([
   ["k_emergency", { label: "Is emergency assistance required?", valuesets: YES_NO_FAMILY }],
   ["k_flags", { label: "Concern reported", valuesets: ["triage-telephone-concern"] }],
   ["n_actions", { label: "Actions", valuesets: ["triage-action"] }],
+  ["n_not_needed_reason", { label: "Recommended assessments not needed — why" }],
+  [
+    "m_discussed",
+    { label: "Recommendations discussed with the client or family", valuesets: YES_NO_FAMILY },
+  ],
+  [
+    "m_consent",
+    { label: "Client or family agrees to the next steps and payment", valuesets: YES_NO_FAMILY },
+  ],
   ["n_owner", { label: "Responsible person/team" }],
   ["n_status", { label: "Status", valuesets: ["task-status"] }],
 ]);

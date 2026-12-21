@@ -428,6 +428,47 @@ class SafetyPlanTests(CarePlanTestCase):
             self.client.put(url, {"language": "sw"}, format="json", **self.auth).status_code, 200
         )
 
+    def test_unable_to_establish_a_plan_records_why_and_keeps_the_task_open(self):
+        """Meeting 2026-12-18: the plan can be deferred with a reason and a
+        revisit time within a week; the Safety Plan task stays open, due then."""
+        from .models import CareTask
+
+        with platform_admin_context():
+            task = CareTask.objects.create(
+                organization=self.org,
+                patient_id=self.pid,
+                action_code="safety_plan",
+                action_label="Safety plan",
+                owner="",
+            )
+        url = reverse("care-safety-plan-defer", args=[self.pid])
+        soon = (timezone.now() + timedelta(hours=24)).isoformat()
+        self.assertEqual(
+            self.client.post(
+                url, {"reason": "too ill", "revisit_by": soon}, format="json", **self.auth
+            ).status_code,
+            400,
+        )
+        late = (timezone.now() + timedelta(days=8)).isoformat()
+        reason = "Client too sedated to engage in planning"
+        self.assertEqual(
+            self.client.post(
+                url, {"reason": reason, "revisit_by": late}, format="json", **self.auth
+            ).status_code,
+            400,
+        )
+        done = self.client.post(
+            url, {"reason": reason, "revisit_by": soon}, format="json", **self.auth
+        )
+        self.assertEqual(done.status_code, 200, done.data)
+        self.assertEqual(done.data["deferred_reason"], reason)
+        self.assertIsNotNone(done.data["revisit_by"])
+        self.assertIsNone(done.data["signed_at"])
+        with platform_admin_context():
+            task.refresh_from_db()
+        self.assertEqual(task.status, "PENDING")
+        self.assertIsNotNone(task.due_at)
+
 
 class MdtTests(CarePlanTestCase):
     def test_schedule_then_record_a_review_and_the_next_one_is_scheduled(self):

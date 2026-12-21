@@ -32,11 +32,14 @@ import {
   type TriageV4Evaluation,
 } from "../../../lib/triageV4Api";
 import { Breadcrumbs } from "../shared/Breadcrumbs";
+import { AllergySection } from "../record/intake/AllergySection";
 import {
   existingAssignees,
+  PersonSelect,
   RegisteredTaskList,
   SectionNTaskRegister,
   SigningTaskAssignees,
+  useTaskPeople,
 } from "./TriageTaskAssignment";
 import { SafetyBanner } from "../shared/SafetyBanner";
 import { formatDateTime, formatTime } from "../shared/format";
@@ -156,6 +159,7 @@ function asPriority(value: string): Priority | "" {
 interface Ctx {
   answers: TriageAnswers;
   set: (key: string, value: string | string[]) => void;
+  setMany: (values: TriageAnswers) => void;
   vs: ValueSetsApi;
   invalid: Set<string>;
   triggers: AutoTrigger[];
@@ -291,6 +295,31 @@ function Checks({ k, legend, set }: { k: string; legend?: string; set: string })
         </div>
       )}
     </fieldset>
+  );
+}
+
+/** A staff member from the branch's list; their name is kept beside the id
+ * so the summary and the handover read without a lookup. */
+function StaffPick({ k, nameKey, label }: { k: string; nameKey: string; label: string }) {
+  const { answers, setMany, invalid, triageId, readOnly } = useCtx();
+  const { people, error } = useTaskPeople(triageId);
+  return (
+    <Field
+      label={label}
+      htmlFor={fid(k)}
+      error={invalid.has(k) ? "Choose a staff member" : (error ?? undefined)}
+    >
+      <PersonSelect
+        id={fid(k)}
+        value={str(answers, k)}
+        people={people}
+        disabled={readOnly}
+        invalid={invalid.has(k)}
+        onChange={(id) =>
+          setMany({ [k]: id, [nameKey]: people?.find((p) => p.id === id)?.name ?? "" })
+        }
+      />
+    </Field>
   );
 }
 
@@ -704,6 +733,20 @@ export function TriageFormV5({
   const override = chosen !== recommended;
   const downgrade = RANK[chosen] < RANK[recommended];
   const safetyRequired = present === "yes" && (chosen === "RED" || chosen === "ORANGE");
+  // Meeting 2026-12-18: the belongings check is answered when admission is
+  // considered (chosen in N — or already registered as a task — or a ward bed).
+  const belongingsRequired =
+    present === "yes" &&
+    (list(answers, "n_actions").includes("admission_assessment") ||
+      a("safety_location") === "WARD_BED" ||
+      tasks.some((t) => t.action_code === "admission_assessment"));
+  const pendingRecs = readOnly ? [] : (evaluation.pending_recommendations ?? []);
+  // An open task this signature will raise again is shown once, under "Tasks
+  // raised when you sign", not also as requested (meeting 2026-12-18).
+  const signingFoci = new Set(readOnly ? [] : (evaluation.signing_tasks ?? []).map((t) => t.focus));
+  const listedTasks = tasks.filter(
+    (t) => !(t.focus_type && signingFoci.has(t.focus_type) && t.status !== "COMPLETED"),
+  );
   const ews = evaluation.ews;
   // The score comes back with each draft save; until the latest vitals are saved
   // the one on screen is for earlier values and must not read as current.
@@ -850,6 +893,7 @@ export function TriageFormV5({
   const ctx: Ctx = {
     answers,
     set,
+    setMany,
     vs,
     invalid,
     triggers: evaluation.auto_triggers ?? [],
@@ -1026,12 +1070,29 @@ export function TriageFormV5({
                           label="Allergy status"
                           set="triage-allergy-status"
                         />
-                        {a("a_allergy_status") === "known" && (
-                          <Txt
-                            k="a_allergy_detail"
-                            label="Allergy and reaction"
-                            placeholder="e.g. Penicillin — rash"
-                          />
+                      </div>
+                    )}
+                    {/* The full allergy and reaction record is taken here, not at
+                        registration (meeting 2026-12-18): substance, type, reaction,
+                        severity and criticality, in the one central store. */}
+                    {allergyEdit && a("a_allergy_status") === "known" && !readOnly && (
+                      <div className="mt-3 rounded-lg border border-surface-border p-3">
+                        {a("b_informant") && a("b_informant") !== "client" && (
+                          <p className="mb-2 text-[12.5px] text-priority-orange">
+                            Given by someone other than the client — recorded as unconfirmed; the
+                            clinician confirms it with the client at intake.
+                          </p>
+                        )}
+                        <AllergySection
+                          patientId={detail.patient_id}
+                          vs={vs}
+                          onChanged={() => undefined}
+                          thirdParty={Boolean(a("b_informant")) && a("b_informant") !== "client"}
+                        />
+                        {a("a_allergy_detail") && (
+                          <div className="mt-2">
+                            <Txt k="a_allergy_detail" label="Earlier note (kept)" />
+                          </div>
                         )}
                       </div>
                     )}
@@ -1185,12 +1246,12 @@ export function TriageFormV5({
                         <Ask k="e_act" q="Recent violent act?" set="no-yes" />
                         <Ask
                           k="e_means"
-                          q="Known access to means capable of serious harm?"
+                          q="Known access to means capable of serious harm to others?"
                           set="no-yes-unknown"
                         />
                         <Ask
                           k="e_danger"
-                          q="Current behaviour suggests immediate danger?"
+                          q="Current behaviour suggests immediate danger to others?"
                           set="no-yes-uncertain"
                         />
                       </Section>
@@ -1372,13 +1433,12 @@ export function TriageFormV5({
                             )}
                           </Detail>
                         )}
+                        {/* No consent box: vital signs are taken on clinical indication (2026-12-18). */}
                         <div className={`${FIELDGRID} mt-3`}>
-                          <Sel
-                            k="consent_obs"
-                            label="Consent to vital signs"
-                            set="triage-v4-consent-obs"
-                          />
                           <Sel k="chaperone" label="Chaperone" set="triage-v4-chaperone" />
+                          {a("chaperone") === "other" && (
+                            <Txt k="chaperone_other" label="Chaperone — describe" />
+                          )}
                         </div>
                         <div className="mt-3 grid grid-cols-1 gap-x-4 gap-y-3 sm:grid-cols-2 lg:grid-cols-3">
                           <Field
@@ -1583,28 +1643,71 @@ export function TriageFormV5({
                             label="Where the person waits"
                             set="triage-v4-location"
                           />
-                          <Txt k="safety_observer" label="Named observer" />
+                          <Sel
+                            k="safety_observer_role"
+                            label="Named observer — role"
+                            set="triage-observer-role"
+                          />
+                          {a("safety_observer_role") === "staff" ? (
+                            <StaffPick
+                              k="safety_observer_staff"
+                              nameKey="safety_observer"
+                              label="Named observer"
+                            />
+                          ) : (
+                            <Txt k="safety_observer" label="Named observer" />
+                          )}
+                          {(a("safety_observer_role") === "family" ||
+                            a("safety_observer_role") === "other") && (
+                            <Txt
+                              k="safety_observer_relation"
+                              label={
+                                a("safety_observer_role") === "family"
+                                  ? "Relationship to the client"
+                                  : "Their role"
+                              }
+                            />
+                          )}
                           <Sel
                             k="safety_observer_gender"
                             label="Observer gender (if the client has a preference)"
                             set="triage-v4-observer-gender"
                           />
                         </div>
-                        <label className="mt-2 flex cursor-pointer items-center gap-2 py-1 text-[13px] text-ink-900">
-                          <input
-                            type="checkbox"
-                            checked={a("safety_items_checked") === "yes"}
-                            onChange={(e) =>
-                              set("safety_items_checked", e.target.checked ? "yes" : "")
+                      </Section>
+
+                      <Section
+                        title={`Belongings check${belongingsRequired ? " — required when admission is considered" : ""}`}
+                      >
+                        <Ask
+                          k="safety_belongings"
+                          q="Belongings checked for items that could cause harm?"
+                          set="yes-no"
+                        />
+                        <div className={FIELDGRID}>
+                          <StaffPick
+                            k="safety_belongings_by"
+                            nameKey="safety_belongings_by_name"
+                            label={
+                              a("safety_belongings") === "no"
+                                ? "Staff member who will check them"
+                                : "Staff member who checked them"
                             }
                           />
-                          Belongings checked for items that could cause harm
-                        </label>
-                        {a("safety_items_checked") === "yes" && (
-                          <div className={FIELDGRID}>
-                            <Txt k="safety_removed" label="What was removed" />
-                            <Txt k="safety_stored" label="Where it is stored" />
-                          </div>
+                        </div>
+                        {a("safety_belongings") === "yes" && (
+                          <>
+                            <Checks
+                              k="safety_removed"
+                              legend="Items removed"
+                              set="triage-belongings-item"
+                            />
+                            {list(answers, "safety_removed").some((c) => c !== "none") && (
+                              <div className={`${FIELDGRID} mt-2`}>
+                                <Txt k="safety_stored" label="Where the items are stored" />
+                              </div>
+                            )}
+                          </>
                         )}
                       </Section>
 
@@ -1772,12 +1875,12 @@ export function TriageFormV5({
                         setMany({ n_actions: [], n_actions_other: "" });
                       }}
                     />
-                    {tasks.length > 0 && (
+                    {listedTasks.length > 0 && (
                       <div className="mt-3">
                         <p className="text-[12px] text-ink-500">
                           Tasks requested — each is done later by the person it was assigned to.
                         </p>
-                        <RegisteredTaskList tasks={tasks} statusText={taskStatusText} />
+                        <RegisteredTaskList tasks={listedTasks} statusText={taskStatusText} />
                       </div>
                     )}
                     <SigningTaskAssignees
@@ -1789,6 +1892,27 @@ export function TriageFormV5({
                       invalid={invalid}
                       fieldId={fid}
                     />
+                    {pendingRecs.length > 0 && (
+                      <div className="mt-4" id={fid("n_pending")}>
+                        <Callout tone="danger">
+                          <strong>Recommended assessments still pending.</strong> Tick each one
+                          above and register it to a named person — or say why it is not needed —
+                          before signing:
+                          <ul className="ml-4 mt-1 list-disc">
+                            {pendingRecs.map((p) => (
+                              <li key={p.code}>{p.label}</li>
+                            ))}
+                          </ul>
+                        </Callout>
+                        <div className="mt-2 max-w-xl">
+                          <Txt
+                            k="n_not_needed_reason"
+                            label="Why these are not needed (only if your clinical judgement differs)"
+                            rows={2}
+                          />
+                        </div>
+                      </div>
+                    )}
                   </Section>
                 </Step>
               </fieldset>
@@ -1952,6 +2076,38 @@ export function TriageFormV5({
                         </Callout>
                       </div>
                     )}
+                    {present === "yes" && (
+                      <fieldset className="mt-3 space-y-1.5 text-[13px] text-ink-900">
+                        <legend className="sr-only">Before signing</legend>
+                        {(
+                          [
+                            [
+                              "m_discussed",
+                              "The recommendations were discussed with the client or family",
+                            ],
+                            [
+                              "m_consent",
+                              "The client or family agrees to the next steps and their payment",
+                            ],
+                          ] as const
+                        ).map(([key, text]) => (
+                          <label
+                            key={key}
+                            className={`flex items-start gap-2 ${invalid.has(key) ? "text-priority-red" : ""}`}
+                          >
+                            <input
+                              id={fid(key)}
+                              type="checkbox"
+                              className="mt-0.5"
+                              checked={a(key) === "yes"}
+                              aria-invalid={invalid.has(key) || undefined}
+                              onChange={(e) => set(key, e.target.checked ? "yes" : "")}
+                            />
+                            {text}
+                          </label>
+                        ))}
+                      </fieldset>
+                    )}
                     {signError && <ErrorNote>{signError}</ErrorNote>}
                     <button
                       type="button"
@@ -1998,6 +2154,9 @@ function retriageBase(signed: TriageEncounterDetail["signed"]) {
     "m_final_priority",
     "m_override_reason",
     "m_cosign",
+    "m_discussed",
+    "m_consent",
+    "n_not_needed_reason",
   ])
     delete answers[key];
   return { ...signed, answers };

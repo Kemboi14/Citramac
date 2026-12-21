@@ -546,6 +546,68 @@ class ConsentGateTests(CarePathwayApiTestCase):
             )
 
 
+class AddressAndNextOfKinTests(CarePathwayApiTestCase):
+    """Meeting 2026-12-18: two address formats, power of attorney, "Other" detail."""
+
+    def patient_of(self, response):
+        with platform_admin_context():
+            return Patient.objects.select_related("next_of_kin").get(pk=response.data["patient_id"])
+
+    def test_a_kenya_address_is_kept_in_parts_and_composed_into_one_line(self):
+        response = self.register(
+            address_format="LOCAL",
+            po_box="1234",
+            postal_code="00100",
+            town="Nairobi",
+            county="Nairobi",
+        )
+        self.assertEqual(response.status_code, 201, response.data)
+        patient = self.patient_of(response)
+        self.assertEqual(patient.town, "Nairobi")
+        self.assertEqual(patient.address, "P.O. Box 1234-00100, Nairobi, Nairobi County")
+
+    def test_a_kenya_address_needs_town_and_county(self):
+        response = self.register(address_format="LOCAL", po_box="1234")
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("town", response.data)
+        self.assertIn("county", response.data)
+
+    def test_an_international_address_drops_the_kenya_parts(self):
+        response = self.register(
+            address_format="INTERNATIONAL",
+            street="12 King St",
+            unit="4B",
+            city="Toronto",
+            state_province="Ontario",
+            postal_code="M5H 1A1",
+            country="Canada",
+            town="Nairobi",
+        )
+        patient = self.patient_of(response)
+        self.assertEqual(patient.town, "")
+        self.assertEqual(patient.address, "12 King St, Unit 4B, Toronto, Ontario M5H 1A1, Canada")
+
+    def test_the_one_line_address_is_still_accepted(self):
+        patient = self.patient_of(self.register(address="No fixed abode"))
+        self.assertEqual(patient.address, "No fixed abode")
+        self.assertEqual(patient.address_format, "")
+
+    def test_power_of_attorney_and_other_relationship_are_kept_on_the_contact(self):
+        response = self.register(
+            next_of_kin_relationship="Other",
+            next_of_kin_relationship_detail="Pastor",
+            next_of_kin_is_power_of_attorney=True,
+        )
+        contact = self.patient_of(response).next_of_kin
+        self.assertTrue(contact.is_power_of_attorney)
+        self.assertEqual(contact.relationship_detail, "Pastor")
+        row = self.client.get(
+            reverse("care-registration-details", args=[response.data["patient_id"]]), **self.auth
+        )
+        self.assertTrue(row.data["next_of_kin_is_power_of_attorney"])
+        self.assertEqual(row.data["next_of_kin_relationship_detail"], "Pastor")
+
+
 @override_settings(
     FHIR_LOCAL_SYSTEM_BASE="https://ids.example.test",
     FHIR_NATIONAL_IDENTIFIER_SYSTEMS={"NATIONAL_ID": NATIONAL_SYSTEM},
@@ -602,6 +664,22 @@ class FhirR4ConformancePatientTests(CarePathwayApiTestCase):
         ]
         self.assertEqual([(i["value"], i["use"]) for i in national], [("33334444", "official")])
         self.assertTrue(any("superseded" in item for item in omitted))
+
+    def test_a_kenya_po_box_address_is_a_postal_address_with_the_county(self):
+        patient = self.patient(
+            address_format="LOCAL",
+            po_box="1234",
+            postal_code="00100",
+            town="Thika",
+            county="Kiambu",
+        )
+        payload, _ = self.build(patient)
+        address = payload["address"][0]
+        self.assertEqual(address["type"], "postal")
+        self.assertEqual(address["line"], ["P.O. Box 1234"])
+        self.assertEqual(address["city"], "Thika")
+        self.assertEqual(address["district"], "Kiambu")
+        self.assertEqual(address["country"], "KE")
 
     def test_unidentified_patient_gets_a_valid_temporary_name(self):
         patient = self.patient(

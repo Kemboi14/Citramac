@@ -46,7 +46,7 @@ export function useTaskPeople(triageId: string) {
   return { people, leadScope, error };
 }
 
-function PersonSelect({
+export function PersonSelect({
   id,
   value,
   people,

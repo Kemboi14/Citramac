@@ -6,7 +6,9 @@ import {
   type Priority,
   type PriorityOrBlank,
 } from "../../../lib/carePathwayApi";
+import { Link } from "react-router-dom";
 import { ErrorNote } from "./ui";
+import { clientRecordPath } from "./recordRoutes";
 import { countdownText, useNow } from "../record/legal/countdown";
 import type { LegalBanner } from "../../../lib/legalStatusApi";
 
@@ -310,6 +312,23 @@ export function SafetyBanner({
               <span className="inline-flex rounded-[9px] bg-surface-bg px-2.5 py-[5px] text-xs font-semibold text-ink-700">
                 Assigned after triage
               </span>
+            )}
+            {/* Meeting 2026-12-18: diagnosis and open priority clinical actions
+                beside the priority, at the top of the record. */}
+            {banner.diagnosis && (
+              <div className="mt-1.5 text-[12px] text-ink-700">
+                <span className="font-semibold">Diagnosis:</span> {banner.diagnosis.code} ·{" "}
+                {banner.diagnosis.description}
+              </div>
+            )}
+            {(banner.priority_actions_open ?? 0) > 0 && (
+              <Link
+                to={clientRecordPath(banner.patient_id, "priority-actions")}
+                className="mt-1.5 inline-flex w-fit items-center gap-1 rounded-md bg-priority-orange-tint px-2 py-0.5 text-[12px] font-bold text-priority-orange underline-offset-2 hover:underline"
+              >
+                {banner.priority_actions_open} priority clinical{" "}
+                {banner.priority_actions_open === 1 ? "action" : "actions"} open
+              </Link>
             )}
           </div>
         </div>
