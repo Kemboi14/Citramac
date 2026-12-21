@@ -424,7 +424,7 @@ function Section({
   section,
   children,
 }: {
-  title: string;
+  title: ReactNode;
   section?: string;
   children: ReactNode;
 }) {
@@ -1677,7 +1677,14 @@ export function TriageFormV5({
                       </Section>
 
                       <Section
-                        title={`Belongings check${belongingsRequired ? " — required when admission is considered" : ""}`}
+                        title={
+                          <span className="flex flex-wrap items-center gap-2">
+                            Belongings check
+                            {belongingsRequired && (
+                              <Tag tone="warn">Required — admission is being considered</Tag>
+                            )}
+                          </span>
+                        }
                       >
                         <Ask
                           k="safety_belongings"
@@ -1910,6 +1917,13 @@ export function TriageFormV5({
                             label="Why these are not needed (only if your clinical judgement differs)"
                             rows={2}
                           />
+                          {a("n_not_needed_reason") &&
+                            a("n_not_needed_reason").trim().length < 10 && (
+                              <p className="mt-1 text-[11px] text-ink-500">
+                                At least 10 characters ({a("n_not_needed_reason").trim().length}
+                                /10).
+                              </p>
+                            )}
                         </div>
                       </div>
                     )}

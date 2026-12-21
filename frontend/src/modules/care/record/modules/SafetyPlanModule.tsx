@@ -114,6 +114,8 @@ export function SafetyPlanModule({ patientId }: { patientId: string }) {
   }
 
   const [deferring, setDeferring] = useState(false);
+  /** The revisit window — now to 7 days ahead — fixed when the form is opened. */
+  const [deferWindow, setDeferWindow] = useState({ min: "", max: "" });
   const [deferReason, setDeferReason] = useState("");
   const [revisitBy, setRevisitBy] = useState(() =>
     toLocalInput(new Date(Date.now() + 24 * 60 * 60 * 1000)),
@@ -430,7 +432,14 @@ export function SafetyPlanModule({ patientId }: { patientId: string }) {
             <button
               type="button"
               className={`${BTN_GHOST} w-fit`}
-              onClick={() => setDeferring(true)}
+              onClick={() => {
+                const now = Date.now();
+                setDeferWindow({
+                  min: toLocalInput(new Date(now)),
+                  max: toLocalInput(new Date(now + 7 * 24 * 60 * 60 * 1000)),
+                });
+                setDeferring(true);
+              }}
             >
               Unable to establish a safety plan with the client
             </button>
@@ -449,6 +458,11 @@ export function SafetyPlanModule({ patientId }: { patientId: string }) {
                   value={deferReason}
                   onChange={(e) => setDeferReason(e.target.value)}
                 />
+                {deferReason.trim().length < 10 && (
+                  <span className="text-[11px] text-ink-500">
+                    At least 10 characters ({deferReason.trim().length}/10).
+                  </span>
+                )}
               </label>
               <label className="flex max-w-[260px] flex-col gap-1">
                 <span className={FIELD_LABEL}>Revisit by</span>
@@ -456,8 +470,11 @@ export function SafetyPlanModule({ patientId }: { patientId: string }) {
                   type="datetime-local"
                   className={INPUT}
                   value={revisitBy}
+                  min={deferWindow.min || undefined}
+                  max={deferWindow.max || undefined}
                   onChange={(e) => setRevisitBy(e.target.value)}
                 />
+                <span className="text-[11px] text-ink-500">Within the next 7 days.</span>
               </label>
               <div className="flex flex-wrap gap-2">
                 <button

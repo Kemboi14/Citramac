@@ -63,7 +63,7 @@ import PhoneInput, { phoneProblem } from "../../components/PhoneInput";
 import { Tooltip } from "../../components/Tooltip";
 import { capitalizeName } from "./shared/names";
 import { todayIso } from "../../lib/dates";
-import { KENYA_COUNTIES } from "../../data/geography";
+import { AFRICAN_COUNTRIES, KENYA_COUNTIES } from "../../data/geography";
 
 // docs/15-CLINICAL-WORKSPACE-V3.md §1.4 — mockup frontdesk(), filterClients,
 // selectExistingClientForRegistration, updateIdentityFields, registerRoutineClient
@@ -1826,7 +1826,7 @@ export function RegistrationPage() {
                 title="Address"
                 tip="A Kenya address by PO Box, town and county, or an international street address. No fixed abode is a valid answer."
               >
-                <fieldset className="min-[561px]:col-span-2 min-[901px]:col-span-3">
+                <fieldset className={FULL_ROW}>
                   <legend className="sr-only">Address format</legend>
                   <div className="flex flex-wrap gap-x-5 gap-y-2 text-[13px] font-semibold text-ink-900">
                     {(
@@ -1850,7 +1850,7 @@ export function RegistrationPage() {
                   </div>
                 </fieldset>
                 {form.addressFormat === "" && (
-                  <p className="text-[13px] text-ink-700 min-[561px]:col-span-2 min-[901px]:col-span-3">
+                  <p className={`${FULL_ROW} text-[13px] text-ink-700`}>
                     Recorded as: {form.address}. Choose a format to record it in parts.
                   </p>
                 )}
@@ -1895,7 +1895,22 @@ export function RegistrationPage() {
                       {textInput("reg-zip", "postalCode")}
                     </RegField>
                     <RegField id="reg-country" label="Country">
-                      {textInput("reg-country", "country")}
+                      <>
+                        <input
+                          id="reg-country"
+                          list="reg-country-options"
+                          autoComplete="country-name"
+                          className={REG_INPUT}
+                          value={form.country}
+                          spellCheck={false}
+                          onChange={(e) => set("country")(e.target.value)}
+                        />
+                        <datalist id="reg-country-options">
+                          {AFRICAN_COUNTRIES.filter((c) => c !== "Kenya").map((c) => (
+                            <option key={c} value={c} />
+                          ))}
+                        </datalist>
+                      </>
                     </RegField>
                   </>
                 )}
@@ -1937,7 +1952,9 @@ export function RegistrationPage() {
                     })}
                   </RegField>
                 )}
-                <div className="flex min-w-0 flex-col justify-end gap-1.5 text-xs">
+                <div
+                  className={`${FULL_ROW} flex min-w-0 flex-wrap gap-x-6 gap-y-2 text-[13px] text-ink-900`}
+                >
                   <label className="flex items-center gap-2">
                     <input
                       type="checkbox"

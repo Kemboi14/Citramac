@@ -30,19 +30,31 @@ export function FacilitySettingsCard() {
   const [category, setCategory] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
 
   const areas: Row[] = rows ?? settings?.waiting_areas ?? [];
   const chosenCategory = category ?? settings?.default_patient_category ?? "";
   const dirty = rows !== null || category !== null;
   const readOnly = !settings?.can_edit;
 
-  const update = (i: number, patch: Partial<Row>) =>
+  const blankName = areas.some((a) => !a.display.trim());
+
+  const update = (i: number, patch: Partial<Row>) => {
+    setNotice(null);
     setRows(areas.map((row, j) => (j === i ? { ...row, ...patch } : row)));
+  };
+
+  const discard = () => {
+    setRows(null);
+    setCategory(null);
+    setSaveError(null);
+  };
 
   async function save() {
     if (!accessToken || busy) return;
     setBusy(true);
     setSaveError(null);
+    setNotice(null);
     try {
       const next = await updateFacilitySettings(accessToken, {
         ...(rows
@@ -59,6 +71,7 @@ export function FacilitySettingsCard() {
       setSaved(next);
       setRows(null);
       setCategory(null);
+      setNotice("Facility settings saved.");
     } catch (err) {
       setSaveError(errorText(err, "Couldn't save the facility settings."));
     } finally {
@@ -85,7 +98,7 @@ export function FacilitySettingsCard() {
                 <li key={area.code ?? `new-${i}`} className="flex flex-wrap items-center gap-2">
                   <input
                     aria-label="Waiting area name"
-                    className={`${INPUT} min-w-[16rem] flex-1`}
+                    className={`${INPUT} basis-full sm:min-w-[16rem] sm:flex-1 sm:basis-auto`}
                     value={area.display}
                     maxLength={80}
                     disabled={readOnly}
@@ -108,7 +121,10 @@ export function FacilitySettingsCard() {
                       <button
                         type="button"
                         className={`${BTN_GHOST} ${BTN_SM}`}
-                        onClick={() => setRows(areas.filter((_, j) => j !== i))}
+                        onClick={() => {
+                          setNotice(null);
+                          setRows(areas.filter((_, j) => j !== i));
+                        }}
                       >
                         Remove
                       </button>
@@ -121,7 +137,10 @@ export function FacilitySettingsCard() {
               <button
                 type="button"
                 className={`${BTN_GHOST} ${BTN_SM} mt-2`}
-                onClick={() => setRows([...areas, { display: "", active: true, standard: false }])}
+                onClick={() => {
+                  setNotice(null);
+                  setRows([...areas, { display: "", active: true, standard: false }]);
+                }}
               >
                 Add a waiting area
               </button>
@@ -133,7 +152,10 @@ export function FacilitySettingsCard() {
               className={INPUT}
               value={chosenCategory}
               disabled={readOnly}
-              onChange={(e) => setCategory(e.target.value)}
+              onChange={(e) => {
+                setNotice(null);
+                setCategory(e.target.value);
+              }}
             >
               <option value="">Outpatient (platform default)</option>
               {settings.patient_categories.map((c) => (
@@ -149,15 +171,30 @@ export function FacilitySettingsCard() {
             </p>
           )}
           {!readOnly && (
-            <div>
+            <div className="flex flex-wrap items-center gap-2 border-t border-surface-border pt-3">
               <button
                 type="button"
                 className={BTN}
-                disabled={busy || !dirty || areas.some((a) => !a.display.trim())}
+                disabled={busy || !dirty || blankName}
                 onClick={() => void save()}
               >
                 {busy ? "Saving…" : "Save facility settings"}
               </button>
+              {dirty && (
+                <button type="button" className={BTN_GHOST} disabled={busy} onClick={discard}>
+                  Discard changes
+                </button>
+              )}
+              {dirty && blankName && (
+                <span className="text-[12px] text-priority-red">
+                  Give every waiting area a name, or remove it.
+                </span>
+              )}
+              {!dirty && notice && (
+                <span role="status" className="text-[12px] font-semibold text-brand-green-dark">
+                  {notice}
+                </span>
+              )}
             </div>
           )}
         </div>

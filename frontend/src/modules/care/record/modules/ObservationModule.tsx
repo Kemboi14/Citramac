@@ -340,15 +340,28 @@ export function ObservationModule({ patientId }: { patientId: string }) {
       <div>
         <div className={FIELD_LABEL}>Observation set (vital signs)</div>
         {state.latest_vitals ? (
-          <p className="mt-1 text-[12.5px] text-ink-700">
-            Latest: {formatDateTime(state.latest_vitals.at)}
-            {state.latest_vitals.by ? ` by ${state.latest_vitals.by}` : ""}
-            {" — "}
-            {VITALS.filter((v) => state.latest_vitals?.values[v.key])
-              .map((v) => `${v.label} ${state.latest_vitals?.values[v.key]} ${v.unit}`)
-              .join(" · ") || "no values"}
-            {state.latest_vitals.ews ? ` · ${state.latest_vitals.ews}` : ""}
-          </p>
+          <div className="mt-1.5 rounded-md border border-surface-border bg-surface-bg p-2.5">
+            <p className="text-[12px] text-ink-500">
+              Latest set · {formatDateTime(state.latest_vitals.at)}
+              {state.latest_vitals.by ? ` · ${state.latest_vitals.by}` : ""}
+              {state.latest_vitals.ews ? ` · ${state.latest_vitals.ews}` : ""}
+            </p>
+            {VITALS.some((v) => state.latest_vitals?.values[v.key]) ? (
+              <dl className="mt-1.5 grid grid-cols-2 gap-x-4 gap-y-1.5 sm:grid-cols-3 lg:grid-cols-4">
+                {VITALS.filter((v) => state.latest_vitals?.values[v.key]).map((v) => (
+                  <div key={v.key} className="min-w-0">
+                    <dt className="text-[11px] text-ink-500">{v.label}</dt>
+                    <dd className="text-[13px] font-semibold text-ink-900">
+                      {state.latest_vitals?.values[v.key]}{" "}
+                      <span className="font-normal text-ink-500">{v.unit}</span>
+                    </dd>
+                  </div>
+                ))}
+              </dl>
+            ) : (
+              <p className="mt-1 text-[12.5px] text-ink-700">No values recorded in that set.</p>
+            )}
+          </div>
         ) : (
           <p className="mt-1 text-[12.5px] text-ink-500">No observation set recorded yet.</p>
         )}
@@ -437,6 +450,14 @@ export function ObservationModule({ patientId }: { patientId: string }) {
             onClick={() => void saveSet()}
           >
             Record observations
+          </button>
+          <button
+            type="button"
+            className={`${BTN_GHOST} ${BTN_SM} ml-2 mt-2`}
+            disabled={busy}
+            onClick={() => setNewSet(false)}
+          >
+            Cancel
           </button>
         </div>
       )}
