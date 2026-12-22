@@ -9,7 +9,7 @@ RUN adduser --disabled-password appuser
 RUN apt-get update \
     && apt-get install -y --no-install-recommends libpq-dev gcc \
        libpango-1.0-0 libpangoft2-1.0-0 libharfbuzz-subset0 \
-       libjpeg62-turbo-dev zlib1g-dev libtiff-dev libfreetype6-dev \
+       libjpeg-dev zlib1g-dev libtiff-dev libfreetype6-dev \
        liblcms2-dev libwebp-dev libopenjp2-7-dev libharfbuzz-dev \
        libfribidi-dev libxcb1-dev \
        fonts-liberation fonts-dejavu-core \
