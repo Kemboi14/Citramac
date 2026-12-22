@@ -64,8 +64,7 @@ COUNTRY_ADDRESS_RULES = {
 }
 
 _ISO_ALPHA2 = re.compile(r"^[A-Z]{2}$")
-_ISO_ALPHA2_CODES = frozenset(
-    """
+_ISO_ALPHA2_CODES = frozenset("""
     AD AE AF AG AI AL AM AO AQ AR AS AT AU AW AX AZ BA BB BD BE BF BG BH BI BJ BL BM BN BO
     BQ BR BS BT BV BW BY BZ CA CC CD CF CG CH CI CK CL CM CN CO CR CU CV CW CX CY CZ DE DJ
     DK DM DO DZ EC EE EH ER ES ET FI FJ FK FM FO FR GA GB GD GE GF GG GH GI GL GM GN GP GQ
@@ -75,8 +74,7 @@ _ISO_ALPHA2_CODES = frozenset(
     PH PK PL PM PN PR PS PT PW PY QA RE RO RS RU RW SA SB SC SD SE SG SH SI SJ SK SL SM SN
     SO SR SS ST SV SX SY SZ TC TD TF TG TH TJ TK TL TM TN TO TR TT TV TW TZ UA UG UM US UY
     UZ VA VC VE VG VI VN VU WF WS YE YT ZA ZM ZW
-    """.split()
-)
+    """.split())
 _KENYA_POSTAL_CODE = re.compile(r"^\d{5}$")
 _COUNTY_BY_CASEFOLD = {county.casefold(): county for county in KENYA_COUNTIES}
 LEGACY_ADDRESS_FIELDS = (
@@ -140,7 +138,9 @@ def validate_address(raw, *, index=None):
             errors[f"{prefix}county"] = "Select a county from Kenya's county list."
         if purpose == PatientAddress.PURPOSE_POSTAL:
             if not address["po_box_number"]:
-                errors[f"{prefix}po_box_number"] = "P.O. Box number is required for a postal address."
+                errors[f"{prefix}po_box_number"] = (
+                    "P.O. Box number is required for a postal address."
+                )
             if not _KENYA_POSTAL_CODE.fullmatch(address["postal_code"]):
                 errors[f"{prefix}postal_code"] = "Kenyan postal code must contain five digits."
     elif address_format == PatientAddress.FORMAT_INTERNATIONAL:
@@ -151,13 +151,8 @@ def validate_address(raw, *, index=None):
         if not address["country_name"]:
             errors[f"{prefix}country_name"] = "Country is required."
         country_code = address["country_code"].upper()
-        if (
-            not _ISO_ALPHA2.fullmatch(country_code)
-            or country_code not in _ISO_ALPHA2_CODES
-        ):
-            errors[f"{prefix}country_code"] = (
-                "Enter an assigned ISO 3166-1 alpha-2 country code."
-            )
+        if not _ISO_ALPHA2.fullmatch(country_code) or country_code not in _ISO_ALPHA2_CODES:
+            errors[f"{prefix}country_code"] = "Enter an assigned ISO 3166-1 alpha-2 country code."
         address["country_code"] = country_code
         requirements = COUNTRY_ADDRESS_RULES.get(
             country_code, {"region_required": False, "postal_code_required": False}
@@ -190,7 +185,10 @@ def validate_address_list(raw_addresses, *, require_residential=False):
 
 
 def _format_address_line(address):
-    if address.format == PatientAddress.FORMAT_LOCAL and address.purpose == PatientAddress.PURPOSE_POSTAL:
+    if (
+        address.format == PatientAddress.FORMAT_LOCAL
+        and address.purpose == PatientAddress.PURPOSE_POSTAL
+    ):
         return address.po_box_number
     parts = [address.street_number, address.street_name]
     return " ".join(part for part in parts if part)
@@ -198,7 +196,10 @@ def _format_address_line(address):
 
 def _format_address(address):
     line = _format_address_line(address)
-    if address.format == PatientAddress.FORMAT_LOCAL and address.purpose == PatientAddress.PURPOSE_POSTAL:
+    if (
+        address.format == PatientAddress.FORMAT_LOCAL
+        and address.purpose == PatientAddress.PURPOSE_POSTAL
+    ):
         parts = [line, address.postal_code, address.city, address.county, address.country_name]
     else:
         parts = [
@@ -233,14 +234,20 @@ def address_row(address):
 
 
 def current_addresses(patient):
-    return [address_row(item) for item in patient.addresses.filter(is_current=True).order_by("purpose")]
+    return [
+        address_row(item) for item in patient.addresses.filter(is_current=True).order_by("purpose")
+    ]
 
 
 def address_for_display(patient):
     current = list(patient.addresses.filter(is_current=True))
     return next(
-        (item for purpose in (PatientAddress.PURPOSE_RESIDENTIAL, PatientAddress.PURPOSE_POSTAL)
-         for item in current if item.purpose == purpose),
+        (
+            item
+            for purpose in (PatientAddress.PURPOSE_RESIDENTIAL, PatientAddress.PURPOSE_POSTAL)
+            for item in current
+            if item.purpose == purpose
+        ),
         None,
     )
 
@@ -293,10 +300,7 @@ def apply_patient_addresses(patient, data, *, require_residential=False):
     )
     seen = {address["purpose"] for address in validated}
 
-    current = {
-        item.purpose: item
-        for item in patient.addresses.filter(is_current=True)
-    }
+    current = {item.purpose: item for item in patient.addresses.filter(is_current=True)}
     same = {
         purpose: {key: value for key, value in raw.items() if key != "purpose"}
         == {key: value for key, value in address_row(item).items() if key not in ("id", "purpose")}

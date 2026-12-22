@@ -138,7 +138,9 @@ export function RegistrationDetailsPage() {
               row.addresses.map((address) => (
                 <Item
                   key={address.id}
-                  label={address.purpose === "RESIDENTIAL" ? "Residential address" : "Postal address"}
+                  label={
+                    address.purpose === "RESIDENTIAL" ? "Residential address" : "Postal address"
+                  }
                   value={displayAddress(address)}
                   wide
                 />

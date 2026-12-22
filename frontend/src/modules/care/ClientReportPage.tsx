@@ -551,8 +551,7 @@ function OverviewTab({ report }: { report: ClientReport }) {
           },
           ...(r.addresses?.length
             ? r.addresses.map((address) => ({
-                label:
-                  address.purpose === "RESIDENTIAL" ? "Residential address" : "Postal address",
+                label: address.purpose === "RESIDENTIAL" ? "Residential address" : "Postal address",
                 value: [
                   address.format === "LOCAL" && address.purpose === "POSTAL"
                     ? address.po_box_number

@@ -20,9 +20,9 @@ import contextvars
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 
+from apps.client_registry.addressing import current_addresses, legacy_address_text
 from apps.mhp_program.models import PsychotherapySession
 from apps.triage.models import MentalStatusExam
-from apps.client_registry.addressing import current_addresses, legacy_address_text
 
 from . import facility_time, intake_schema, outcomes, records, services, tools
 from .models import (

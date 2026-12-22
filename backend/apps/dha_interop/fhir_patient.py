@@ -170,9 +170,7 @@ def build_patient_resource(patient):
                 telecom=points or None,
             )
         )
-    current_addresses = list(
-        patient.addresses.filter(is_current=True).order_by("purpose")
-    )
+    current_addresses = list(patient.addresses.filter(is_current=True).order_by("purpose"))
     address = None
     if current_addresses:
         address = []

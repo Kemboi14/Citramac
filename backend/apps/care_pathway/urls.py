@@ -13,7 +13,9 @@ from . import triage_v4_views, views
 
 urlpatterns = [
     path("care/valuesets/", views.ValueSetsView.as_view(), name="care-valuesets"),
-    path("care/address-config/", views.AddressConfigurationView.as_view(), name="care-address-config"),
+    path(
+        "care/address-config/", views.AddressConfigurationView.as_view(), name="care-address-config"
+    ),
     path(
         "care/approved-assessments/",
         views.ApprovedAssessmentsView.as_view(),

@@ -233,9 +233,7 @@ class RegistrationTests(CarePathwayApiTestCase):
         missing = self.register(addresses=[residential])
         self.assertEqual(missing.status_code, 400)
         self.assertIn("addresses[0].city", missing.data)
-        missing_county = self.register(
-            addresses=[{**residential, "city": "Kisumu", "county": ""}]
-        )
+        missing_county = self.register(addresses=[{**residential, "city": "Kisumu", "county": ""}])
         self.assertEqual(missing_county.status_code, 400)
         self.assertIn("addresses[0].county", missing_county.data)
 

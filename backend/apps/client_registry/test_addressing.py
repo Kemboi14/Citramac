@@ -106,7 +106,9 @@ class PatientAddressValidationTests(SimpleTestCase):
             po_box_number="P.O. Box 123",
             postal_code="00100",
         )
-        self.assertEqual(len(validate_address_list([residential, postal], require_residential=True)), 2)
+        self.assertEqual(
+            len(validate_address_list([residential, postal], require_residential=True)), 2
+        )
         with self.assertRaises(ValidationError):
             validate_address_list([postal], require_residential=True)
         with self.assertRaises(ValidationError):

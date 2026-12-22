@@ -32,9 +32,7 @@ export function emptyAddressDraft(): AddressDraft {
   };
 }
 
-export function addressDraftFromRow(
-  address: PatientAddressRow | undefined,
-): AddressDraft {
+export function addressDraftFromRow(address: PatientAddressRow | undefined): AddressDraft {
   return address
     ? {
         format: address.format,
@@ -54,12 +52,13 @@ export function addressDraftFromRow(
 }
 
 function hasContents(address: AddressDraft) {
-  return Object.entries(address).some(
-    ([key, value]) => key !== "format" && Boolean(value.trim()),
-  );
+  return Object.entries(address).some(([key, value]) => key !== "format" && Boolean(value.trim()));
 }
 
-function toInput(address: AddressDraft, purpose: PatientAddressInput["purpose"]): PatientAddressInput {
+function toInput(
+  address: AddressDraft,
+  purpose: PatientAddressInput["purpose"],
+): PatientAddressInput {
   return { ...address, purpose };
 }
 
@@ -102,9 +101,7 @@ export function addressesForSubmit(
         }),
       )
       .sort((a, b) => a.purpose.localeCompare(b.purpose));
-    const next = desired
-      .map(comparable)
-      .sort((a, b) => a.purpose.localeCompare(b.purpose));
+    const next = desired.map(comparable).sort((a, b) => a.purpose.localeCompare(b.purpose));
     if (JSON.stringify(saved) === JSON.stringify(next)) return undefined;
   }
   return desired;

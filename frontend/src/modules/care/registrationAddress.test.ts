@@ -1,10 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { PatientAddressRow } from "../../lib/carePathwayApi";
-import {
-  addressDraftFromRow,
-  addressesForSubmit,
-  emptyAddressDraft,
-} from "./registrationAddress";
+import { addressDraftFromRow, addressesForSubmit, emptyAddressDraft } from "./registrationAddress";
 
 const residential: PatientAddressRow = {
   id: "residential-id",
