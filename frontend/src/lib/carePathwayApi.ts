@@ -61,6 +61,8 @@ export type PatientAddressInput = Omit<PatientAddressRow, "id">;
 
 export interface AddressConfiguration {
   counties: string[];
+  /** Assigned ISO 3166-1 alpha-2 codes the server accepts. */
+  countries: string[];
   country_rules: Record<string, { region_required: boolean; postal_code_required: boolean }>;
   kenya_country: { code: string; name: string };
 }
@@ -123,6 +125,8 @@ export interface RegistrationRow {
   address_country: string;
   addresses?: PatientAddressRow[];
   next_of_kin_poa_verified: boolean;
+  next_of_kin_poa_verified_at?: string | null;
+  next_of_kin_poa_verified_by?: string;
   next_of_kin_poa_attachment_id: string;
   next_of_kin_poa_attachment_name: string;
   id_document_type: string;

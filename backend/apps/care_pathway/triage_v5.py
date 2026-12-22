@@ -261,6 +261,8 @@ def belongings_problems(a, admission=False):
         items = removed_items(a)
         if not items:
             out.append(("Belongings — items removed (or None)", "safety_removed"))
+        elif "none" in items and len(items) > 1:
+            out.append(("Belongings — “None” cannot be ticked with items", "safety_removed"))
         if "other" in items and not _text(a, "safety_removed_other"):
             out.append(("Belongings — describe the other items", "safety_removed_other"))
         if [i for i in items if i != "none"] and not _text(a, "safety_stored"):
@@ -590,6 +592,10 @@ def safety_problems(a, final_priority):
     role = _text(a, "safety_observer_role")
     if not role:
         out.append(("Named observer — role (staff, family or other)", "safety_observer_role"))
+    elif role == "staff" and not _text(a, "safety_observer_staff"):
+        out.append(
+            ("Named observer — pick the staff member from the list", "safety_observer_staff")
+        )
     elif role in ("family", "other") and not _text(a, "safety_observer_relation"):
         out.append(("Named observer — their relationship or role", "safety_observer_relation"))
     return out

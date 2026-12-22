@@ -18,9 +18,11 @@ from apps.sysadmin_audit.audit import write_event
 from apps.sysadmin_audit.models import AuditLogEntry
 from apps.tenancy.context import platform_admin_context
 
+from .addressing import sync_legacy_address
 from .models import (
     IdentifierSequence,
     Patient,
+    PatientAddress,
     PatientIdentifier,
     PatientMerge,
     PatientMergeReversal,
@@ -371,8 +373,19 @@ def merge_patients(user, temporary, permanent, reason):
     now = timezone.now()
     moved_rows = []
     moved = {}
+    # The identified record's own current addresses win: a temporary record's
+    # current address for a purpose the permanent one already holds stays on
+    # the stub (one current address per purpose, 2026-12-21), so the merge
+    # neither breaks that rule nor overwrites the identified person's address.
+    held_purposes = set(
+        PatientAddress.all_objects.filter(patient=permanent, is_current=True).values_list(
+            "purpose", flat=True
+        )
+    )
     for model, name in _patient_foreign_keys():
         rows = model._base_manager.filter(**{name: temporary})
+        if model is PatientAddress:
+            rows = rows.exclude(is_current=True, purpose__in=held_purposes)
         pks = [str(pk) for pk in rows.values_list("pk", flat=True)]
         if pks:
             rows.update(**{name: permanent})
@@ -421,6 +434,8 @@ def merge_patients(user, temporary, permanent, reason):
     temporary.merged_at = now
     temporary.next_of_kin = None
     temporary.save(update_fields=["merged_into", "merged_at", "next_of_kin", "updated_at"])
+    if moved.get(f"{PatientAddress._meta.label}.patient"):
+        sync_legacy_address(permanent)
 
     summary = {
         "merge_id": str(merge.pk),
@@ -494,6 +509,9 @@ def unmerge_patients(user, merge, reason):
     temporary.merged_at = None
     temporary.next_of_kin_id = merge.previous_next_of_kin_id
     temporary.save(update_fields=["merged_into", "merged_at", "next_of_kin", "updated_at"])
+    if restored.get(f"{PatientAddress._meta.label}.patient"):
+        sync_legacy_address(temporary)
+        sync_legacy_address(surviving)
 
     summary = {
         "merge_id": str(merge.pk),

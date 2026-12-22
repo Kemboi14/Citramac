@@ -60,6 +60,8 @@ def with_sign_off(answers):
     out = {**SIGN_OFF, **answers}
     if out.get("safety_observer"):
         out.setdefault("safety_observer_role", "staff")
+        if out["safety_observer_role"] == "staff":
+            out.setdefault("safety_observer_staff", "6f1b8f0e-2d1c-4b7a-9f3e-1a2b3c4d5e6f")
     return out
 
 

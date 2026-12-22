@@ -4,6 +4,7 @@ approved 2026-10-07 clinical workspace mockup reads and writes through here.
 """
 
 import re
+import uuid
 from datetime import timedelta
 
 from django.conf import settings
@@ -158,8 +159,14 @@ class FacilitySettingsView(APIView):
             raise PermissionDenied("Only an Org Admin can change these settings.")
         org = request.user.organization
         fields = []
+        before = {
+            "waiting_areas": facility_settings.waiting_areas(org, include_hidden=True),
+            "default_patient_category": org.default_patient_category,
+        }
         if "waiting_areas" in request.data:
-            org.waiting_areas = facility_settings.clean_waiting_areas(request.data["waiting_areas"])
+            org.waiting_areas = facility_settings.clean_waiting_areas(
+                request.data["waiting_areas"], previous=org.waiting_areas
+            )
             fields.append("waiting_areas")
         if "default_patient_category" in request.data:
             org.default_patient_category = facility_settings.clean_default_category(
@@ -182,7 +189,22 @@ class FacilitySettingsView(APIView):
                 AuditLogEntry.ACTION_UPDATE,
                 "Organization",
                 org.id,
-                {"event": "FACILITY_SETTINGS_CHANGED", "fields": fields},
+                {
+                    "event": "FACILITY_SETTINGS_CHANGED",
+                    "fields": fields,
+                    # Organisational configuration, no client data: the values
+                    # themselves, so a rename or hide can be traced.
+                    "changes": {
+                        "waiting_areas": {
+                            "from": before["waiting_areas"],
+                            "to": facility_settings.waiting_areas(org, include_hidden=True),
+                        },
+                        "default_patient_category": {
+                            "from": before["default_patient_category"],
+                            "to": org.default_patient_category,
+                        },
+                    },
+                },
             )
         return Response(facility_settings.payload(org, True))
 
@@ -271,6 +293,14 @@ def _registration_row(patient):
         "next_of_kin_poa_attachment_id": (
             str(next_of_kin.power_of_attorney_attachment_id)
             if next_of_kin and next_of_kin.power_of_attorney_attachment_id
+            else ""
+        ),
+        "next_of_kin_poa_verified_at": (
+            _iso(next_of_kin.power_of_attorney_verified_at) if next_of_kin else None
+        ),
+        "next_of_kin_poa_verified_by": (
+            user_display(next_of_kin.power_of_attorney_verified_by)
+            if next_of_kin and next_of_kin.power_of_attorney_verified_by_id
             else ""
         ),
         "next_of_kin_poa_attachment_name": (
@@ -398,7 +428,9 @@ class RegistrationNewEpisodeView(APIView):
         had_open = EpisodeOfCare.objects.filter(
             patient=patient, status__in=EpisodeOfCare.OPEN_STATUSES
         ).exists()
-        te = services.start_new_triage(request.user, patient, request.data.get("client_request_id"))
+        te = services.start_new_triage(
+            request.user, patient, request.data.get("client_request_id"), at_registration=True
+        )
         return Response(
             {
                 "triage_encounter_id": str(te.id),
@@ -527,15 +559,28 @@ class PowerOfAttorneyVerificationView(APIView):
         verified = request.data.get("verified")
         changed = False
         if verified in (True, "true", "True", "1", 1):
-            attachment_id = request.data.get("attachment_id")
-            attachment = Attachment.objects.filter(
-                pk=attachment_id,
-                patient=patient,
-                organization_id=patient.organization_id,
-                category="OTHER",
-                document_type__iexact="Power of Attorney",
-                doc_status="ACTIVE",
-            ).first()
+            if not contact.is_power_of_attorney:
+                raise ValidationError(
+                    {
+                        "next_of_kin": "Record that this next of kin holds power of attorney "
+                        "before verifying it."
+                    }
+                )
+            try:
+                attachment_id = uuid.UUID(str(request.data.get("attachment_id") or ""))
+            except ValueError:
+                attachment_id = None
+            attachment = (
+                attachment_id
+                and Attachment.objects.filter(
+                    pk=attachment_id,
+                    patient=patient,
+                    organization_id=patient.organization_id,
+                    category="OTHER",
+                    document_type__iexact="Power of Attorney",
+                    doc_status="ACTIVE",
+                ).first()
+            )
             if attachment is None:
                 raise ValidationError(
                     {

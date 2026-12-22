@@ -945,6 +945,10 @@ export function StaffTeamPage() {
               <input
                 className={FIELD_CLASS}
                 value={inviteForm.first_name}
+
+                spellCheck={false}
+
+                autoCorrect="off"
                 onChange={(e) => setInviteForm((f) => ({ ...f, first_name: e.target.value }))}
                 required
               />
@@ -954,6 +958,10 @@ export function StaffTeamPage() {
               <input
                 className={FIELD_CLASS}
                 value={inviteForm.last_name}
+
+                spellCheck={false}
+
+                autoCorrect="off"
                 onChange={(e) => setInviteForm((f) => ({ ...f, last_name: e.target.value }))}
                 required
               />
@@ -963,6 +971,10 @@ export function StaffTeamPage() {
               <input
                 className={FIELD_CLASS}
                 value={inviteForm.staff_id}
+
+                spellCheck={false}
+
+                autoCorrect="off"
                 onChange={(e) => setInviteForm((f) => ({ ...f, staff_id: e.target.value }))}
               />
             </label>
@@ -1172,6 +1184,10 @@ export function StaffTeamPage() {
               <input
                 className={FIELD_CLASS}
                 value={editForm.first_name}
+
+                spellCheck={false}
+
+                autoCorrect="off"
                 onChange={(e) => setEditForm((f) => ({ ...f, first_name: e.target.value }))}
               />
             </label>
@@ -1180,6 +1196,10 @@ export function StaffTeamPage() {
               <input
                 className={FIELD_CLASS}
                 value={editForm.last_name}
+
+                spellCheck={false}
+
+                autoCorrect="off"
                 onChange={(e) => setEditForm((f) => ({ ...f, last_name: e.target.value }))}
               />
             </label>

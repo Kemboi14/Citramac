@@ -23,6 +23,7 @@ import {
   registerArrival,
   resolveIdentity,
   searchRegistrations,
+  setPowerOfAttorneyVerified,
   startEpisodeFromRegistration,
   updateRegistration,
   type ClientBanner,
@@ -31,7 +32,9 @@ import {
   type DuplicateMatch,
   type IdentityDetails,
   type IdentityStatus,
-  type AddressFormat,
+  getAddressConfiguration,
+  type AddressConfiguration,
+  type PatientAddressRow,
   type RegisteredElsewhere,
   type RegistrationPayload,
   type RegistrationRow,
@@ -63,7 +66,14 @@ import PhoneInput, { phoneProblem } from "../../components/PhoneInput";
 import { Tooltip } from "../../components/Tooltip";
 import { capitalizeName } from "./shared/names";
 import { todayIso } from "../../lib/dates";
-import { AFRICAN_COUNTRIES, KENYA_COUNTIES } from "../../data/geography";
+import { KENYA_COUNTIES } from "../../data/geography";
+import { uploadRegistrationAttachment } from "../../lib/attachmentsApi";
+import {
+  addressDraftFromRow,
+  addressesForSubmit,
+  emptyAddressDraft,
+  type AddressDraft,
+} from "./registrationAddress";
 
 // docs/15-CLINICAL-WORKSPACE-V3.md §1.4 — mockup frontdesk(), filterClients,
 // selectExistingClientForRegistration, updateIdentityFields, registerRoutineClient
@@ -223,18 +233,19 @@ interface RegForm {
   nokMayInform: boolean;
   nokAttorney: boolean;
   nokRelationshipDetail: string;
-  /** "" = an older record's one-line address kept as recorded; NONE = no fixed abode. */
-  addressFormat: AddressFormat | "NONE" | "";
+  /** The address (2026-12-21, PatientAddress): PARTS = a residential address
+   * and optionally a postal one; NONE = no fixed abode; "" = an older record's
+   * one-line address kept as recorded. */
+  addressMode: "PARTS" | "NONE" | "";
   address: string;
-  poBox: string;
-  postalCode: string;
-  town: string;
-  county: string;
-  street: string;
-  unit: string;
-  city: string;
-  stateProvince: string;
-  country: string;
+  residential: AddressDraft;
+  postalEnabled: boolean;
+  postal: AddressDraft;
+  /** The current structured addresses as loaded, so an unchanged one is not resent. */
+  savedAddresses?: PatientAddressRow[];
+  /** An older record's flat parts as first shown: left untouched, they are not
+   * converted (an unrelated edit never fails on an old address). */
+  addressBaseline?: string;
   idType: string;
   documentNumber: string;
   unhcrNumber: string;
@@ -280,17 +291,11 @@ const EMPTY_FORM: RegForm = {
   nokMayInform: false,
   nokAttorney: false,
   nokRelationshipDetail: "",
-  addressFormat: "LOCAL",
+  addressMode: "PARTS",
   address: "",
-  poBox: "",
-  postalCode: "",
-  town: "",
-  county: "",
-  street: "",
-  unit: "",
-  city: "",
-  stateProvince: "",
-  country: "",
+  residential: emptyAddressDraft(),
+  postalEnabled: false,
+  postal: emptyAddressDraft(),
   idType: "",
   documentNumber: "",
   unhcrNumber: "",
@@ -334,39 +339,97 @@ function ageFromDob(dob: string) {
 
 const NO_FIXED_ABODE = "No fixed abode";
 
-/** The address as sent: its parts in the chosen format, or the one line
- * kept as recorded on an older record. */
+/** The address as sent: the structured `addresses` list (only when it
+ * changed), an empty list for no fixed abode, or nothing for an older record's
+ * one-line address kept as recorded. */
 function addressPayload(form: RegForm): Partial<IdentityDetails> {
-  const parts =
-    form.addressFormat === "LOCAL"
-      ? [form.poBox, form.postalCode, form.town, form.county]
-      : [form.street, form.unit, form.city, form.stateProvince, form.postalCode, form.country];
-  // Nothing typed (an unidentified person, say): no address is sent.
-  if (form.addressFormat !== "NONE" && form.addressFormat && !parts.some((p) => p.trim())) {
-    return {};
-  }
-  if (form.addressFormat === "LOCAL") {
+  if (form.addressMode === "NONE") return { addresses: [], address: NO_FIXED_ABODE };
+  if (form.addressMode === "") return {};
+  if (form.addressBaseline && form.addressBaseline === addressSnapshot(form)) return {};
+  const addresses = addressesForSubmit(
+    form.residential,
+    form.postal,
+    form.postalEnabled,
+    form.savedAddresses,
+    false,
+  );
+  // Nothing typed (an unidentified person, say) or nothing changed: not sent.
+  if (!addresses || (!addresses.length && !form.savedAddresses?.length)) return {};
+  return { addresses };
+}
+
+function addressSnapshot(form: Pick<RegForm, "residential" | "postal" | "postalEnabled">) {
+  return JSON.stringify([form.residential, form.postalEnabled, form.postal]);
+}
+
+/** An older record's meeting-2026-12-18 parts as address drafts, so the
+ * clerk can confirm them as structured addresses. */
+function draftsFromLegacy(row: RegistrationRow): {
+  residential: AddressDraft;
+  postal: AddressDraft | null;
+} {
+  const residential = emptyAddressDraft();
+  if (row.address_format === "INTERNATIONAL") {
     return {
-      address_format: "LOCAL",
-      po_box: form.poBox.trim(),
-      postal_code: form.postalCode.trim(),
-      town: form.town.trim(),
-      county: form.county,
+      residential: {
+        ...residential,
+        format: "INTERNATIONAL",
+        street_name: row.street || "",
+        unit: row.unit || "",
+        city: row.city || "",
+        region: row.state_province || "",
+        postal_code: row.postal_code || "",
+        country_name: row.country || "",
+      },
+      postal: null,
     };
   }
-  if (form.addressFormat === "INTERNATIONAL") {
+  const local = { ...residential, city: row.town || "", county: row.county || "" };
+  return {
+    residential: local,
+    postal: row.po_box
+      ? { ...local, po_box_number: row.po_box, postal_code: row.postal_code || "" }
+      : null,
+  };
+}
+
+function addressFormFromRow(row: RegistrationRow) {
+  const saved = row.addresses ?? [];
+  const residential = saved.find((a) => a.purpose === "RESIDENTIAL");
+  const postal = saved.find((a) => a.purpose === "POSTAL");
+  if (saved.length) {
     return {
-      address_format: "INTERNATIONAL",
-      street: form.street.trim(),
-      unit: form.unit.trim(),
-      city: form.city.trim(),
-      state_province: form.stateProvince.trim(),
-      postal_code: form.postalCode.trim(),
-      country: form.country.trim(),
+      addressMode: "PARTS" as const,
+      address: row.address || "",
+      residential: addressDraftFromRow(residential),
+      postalEnabled: Boolean(postal),
+      postal: postal ? addressDraftFromRow(postal) : { ...emptyAddressDraft() },
+      savedAddresses: saved,
     };
   }
-  if (form.addressFormat === "NONE") return { address_format: "", address: NO_FIXED_ABODE };
-  return { address: form.address.trim() };
+  if (row.address === NO_FIXED_ABODE) {
+    return { addressMode: "NONE" as const, address: row.address, savedAddresses: [] };
+  }
+  if (row.address_format) {
+    const legacy = draftsFromLegacy(row);
+    const drafts = {
+      residential: legacy.residential,
+      postalEnabled: Boolean(legacy.postal),
+      postal: legacy.postal ?? emptyAddressDraft(),
+    };
+    return {
+      addressMode: "PARTS" as const,
+      address: row.address || "",
+      ...drafts,
+      savedAddresses: [],
+      addressBaseline: addressSnapshot(drafts),
+    };
+  }
+  return {
+    addressMode: row.address ? ("" as const) : ("PARTS" as const),
+    address: row.address || "",
+    savedAddresses: [],
+  };
 }
 
 /** A stored display (contact relationships are kept as text) back to its code. */
@@ -401,18 +464,7 @@ function formFromRow(row: RegistrationRow, nokRelationships: ValueSetConcept[]):
     guardianStatus: row.guardian_legal_status || "",
     nokMayInform: Boolean(row.next_of_kin_may_be_informed),
     nokAttorney: Boolean(row.next_of_kin_is_power_of_attorney),
-    addressFormat:
-      row.address_format || (row.address === NO_FIXED_ABODE ? "NONE" : row.address ? "" : "LOCAL"),
-    address: row.address || "",
-    poBox: row.po_box || "",
-    postalCode: row.postal_code || "",
-    town: row.town || "",
-    county: row.county || "",
-    street: row.street || "",
-    unit: row.unit || "",
-    city: row.city || "",
-    stateProvince: row.state_province || "",
-    country: row.country || "",
+    ...addressFormFromRow(row),
     idType: row.id_document_type || "",
     documentNumber: row.id_document_number || "",
     unhcrNumber: row.identifiers?.find((i) => i.kind === "UNHCR" && !i.superseded)?.value || "",
@@ -577,6 +629,26 @@ export function RegistrationPage() {
   const [requestId, setRequestId] = useState(() => newRequestId());
   const [startingEpisode, setStartingEpisode] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<string | null>(null);
+  // Counties, countries and per-country rules the server validates against.
+  const [addressConfig, setAddressConfig] = useState<AddressConfiguration | null>(null);
+  useEffect(() => {
+    if (!accessToken) return;
+    let live = true;
+    getAddressConfiguration(accessToken)
+      .then((config) => live && setAddressConfig(config))
+      .catch(() => undefined);
+    return () => {
+      live = false;
+    };
+  }, [accessToken]);
+  /** Country names in the browser's language, for the server's ISO codes. */
+  const countryOptions = useMemo(() => {
+    const names = new Intl.DisplayNames(["en"], { type: "region" });
+    return (addressConfig?.countries ?? [])
+      .filter((code) => code !== "KE")
+      .map((code) => ({ code, display: names.of(code) ?? code }))
+      .sort((a, b) => a.display.localeCompare(b.display));
+  }, [addressConfig]);
   const [firstNameError, setFirstNameError] = useState<string | null>(null);
   const [lastNameError, setLastNameError] = useState<string | null>(null);
   const [descriptionError, setDescriptionError] = useState<string | null>(null);
@@ -943,7 +1015,61 @@ export function RegistrationPage() {
   }
 
   /** The details an identified client needs, checked before sending. */
+  /** The parts an address of this format cannot be saved without (the
+   * server's rules, client_registry/addressing.py). */
+  function addressGaps(
+    prefix: string,
+    what: string,
+    draft: AddressDraft,
+    postal = false,
+  ): [string, string, boolean][] {
+    if (draft.format === "LOCAL") {
+      return [
+        ...(postal
+          ? ([
+              [`${prefix}-po-box`, `${what} P.O. Box`, !draft.po_box_number.trim()],
+              [
+                `${prefix}-postal-code`,
+                `${what} postal code (five digits)`,
+                !/^\d{5}$/.test(draft.postal_code.trim()),
+              ],
+            ] as [string, string, boolean][])
+          : []),
+        [`${prefix}-city`, `${what} town`, !draft.city.trim()],
+        [`${prefix}-county`, `${what} county`, !draft.county],
+      ];
+    }
+    const rules = addressConfig?.country_rules[draft.country_code];
+    return [
+      [`${prefix}-street`, `${what} street`, !draft.street_name.trim()],
+      [`${prefix}-city`, `${what} city`, !draft.city.trim()],
+      [`${prefix}-country`, `${what} country`, !draft.country_code],
+      [
+        `${prefix}-region`,
+        `${what} state / province`,
+        Boolean(rules?.region_required) && !draft.region.trim(),
+      ],
+      [
+        `${prefix}-zip`,
+        `${what} postal code`,
+        Boolean(rules?.postal_code_required) && !draft.postal_code.trim(),
+      ],
+    ];
+  }
+
+  /** A postal address, when added, is complete (any registration type). */
+  function validatePostal() {
+    if (form.addressMode !== "PARTS" || !form.postalEnabled) return true;
+    if (form.addressBaseline && form.addressBaseline === addressSnapshot(form)) return true;
+    const gaps = addressGaps("reg-post", "postal", form.postal, true).filter(([, , e]) => e);
+    if (!gaps.length) return true;
+    setFeedback(`Fill in the required fields: ${gaps.map(([, label]) => label).join(", ")}.`);
+    document.getElementById(gaps[0][0])?.focus();
+    return false;
+  }
+
   function validateCore() {
+    if (!validatePostal()) return false;
     if (!coreRequired) return true;
     const missing: [string, string, boolean][] = [
       ["reg-dob", "date of birth or estimated age", !form.dob && !form.estimatedAge],
@@ -952,8 +1078,13 @@ export function RegistrationPage() {
       ["reg-nok", "next of kin name", !form.nextOfKin.trim()],
       ["reg-nok-phone", "next of kin phone", !form.nokPhone.trim()],
     ];
-    if (form.addressFormat === "LOCAL") {
-      missing.push(["reg-town", "town", !form.town.trim()], ["reg-county", "county", !form.county]);
+    if (nokOther) {
+      missing.push(["reg-nok-relationship-detail", "next of kin relationship", !nokDetail()]);
+    }
+    const untouchedLegacy =
+      Boolean(form.addressBaseline) && form.addressBaseline === addressSnapshot(form);
+    if (form.addressMode === "PARTS" && !untouchedLegacy) {
+      missing.push(...addressGaps("reg-res", "residential", form.residential));
     }
     const gaps = missing.filter(([, , empty]) => empty);
     if (!gaps.length) return true;
@@ -1274,11 +1405,233 @@ export function RegistrationPage() {
       className={REG_INPUT}
       value={form[key] as string}
       autoCapitalize={attrs.name ? "words" : undefined}
-      // Free text is spell-checked; names and numbers are not.
+      // Free text is spell-checked and autocorrected; names and numbers are not.
       spellCheck={attrs.spell ?? false}
+      autoCorrect={attrs.spell ? "on" : "off"}
       onChange={(e) => set(key)(attrs.name ? capitalizeName(e.target.value) : e.target.value)}
     />
   );
+
+  // POA verification (2026-12-21): the instrument is uploaded to the client's
+  // record and a staff member confirms it. Local legal metadata, not
+  // guardianship; nothing is sent to the HIE.
+  const [poaBusy, setPoaBusy] = useState(false);
+  const [poaError, setPoaError] = useState<string | null>(null);
+  async function verifyPoa(file: File) {
+    if (!accessToken || !selected) return;
+    setPoaBusy(true);
+    setPoaError(null);
+    try {
+      const attachment = await uploadRegistrationAttachment(accessToken, selected.id, file);
+      setSelected(await setPowerOfAttorneyVerified(accessToken, selected.id, true, attachment.id));
+    } catch (e) {
+      setPoaError(errorText(e, "Couldn't verify the power of attorney."));
+    } finally {
+      setPoaBusy(false);
+    }
+  }
+  async function withdrawPoa() {
+    if (!accessToken || !selected) return;
+    setPoaBusy(true);
+    setPoaError(null);
+    try {
+      setSelected(await setPowerOfAttorneyVerified(accessToken, selected.id, false));
+    } catch (e) {
+      setPoaError(errorText(e, "Couldn't change the verification."));
+    } finally {
+      setPoaBusy(false);
+    }
+  }
+  const poaPanel = () => {
+    const saved = editing && selected?.next_of_kin_is_power_of_attorney;
+    return (
+      <div className={`${FULL_ROW} flex flex-col gap-2 text-[13px] text-ink-900`}>
+        {!saved ? (
+          <p className="text-ink-700">
+            Save the next of kin as holding power of attorney, then upload the signed instrument
+            here to verify it.
+          </p>
+        ) : selected?.next_of_kin_poa_verified ? (
+          <p>
+            Power of attorney verified
+            {selected.next_of_kin_poa_verified_by && (
+              <> by {selected.next_of_kin_poa_verified_by}</>
+            )}
+            {selected.next_of_kin_poa_verified_at && (
+              <> on {formatDateTime(selected.next_of_kin_poa_verified_at)}</>
+            )}
+            {selected.next_of_kin_poa_attachment_name && (
+              <> — document: {selected.next_of_kin_poa_attachment_name}</>
+            )}
+            .{" "}
+            <button
+              type="button"
+              className={`${BTN_GHOST} ${BTN_SM}`}
+              disabled={poaBusy}
+              onClick={() => void withdrawPoa()}
+            >
+              Remove verification
+            </button>
+          </p>
+        ) : (
+          <label className="flex flex-col gap-1">
+            <span className="font-semibold">
+              Upload the power of attorney instrument to verify it
+            </span>
+            <input
+              type="file"
+              accept="application/pdf,image/*"
+              disabled={poaBusy}
+              onChange={(e) => {
+                const file = e.target.files?.[0];
+                if (file) void verifyPoa(file);
+                e.target.value = "";
+              }}
+            />
+          </label>
+        )}
+        {poaError && <ErrorNote>{poaError}</ErrorNote>}
+      </div>
+    );
+  };
+
+  /** One structured address (PatientAddress): Kenya or international, its
+   * required parts marked as the server checks them. */
+  const addressFields = (
+    prefix: string,
+    title: string,
+    key: "residential" | "postal",
+    required: boolean,
+  ) => {
+    const draft = form[key];
+    const postal = key === "postal";
+    const setPart = (part: keyof AddressDraft) => (value: string) =>
+      setForm((p) => ({ ...p, [key]: { ...p[key], [part]: value } }));
+    const mark = required ? <RequiredMark /> : null;
+    const rules = addressConfig?.country_rules[draft.country_code];
+    const input = (id: string, part: keyof AddressDraft, placeholder?: string) => (
+      <input
+        id={id}
+        type="text"
+        className={REG_INPUT}
+        placeholder={placeholder}
+        value={draft[part]}
+        spellCheck={false}
+        autoCorrect="off"
+        onChange={(e) => setPart(part)(e.target.value)}
+      />
+    );
+    return (
+      <>
+        <fieldset className={FULL_ROW}>
+          <legend className="mb-1 text-[13px] font-semibold text-ink-900">{title}</legend>
+          <div className="flex flex-wrap gap-x-5 gap-y-2 text-[13px] text-ink-900">
+            {(
+              [
+                ["LOCAL", postal ? "Kenya (P.O. Box)" : "Kenya"],
+                ["INTERNATIONAL", "International"],
+              ] as [AddressDraft["format"], string][]
+            ).map(([value, text]) => (
+              <label key={value} className="flex items-center gap-2">
+                <input
+                  type="radio"
+                  name={`${prefix}-format`}
+                  checked={draft.format === value}
+                  onChange={() => setPart("format")(value)}
+                />
+                {text}
+              </label>
+            ))}
+          </div>
+        </fieldset>
+        {draft.format === "LOCAL" ? (
+          <>
+            {postal ? (
+              <>
+                <RegField id={`${prefix}-po-box`} label={<>P.O. Box{mark}</>}>
+                  {input(`${prefix}-po-box`, "po_box_number", "e.g. 12345")}
+                </RegField>
+                <RegField id={`${prefix}-postal-code`} label={<>Postal code{mark}</>}>
+                  {input(`${prefix}-postal-code`, "postal_code", "e.g. 00100")}
+                </RegField>
+              </>
+            ) : (
+              <>
+                <RegField id={`${prefix}-street`} label="Street / estate">
+                  {input(`${prefix}-street`, "street_name")}
+                </RegField>
+                <RegField id={`${prefix}-building`} label="Building / house">
+                  {input(`${prefix}-building`, "building_name")}
+                </RegField>
+              </>
+            )}
+            <RegField id={`${prefix}-city`} label={<>Town{mark}</>}>
+              {input(`${prefix}-city`, "city")}
+            </RegField>
+            <RegField id={`${prefix}-county`} label={<>County{mark}</>}>
+              <SelectChoices
+                className={REG_SELECT}
+                id={`${prefix}-county`}
+                options={(addressConfig?.counties ?? KENYA_COUNTIES).map((c) => ({
+                  code: c,
+                  display: c,
+                }))}
+                placeholder="— select —"
+                value={draft.county}
+                onChange={setPart("county")}
+              />
+            </RegField>
+          </>
+        ) : (
+          <>
+            <RegField id={`${prefix}-street`} label={<>Street name{mark}</>}>
+              {input(`${prefix}-street`, "street_name")}
+            </RegField>
+            <RegField id={`${prefix}-number`} label="Street number">
+              {input(`${prefix}-number`, "street_number")}
+            </RegField>
+            <RegField id={`${prefix}-unit`} label="Unit / apartment">
+              {input(`${prefix}-unit`, "unit")}
+            </RegField>
+            <RegField id={`${prefix}-city`} label={<>City{mark}</>}>
+              {input(`${prefix}-city`, "city")}
+            </RegField>
+            <RegField
+              id={`${prefix}-region`}
+              label={<>State / province{rules?.region_required && mark}</>}
+            >
+              {input(`${prefix}-region`, "region")}
+            </RegField>
+            <RegField
+              id={`${prefix}-zip`}
+              label={<>ZIP / postal code{rules?.postal_code_required && mark}</>}
+            >
+              {input(`${prefix}-zip`, "postal_code")}
+            </RegField>
+            <RegField id={`${prefix}-country`} label={<>Country{mark}</>}>
+              <SelectChoices
+                className={REG_SELECT}
+                id={`${prefix}-country`}
+                options={countryOptions}
+                placeholder={draft.country_name ? `${draft.country_name} — choose` : "— select —"}
+                value={draft.country_code}
+                onChange={(code) =>
+                  setForm((p) => ({
+                    ...p,
+                    [key]: {
+                      ...p[key],
+                      country_code: code,
+                      country_name: countryOptions.find((c) => c.code === code)?.display ?? "",
+                    },
+                  }))
+                }
+              />
+            </RegField>
+          </>
+        )}
+      </>
+    );
+  };
 
   // "Not applicable" only clears and locks the field on screen. Nothing is
   // stored for it: a saved "N/A" would become a false identifier on the record.
@@ -1295,6 +1648,8 @@ export function RegistrationPage() {
           type="text"
           className={`${REG_INPUT} disabled:cursor-not-allowed disabled:opacity-60`}
           value={na ? "" : value}
+          spellCheck={false}
+          autoCorrect="off"
           placeholder={na ? "Not applicable" : undefined}
           disabled={na}
           onChange={(e) => set(key)(e.target.value)}
@@ -1596,7 +1951,7 @@ export function RegistrationPage() {
                 label="Where the person was found or brought from"
                 className="min-[901px]:col-span-2"
               >
-                {textInput("reg-found-location", "foundLocation")}
+                {textInput("reg-found-location", "foundLocation", { spell: true })}
               </RegField>
               <RegField id="reg-brought-by-name" label="Person who brought / referred them — name">
                 {textInput("reg-brought-by-name", "broughtByName", { name: true })}
@@ -1622,7 +1977,7 @@ export function RegistrationPage() {
                 label="Address of that person"
                 className="min-[901px]:col-span-2"
               >
-                {textInput("reg-brought-by-address", "broughtByAddress")}
+                {textInput("reg-brought-by-address", "broughtByAddress", { spell: true })}
               </RegField>
               <RegField
                 id="reg-arrival-referral"
@@ -1665,7 +2020,7 @@ export function RegistrationPage() {
                   label="Known allergy details / reaction"
                   className="min-[901px]:col-span-2"
                 >
-                  {textInput("reg-allergy-details", "allergyDetails")}
+                  {textInput("reg-allergy-details", "allergyDetails", { spell: true })}
                 </RegField>
               )}
             </RegSection>
@@ -1690,6 +2045,8 @@ export function RegistrationPage() {
                         type="text"
                         autoComplete="given-name"
                         autoCapitalize="words"
+                        spellCheck={false}
+                        autoCorrect="off"
                         required
                         className={REG_INPUT}
                         aria-invalid={firstNameError ? true : undefined}
@@ -1716,6 +2073,8 @@ export function RegistrationPage() {
                         type="text"
                         autoComplete="family-name"
                         autoCapitalize="words"
+                        spellCheck={false}
+                        autoCorrect="off"
                         required={!lastNameOptional}
                         className={REG_INPUT}
                         aria-invalid={lastNameError ? true : undefined}
@@ -1827,91 +2186,60 @@ export function RegistrationPage() {
                 tip="A Kenya address by PO Box, town and county, or an international street address. No fixed abode is a valid answer."
               >
                 <fieldset className={FULL_ROW}>
-                  <legend className="sr-only">Address format</legend>
+                  <legend className="sr-only">Address</legend>
                   <div className="flex flex-wrap gap-x-5 gap-y-2 text-[13px] font-semibold text-ink-900">
                     {(
                       [
-                        ["LOCAL", "Kenya (PO Box)"],
-                        ["INTERNATIONAL", "International"],
+                        ["PARTS", "Address"],
                         ["NONE", NO_FIXED_ABODE],
-                        ...(form.addressFormat === "" ? [["", "As recorded"]] : []),
-                      ] as [RegForm["addressFormat"], string][]
+                        ...(form.addressMode === "" ? [["", "As recorded"]] : []),
+                      ] as [RegForm["addressMode"], string][]
                     ).map(([value, text]) => (
                       <label key={value || "recorded"} className="flex items-center gap-2">
                         <input
                           type="radio"
-                          name="reg-address-format"
-                          checked={form.addressFormat === value}
-                          onChange={() => setForm((p) => ({ ...p, addressFormat: value }))}
+                          name="reg-address-mode"
+                          checked={form.addressMode === value}
+                          onChange={() => setForm((p) => ({ ...p, addressMode: value }))}
                         />
                         {text}
                       </label>
                     ))}
                   </div>
                 </fieldset>
-                {form.addressFormat === "" && (
+                {form.addressMode === "" && (
                   <p className={`${FULL_ROW} text-[13px] text-ink-700`}>
-                    Recorded as: {form.address}. Choose a format to record it in parts.
+                    Recorded as: {form.address}. Choose “Address” to record it in parts.
                   </p>
                 )}
-                {form.addressFormat === "LOCAL" && (
+                {form.addressMode === "PARTS" && (
                   <>
-                    <RegField id="reg-po-box" label="P.O. Box">
-                      {textInput("reg-po-box", "poBox", { placeholder: "e.g. 12345" })}
-                    </RegField>
-                    <RegField id="reg-postal-code" label="Postal code">
-                      {textInput("reg-postal-code", "postalCode", { placeholder: "e.g. 00100" })}
-                    </RegField>
-                    <RegField id="reg-town" label={<>Town{coreRequired && <RequiredMark />}</>}>
-                      {textInput("reg-town", "town")}
-                    </RegField>
-                    <RegField id="reg-county" label={<>County{coreRequired && <RequiredMark />}</>}>
-                      <SelectChoices
-                        className={REG_SELECT}
-                        id="reg-county"
-                        options={KENYA_COUNTIES.map((c) => ({ code: c, display: c }))}
-                        placeholder="— select —"
-                        value={form.county}
-                        onChange={set("county")}
+                    {addressFields("reg-res", "Residential address", "residential", coreRequired)}
+                    <label
+                      className={`${FULL_ROW} flex items-center gap-2 text-[13px] font-semibold text-ink-900`}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={form.postalEnabled}
+                        onChange={(e) =>
+                          setForm((p) => ({
+                            ...p,
+                            postalEnabled: e.target.checked,
+                            postal:
+                              e.target.checked && !p.postalEnabled
+                                ? {
+                                    ...emptyAddressDraft(),
+                                    city: p.residential.city,
+                                    county: p.residential.county,
+                                  }
+                                : p.postal,
+                          }))
+                        }
                       />
-                    </RegField>
-                  </>
-                )}
-                {form.addressFormat === "INTERNATIONAL" && (
-                  <>
-                    <RegField id="reg-street" label="Street name and number">
-                      {textInput("reg-street", "street")}
-                    </RegField>
-                    <RegField id="reg-unit" label="Unit / apartment number">
-                      {textInput("reg-unit", "unit")}
-                    </RegField>
-                    <RegField id="reg-city" label="City">
-                      {textInput("reg-city", "city")}
-                    </RegField>
-                    <RegField id="reg-state" label="State / province">
-                      {textInput("reg-state", "stateProvince")}
-                    </RegField>
-                    <RegField id="reg-zip" label="ZIP / postal code">
-                      {textInput("reg-zip", "postalCode")}
-                    </RegField>
-                    <RegField id="reg-country" label="Country">
-                      <>
-                        <input
-                          id="reg-country"
-                          list="reg-country-options"
-                          autoComplete="country-name"
-                          className={REG_INPUT}
-                          value={form.country}
-                          spellCheck={false}
-                          onChange={(e) => set("country")(e.target.value)}
-                        />
-                        <datalist id="reg-country-options">
-                          {AFRICAN_COUNTRIES.filter((c) => c !== "Kenya").map((c) => (
-                            <option key={c} value={c} />
-                          ))}
-                        </datalist>
-                      </>
-                    </RegField>
+                      Add a postal address (P.O. Box)
+                    </label>
+                    {form.postalEnabled &&
+                      addressFields("reg-post", "Postal address", "postal", true)}
                   </>
                 )}
               </RegSection>
@@ -1945,7 +2273,15 @@ export function RegistrationPage() {
                   />
                 </RegField>
                 {nokOther && (
-                  <RegField id="reg-nok-relationship-detail" label="Relationship — please specify">
+                  <RegField
+                    id="reg-nok-relationship-detail"
+                    label={
+                      <>
+                        Relationship — please specify
+                        {coreRequired && <RequiredMark />}
+                      </>
+                    }
+                  >
                     {textInput("reg-nok-relationship-detail", "nokRelationshipDetail", {
                       spell: true,
                       placeholder: "e.g. pastor, employer, colleague",
@@ -1980,9 +2316,10 @@ export function RegistrationPage() {
                     This person holds the client’s power of attorney
                   </label>
                 </div>
+                {form.nokAttorney && poaPanel()}
                 {form.nokGuardian && (
                   <RegField id="reg-guardian-status" label="Guardian legal status / authority">
-                    {textInput("reg-guardian-status", "guardianStatus")}
+                    {textInput("reg-guardian-status", "guardianStatus", { spell: true })}
                   </RegField>
                 )}
               </RegSection>

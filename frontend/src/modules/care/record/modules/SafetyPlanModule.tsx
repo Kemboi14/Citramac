@@ -84,33 +84,49 @@ export function SafetyPlanModule({ patientId }: { patientId: string }) {
 
   // Saves run one after another, so an older one can never overwrite a newer
   // one; signing waits for the last (fields save when they lose focus).
+  // A save that fails is never dropped: its fields stay in `unsaved`, go with
+  // the next save, and signing tries them once more before it proceeds. The
+  // chain itself always settles, so one failure cannot block later saves.
   const saving = useRef<Promise<void>>(Promise.resolve());
-  function savePlan(patch: Partial<SafetyPlanDoc>) {
-    if (!accessToken || !plan) return saving.current;
-    setError(null);
-    setPlan((current) => (current ? { ...current, ...patch } : current));
+  const unsaved = useRef<Partial<SafetyPlanDoc>>({});
+  function queueSave(patch: Partial<SafetyPlanDoc>) {
+    if (!accessToken) return saving.current;
     saving.current = saving.current.then(async () => {
+      const body = { ...unsaved.current, ...patch };
+      unsaved.current = {};
       try {
-        setPlan(await saveSafetyPlan(accessToken, patientId, patch));
+        setPlan(await saveSafetyPlan(accessToken, patientId, body));
+        setError(null);
         setSaved("Safety plan draft saved.");
       } catch (e) {
-        setError(errorText(e, "Couldn't save the safety plan."));
-        throw e;
+        unsaved.current = { ...body, ...unsaved.current };
+        setError(
+          errorText(
+            e,
+            "Couldn't save the safety plan. Your changes are kept and will be saved again.",
+          ),
+        );
       }
     });
-    return saving.current.catch(() => undefined);
+    return saving.current;
+  }
+  function savePlan(patch: Partial<SafetyPlanDoc>) {
+    if (!accessToken || !plan) return saving.current;
+    setPlan((current) => (current ? { ...current, ...patch } : current));
+    return queueSave(patch);
   }
 
-  /** Saves what is being typed, then waits for every save to finish. */
+  /** Saves what is being typed, then waits for every save to finish. False
+   * while any change is still unsaved, so signing never goes ahead without it. */
   async function flushSaves() {
     const active = document.activeElement;
     if (active instanceof HTMLElement) active.blur();
-    try {
-      await saving.current;
-      return true;
-    } catch {
-      return false;
+    await saving.current;
+    if (Object.keys(unsaved.current).length) {
+      setError(null);
+      await queueSave({});
     }
+    return Object.keys(unsaved.current).length === 0;
   }
 
   const [deferring, setDeferring] = useState(false);

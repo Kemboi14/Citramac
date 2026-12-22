@@ -294,8 +294,11 @@ def _apply_details(patient, data, clear=False):
     if data.get("sex"):
         patient.gender = _coded(data, "sex", Patient.GENDER_CHOICES)
     take("contact_phone", "phone")
+    # A structured `addresses` list wins: the shared address service then
+    # writes every flat field from it, so the flat parts are not applied too.
     if "addresses" not in data:
         _apply_address(patient, data, clear)
+    _stage_address_list(patient, data, clear)
     take("id_document_type")
     take("id_document_number")
     take("preferred_language")
@@ -338,15 +341,6 @@ def _apply_details(patient, data, clear=False):
             patient.national_id = data["id_document_number"]
         elif data.get("id_document_type") == "PASSPORT":
             patient.passport_number = data["id_document_number"]
-
-
-def _apply_patient_addresses(patient, data, *, require_residential=False):
-    from apps.client_registry.addressing import apply_patient_addresses
-
-    try:
-        apply_patient_addresses(patient, data, require_residential=require_residential)
-    except DjangoValidationError as exc:
-        raise ValidationError(exc.message_dict) from exc
 
 
 ADDRESS_PARTS = {
@@ -394,28 +388,116 @@ def compose_address(patient):
     return ", ".join(p for p in parts if p)
 
 
+# The flat fields of the PatientAddress design (client_registry/addressing.py)
+# that the meeting-2026-12-18 parts above do not already cover.
+ADDRESS_LIST_LEGACY_FIELDS = (
+    "address_line_2",
+    "address_city",
+    "county",
+    "address_region",
+    "address_postal_code",
+    "address_country",
+)
+
+
+def _stage_address_list(patient, data, clear):
+    """Structured addresses sent as an `addresses` list (PatientAddress, one
+    current per purpose) are checked now, so a bad one is refused before anything
+    is written, and stored by `_save_address_list` once the patient is saved.
+    Without a list or an address format, the list design's flat fields are kept
+    as sent (legacy, unverified)."""
+    from apps.client_registry.addressing import validate_address_list
+
+    if "addresses" in data:
+        try:
+            validate_address_list(data.get("addresses"), require_residential=True)
+        except DjangoValidationError as exc:
+            raise ValidationError(exc.message_dict) from exc
+        patient._address_list = data.get("addresses")
+        # An empty list with "No fixed abode" (meeting 2026-12-18): no current
+        # structured address, and the one-line answer kept as given.
+        patient._address_text = (
+            str(data.get("address") or "").strip() if not data.get("addresses") else ""
+        )
+    elif not data.get("address_format"):
+        for field in ADDRESS_LIST_LEGACY_FIELDS:
+            value = data.get(field)
+            if value not in (None, ""):
+                setattr(patient, field, value)
+            elif clear and field in data:
+                setattr(patient, field, "")
+
+
+def _save_address_list(patient):
+    """Store the `addresses` list staged by `_stage_address_list`."""
+    rows = getattr(patient, "_address_list", None)
+    if rows is None:
+        return
+    from apps.client_registry.addressing import apply_patient_addresses, sync_legacy_address
+
+    apply_patient_addresses(patient, {"addresses": rows}, require_residential=True)
+    del patient._address_list
+    text = getattr(patient, "_address_text", "")
+    if not rows:
+        sync_legacy_address(patient)
+        if text:
+            patient.address = text
+            patient.save(update_fields=["address", "updated_at"])
+    patient._address_text = ""
+
+
 def _apply_address(patient, data, clear):
     """The client's address: in parts, in the Kenya (PO Box) or international
     format (meeting 2026-12-18), or as one line from older screens. Town and
-    county are required for a Kenya address."""
+    county are required for a Kenya address.
+
+    A client with a current structured address (PatientAddress, 2026-12-21)
+    has these flat fields written from it. Parts sent back unchanged leave it
+    alone; a different address is the client's new one, unverified, so the
+    structured ones stop being current (they stay as history) rather than
+    being shown in its place."""
     fmt = _coded(data, "address_format", Patient.ADDRESS_FORMAT_CHOICES)
     if not fmt:
         value = data.get("address")
         if value not in (None, ""):
+            changed = value != patient.address
             patient.address = value
         elif clear and "address" in data:
+            changed = bool(patient.address)
             patient.address = ""
+        else:
+            return
+        if changed:
+            patient.address_format = ""
+            _retire_structured_addresses(patient)
         return
     values = {f: str(data.get(f) or "").strip() for f in ADDRESS_FIELDS}
     if fmt == Patient.ADDRESS_LOCAL:
         missing = {f: "Required for a Kenya address." for f in ("town", "county") if not values[f]}
         if missing:
             raise ValidationError(missing)
-    patient.address_format = fmt
     keep = ADDRESS_PARTS[fmt]
-    for field in ADDRESS_FIELDS:
-        setattr(patient, field, values[field] if field in keep else "")
+    wanted = {field: values[field] if field in keep else "" for field in ADDRESS_FIELDS}
+    if patient.address_format == fmt and all(
+        getattr(patient, field) == value for field, value in wanted.items()
+    ):
+        return
+    patient.address_format = fmt
+    for field, value in wanted.items():
+        setattr(patient, field, value)
     patient.address = compose_address(patient)
+    _retire_structured_addresses(patient)
+
+
+def _retire_structured_addresses(patient):
+    """The current structured addresses stop being current: the client has
+    given a different address in the flat form."""
+    from apps.client_registry.models import PatientAddress
+
+    if patient.pk:
+        PatientAddress.objects.filter(patient=patient, is_current=True).update(
+            is_current=False, updated_at=timezone.now()
+        )
 
 
 def _claimed_identifiers(data):
@@ -544,14 +626,36 @@ def _apply_next_of_kin(patient, data):
         # The client's own words beside "Other" (pastor, employer, colleague…).
         "relationship_detail": (data.get("next_of_kin_relationship_detail") or "").strip()[:150],
     }
+    if (
+        next_of_kin
+        and nok_fields["relationship"] == "OTHER"
+        and not nok_fields["relationship_detail"]
+    ):
+        # Meeting 2026-12-18: "Other" says what the relationship is.
+        raise ValidationError({"next_of_kin_relationship_detail": "Say what the relationship is."})
     current = patient.next_of_kin
     # Any changed detail (not just the name) is a new contact row; the old one
     # stays as history.
     if next_of_kin and (
         current is None or any(getattr(current, k) != v for k, v in nok_fields.items())
     ):
+        carried = {}
+        if (
+            current is not None
+            and current.power_of_attorney_verified_at
+            and nok_fields["is_power_of_attorney"]
+            and current.name == nok_fields["name"]
+        ):
+            # The same attorney with a new phone number, say: the instrument
+            # already checked stays verified (2026-12-21). A different person,
+            # or POA no longer held, is verified again.
+            carried = {
+                "power_of_attorney_attachment_id": current.power_of_attorney_attachment_id,
+                "power_of_attorney_verified_at": current.power_of_attorney_verified_at,
+                "power_of_attorney_verified_by_id": current.power_of_attorney_verified_by_id,
+            }
         contact = EmergencyContact.objects.create(
-            organization_id=patient.organization_id, patient=patient, **nok_fields
+            organization_id=patient.organization_id, patient=patient, **nok_fields, **carried
         )
         patient.next_of_kin = contact
         patient.save(update_fields=["next_of_kin", "updated_at"])
@@ -679,11 +783,7 @@ def register_arrival(user, data):
     if allergy_status in ("NONE", "ACTIVE_ALLERGIES"):
         patient.allergy_status = allergy_status
     patient.save()
-    _apply_patient_addresses(
-        patient,
-        data,
-        require_residential=identity == Patient.IDENTITY_IDENTIFIED,
-    )
+    _save_address_list(patient)
     identity_service.sync_identifiers(patient)
     for kind, value in claimed.items():
         identity_service.record_identifier(patient, kind, value)
@@ -738,7 +838,6 @@ def register_arrival(user, data):
 
 
 @transaction.atomic
-@transaction.atomic
 def end_unsigned_triage(user, triage_encounter, reason):
     """Stop a triage that was started and never signed (owner, 2026-12-03): it
     becomes Ended unsigned, keeps its draft answers and can no longer be signed
@@ -771,12 +870,16 @@ def end_unsigned_triage(user, triage_encounter, reason):
 
 
 @transaction.atomic
-def start_new_triage(user, patient, request_id):
+def start_new_triage(user, patient, request_id, *, at_registration=False):
     """A new arrival for a client already registered: opens a new triage
     encounter straight away, without re-registering (their details are not
     touched). Never reopens a signed triage. If one is already waiting or in
     progress in the current episode, that one is returned instead of opening a
-    second. Idempotent on `request_id`."""
+    second. Idempotent on `request_id`.
+
+    `at_registration`: the returning client arrived at the front desk, which is
+    the paid consultation like a first registration (meeting 2026-12-18; once
+    per client per facility day, entry_fees). A clinician's re-triage is not."""
     request_id = (request_id or "").strip()
     if not request_id:
         raise ValidationError({"client_request_id": "Required."})
@@ -805,6 +908,10 @@ def start_new_triage(user, patient, request_id):
         status="OPEN",
         opened_at=now,
     )
+    if at_registration:
+        from . import entry_fees
+
+        entry_fees.charge_consultation(patient, episode, user, now)
     return TriageEncounter.objects.create(
         organization_id=patient.organization_id,
         patient=patient,
@@ -876,7 +983,7 @@ def resolve_identity(user, patient, data):
     patient.identity_confirmed_at = timezone.now()
     _apply_details(patient, data)
     patient.save()
-    _apply_patient_addresses(patient, data, require_residential=True)
+    _save_address_list(patient)
     _apply_next_of_kin(patient, data)
     identity_service.sync_identifiers(patient)
     for kind, value in claimed.items():
@@ -926,7 +1033,7 @@ def update_registration(user, patient, data):
     if allergy_status in ("NONE", "ACTIVE_ALLERGIES"):
         patient.allergy_status = allergy_status
     patient.save()
-    _apply_patient_addresses(patient, data, require_residential=True)
+    _save_address_list(patient)
     identity_service.sync_identifiers(patient)
     for kind, value in claimed.items():
         identity_service.record_identifier(patient, kind, value)
@@ -1062,7 +1169,6 @@ def _record_vitals(
     )
 
 
-@transaction.atomic
 @transaction.atomic
 def sign_triage(triage_encounter, user, payload):
     from apps.accounts.practitioner_profile import require_current_licence

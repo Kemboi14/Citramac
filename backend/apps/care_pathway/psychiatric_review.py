@@ -92,6 +92,26 @@ def request(triage_encounter, user, reasons, priority, source, assignee=None):
     return task
 
 
+@transaction.atomic
+def adopt(task, user, reasons, priority):
+    """Meeting 2026-12-18: when the withdrawal review is due it is the one
+    psychiatric review raised for the triage. An open Section N "Psychiatric
+    review" already registered for it becomes that review — same task, same
+    assignee and history — and now needs the coded outcome. Audited."""
+    task.refresh_from_db(from_queryset=type(task).objects.select_for_update())
+    if task.status not in CareTask.OPEN_STATUSES:
+        return None
+    previous = {"focus": task.focus_type, "label": task.action_label}
+    task.focus_type = FOCUS
+    task.action_code = FOCUS.lower()
+    task.action_label = label(reasons)
+    if priority in URGENT_PRIORITIES:
+        task.priority = "urgent"
+    task.save(update_fields=["focus_type", "action_code", "action_label", "priority", "updated_at"])
+    _audit(task, "ADOPTED", {"from": previous, "reasons": reasons, "priority": task.priority})
+    return task
+
+
 def start(triage_encounter):
     """The psychiatry review was opened: an open review is now in progress."""
     task = for_triage(triage_encounter)

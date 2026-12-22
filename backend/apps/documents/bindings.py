@@ -604,17 +604,26 @@ def _plan_review(ctx):
 def _safety_plan(ctx):
     from apps.care_pathway.models import SafetyPlan
 
-    plan = SafetyPlan.objects.filter(patient=ctx.patient).order_by("-version").first()
+    # The signed plan only: a draft is not yet what was agreed with the client.
+    plan = (
+        SafetyPlan.objects.filter(patient=ctx.patient, signed_at__isnull=False)
+        .order_by("-version")
+        .first()
+    )
     if not plan:
         return None
+    # The client-held wording of meeting 2026-12-18 (Stanley–Brown steps), as on
+    # screen (frontend record/plan/safetyLabels.ts).
     labels = [
-        ("warning_signs", "Warning signs"),
-        ("coping", "Things I can do"),
-        ("places_people_distract", "People and places that distract"),
-        ("people_to_ask", "People I can ask for help"),
-        ("professionals", "Professionals / services"),
-        ("safer_surroundings", "Making surroundings safer"),
-        ("reasons_for_living", "Reasons for living"),
+        ("warning_signs", "Step 1 — My warning signs"),
+        ("coping", "Step 2 — Things I can do on my own to calm down or feel better"),
+        ("self_talk", "Helpful things I can say to myself"),
+        ("places_people_distract", "Step 3 — People and places that help take my mind off things"),
+        ("people_to_ask", "Step 4 — People I can ask for help"),
+        ("professionals", "Step 5 — Professionals and crisis lines I can call"),
+        ("safer_surroundings", "Step 6 — Making my surroundings safer"),
+        ("reasons_for_living", "My reasons for living"),
+        ("keepsake", "What I keep with this plan"),
     ]
     items = [f"{label}: {getattr(plan, field)}" for field, label in labels if getattr(plan, field)]
     return _v(items, CLIENT_REPORT, plan.updated_at, f"care_pathway.SafetyPlan v{plan.version}")

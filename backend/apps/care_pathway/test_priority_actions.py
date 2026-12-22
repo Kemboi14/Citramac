@@ -19,6 +19,8 @@ SAFETY = {
     "safety_location": "QUIET_ROOM",
     "safety_observer": "L. Wambui",
     "safety_observer_role": "staff",
+    # Picked from the staff list (meeting 2026-12-18): the person's user id.
+    "safety_observer_staff": "6f1b8f0e-2d1c-4b7a-9f3e-1a2b3c4d5e6f",
 }
 SIGN_OFF = {"m_discussed": "yes", "m_consent": "yes"}
 

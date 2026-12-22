@@ -74,8 +74,10 @@ def _slug(display):
     return CUSTOM_PREFIX + (re.sub(r"[^A-Z0-9]+", "_", display.upper()).strip("_")[:40] or "X")
 
 
-def clean_waiting_areas(rows):
-    """Validated [{"code", "display", "active"}] from the Org Admin's list."""
+def clean_waiting_areas(rows, previous=None):
+    """Validated [{"code", "display", "active"}] from the Org Admin's list. A
+    custom area saved before and left out of the list is kept, hidden: records
+    that name it keep the facility's wording (an area is hidden, never deleted)."""
     if not isinstance(rows, list):
         raise ValidationError({"waiting_areas": "Send a list of areas."})
     if len(rows) > MAX_AREAS:
@@ -98,6 +100,11 @@ def clean_waiting_areas(rows):
             raise ValidationError({"waiting_areas": f"“{display}” is listed twice."})
         seen.add(code)
         out.append({"code": code, "display": display, "active": bool(row.get("active", True))})
+    for kept in previous or []:
+        code = kept.get("code")
+        if code and code.startswith(CUSTOM_PREFIX) and code not in seen:
+            seen.add(code)
+            out.append({"code": code, "display": kept.get("display") or code, "active": False})
     if out and not any(a["active"] for a in out) and not (standard - seen):
         raise ValidationError({"waiting_areas": "Keep at least one waiting area in use."})
     return out

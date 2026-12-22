@@ -176,7 +176,11 @@ def build_patient_resource(patient):
         address = []
         for patient_address in current_addresses:
             if patient_address.format == "LOCAL" and patient_address.purpose == "POSTAL":
-                lines = [patient_address.po_box_number]
+                # `line` is "P.O. Box N" (2026-12-21), however the number was typed.
+                box = patient_address.po_box_number
+                lines = [
+                    box if box.upper().replace(".", "").startswith("PO BOX") else f"P.O. Box {box}"
+                ]
             else:
                 lines = [
                     patient_address.street_number,
@@ -227,12 +231,13 @@ def build_patient_resource(patient):
         (
             patient.address_line_2,
             patient.address_city,
-            patient.county,
             patient.address_region,
             patient.address_postal_code,
             patient.address_country,
         )
     ):
+        # An older record's flat parts. Address and county alone keep their
+        # original mapping (text and district), below.
         address_lines = [line for line in (patient.address, patient.address_line_2) if line]
         address = [
             Address(

@@ -20,10 +20,12 @@ export function TriageWorklistHeadCells() {
 }
 
 /** One triage queue row: who, where, why it's due (arrival wait or re-check,
- * with the priority from the last triage), when, and Open. Overdue rows are
+ * with the priority from the last triage), when, and Start or Open. Overdue rows are
  * highlighted. */
 export function TriageWorklistRow({ row, onOpen }: { row: WorklistRow; onOpen: () => void }) {
   const recheck = row.status === "RECHECK_DUE";
+  // Meeting 2026-12-18: a triage nobody has begun reads "Start".
+  const action = row.status === "AWAITING" ? "Start" : "Open";
   const cell = `${TD} leading-[1.45] ${row.is_overdue ? "bg-priority-red-tint" : ""}`;
   return (
     <tr>
@@ -60,10 +62,10 @@ export function TriageWorklistRow({ row, onOpen }: { row: WorklistRow; onOpen: (
         <button
           type="button"
           className={`${BTN_GHOST} ${BTN_SM}`}
-          aria-label={`Open ${recheck ? "re-check" : "triage"} for ${row.name || "client"}`}
+          aria-label={`${action} ${recheck ? "re-check" : "triage"} for ${row.name || "client"}`}
           onClick={onOpen}
         >
-          Open
+          {action}
         </button>
       </td>
     </tr>

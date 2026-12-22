@@ -220,11 +220,22 @@ def task_link(task):
     return f"/clinical/clients/{patient}/snapshot"
 
 
+# Tasks raised by the triage signature that the care plan may complete: they
+# need no coded outcome (meeting 2026-12-18). Every other focus type (the
+# psychiatric reviews, legal, allergy review…) is completed only on its own
+# screen, with its outcome.
+PLAN_COMPLETABLE_FOCUS = frozenset({"", "URGENT_MEDICAL_REVIEW", "EXTERNAL_REFERRAL"})
+
+
 def _complete(tasks, user):
     now = timezone.now()
     done = 0
     for task in tasks:
-        if task.focus_type or task.completed_at or task.status == "COMPLETED":
+        if (
+            task.focus_type not in PLAN_COMPLETABLE_FOCUS
+            or task.completed_at
+            or task.status not in CareTask.OPEN_STATUSES
+        ):
             continue
         task.status = "COMPLETED"
         task.completed_at = now
@@ -236,7 +247,7 @@ def _complete(tasks, user):
 
 def _start(tasks):
     for task in tasks:
-        if not task.focus_type and task.status == "INITIATED":
+        if task.focus_type in PLAN_COMPLETABLE_FOCUS and task.status == "INITIATED":
             task.status = "PENDING"
             task.save(update_fields=["status", "updated_at"])
 
@@ -290,6 +301,9 @@ def work_recorded(activity, user, completes):
 def safety_plan_signed(patient, user):
     """Signing the client's safety plan is the work a Safety Plan task asks for."""
     tasks = episode_scope.in_current_episode(
-        CareTask.objects.filter(patient=patient, action_code="safety_plan"), patient
-    ).exclude(status="COMPLETED")
+        CareTask.objects.filter(
+            patient=patient, action_code="safety_plan", status__in=CareTask.OPEN_STATUSES
+        ),
+        patient,
+    )
     return _complete(list(tasks), user)

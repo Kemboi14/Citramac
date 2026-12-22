@@ -3583,3 +3583,79 @@ On the owner's confirmation of 2026-12-21:
 
 The address and POA fields are additive; existing patient and contact records are not rewritten.
 Reversibility is cheap for these additive fields. Signed clinical records are unchanged.
+
+### 2026-12-22 — gaps closed against the two 2026-12-21 entries
+
+The meeting entry and the address / POA entry were checked against the code. Fixed:
+
+1. **Addresses.**
+   - The shared address service (`client_registry/addressing.sync_legacy_address`) also fills the
+     meeting-2026-12-18 parts (P.O. Box, town, street, city…), and `Patient.address` is the
+     composed one-line text again, in the registration screen's Kenyan form
+     ("P.O. Box 123-00100, Nairobi, Nairobi County"). Registration therefore opens a client's structured address
+     for editing, rather than empty or stale parts.
+   - A registration payload with an `addresses` list does not also apply the flat parts.
+   - Flat parts sent back unchanged leave the structured address alone. A different flat address
+     is the client's new one: the structured rows stop being current and stay as history, so
+     the screens, documents and FHIR no longer show an address the clerk has just changed.
+   - Merge: the identified record's current address wins. The temporary record's current address
+     for the same purpose stays on the stub, so the one-current-per-purpose rule holds. A moved
+     address re-syncs the flat fields, and `unmerge` restores them exactly.
+   - FHIR: a legacy record with only an address and a county keeps its original mapping
+     (`text`, `district`). A structured Kenyan postal `line` reads "P.O. Box N" however the
+     number was typed.
+2. **POA.**
+   - Verifying requires the next of kin to hold POA.
+   - A malformed attachment id is a 400, not a 500.
+   - A new phone number for the same attorney keeps the verification. A different person, or POA
+     no longer held, must be verified again.
+3. **Next of kin "Other"** must say what the relationship is (screen and server).
+4. **Triage v5.**
+   - A staff observer is picked from the staff list; a typed name is not enough.
+   - Belongings "None" cannot be ticked together with items.
+   - The worklist and dashboard rows read "Start" for a triage nobody has begun.
+5. **Care plan.**
+   - Completing an action completes the urgent medical review and referral tasks the signature
+     linked to it (`triage_care_plan.PLAN_COMPLETABLE_FOCUS`). Coded-outcome tasks (the
+     psychiatric reviews, legal, allergy review) are still never completed by the plan.
+   - A cancelled task is never marked completed, signing a safety plan included.
+6. **Safety plan.**
+   - A failed save no longer blocks every later save and signing. Its fields are kept, go with
+     the next save, and are retried before signing.
+   - The printed plan uses the Stanley–Brown headings, includes self-talk and keepsake, and is
+     the signed plan only.
+7. **Fees.** A returning client brought in from Registration search is charged "Consultation"
+   like a first registration (once per facility day). A clinician's re-triage is not.
+8. **Facility settings.**
+   - The audit entry records the waiting areas and default category before and after.
+   - A saved custom area left out of the list is hidden, not deleted, so records keep its name.
+9. **Spell check.** Names and identifiers have spell check and autocorrect off: registration,
+   triage informant and observer, and staff invitations and edits. Free-text registration boxes
+   (allergy details, found location, address of the person who brought the client, guardian
+   status) are spell-checked.
+
+**Decided on the owner's instruction "fix all" (2026-12-22):**
+10. **Registration writes structured addresses.**
+    - The screen sends the `addresses` list: a residential address (Kenya: town and county,
+      street optional; international: street, city, country picked from the server's ISO
+      3166-1 codes, region / postal code where that country needs them). An optional postal
+      address (Kenya: P.O. Box, five-digit postal code, town, county) can be added beside it.
+    - "No fixed abode" is an empty list, with that text kept as `Patient.address`.
+    - An older record's flat parts are shown as drafts and converted only when the clerk
+      changes them, so an unrelated edit never fails on an old address.
+    - Country names come from the browser (CLDR) for the server's codes. No name-to-code table
+      is kept in code.
+    - When editing a client whose next of kin holds POA, the clerk uploads the instrument and it
+      is verified in one step. The screen shows who verified it, when, and the document, and
+      the verification can be removed.
+11. **One residential-address rule** everywhere (`validate_address_list`): a postal address
+    needs a residential one beside it, and an empty list means no fixed address. Registration
+    asks an identified client for a residential address or "No fixed abode".
+12. **One psychiatric review.** The latest entry wins (2026-12-21 over 2026-11-16). When the
+    withdrawal review is due and Section N already registered a psychiatric review for the
+    triage, signing turns that task into the withdrawal review (`psychiatric_review.adopt`):
+    the same task, assignee and history, now needing the coded outcome, with an audit entry.
+    No second review is raised or asked to be assigned.
+
+Reversibility: cheap. There are no migrations and no signed record is rewritten. A structured
+address made non-current by a flat edit is kept.

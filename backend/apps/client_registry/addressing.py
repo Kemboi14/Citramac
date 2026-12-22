@@ -92,6 +92,9 @@ LEGACY_ADDRESS_FIELDS = (
 def address_configuration():
     return {
         "counties": list(KENYA_COUNTIES),
+        # The assigned ISO 3166-1 alpha-2 codes validate_address accepts; the
+        # screen names them with the browser's own country names.
+        "countries": sorted(_ISO_ALPHA2_CODES),
         "country_rules": COUNTRY_ADDRESS_RULES,
         "kenya_country": {"code": "KE", "name": "Kenya"},
     }
@@ -179,7 +182,9 @@ def validate_address_list(raw_addresses, *, require_residential=False):
             raise ValidationError({"addresses": "Only one current address per purpose is allowed."})
         seen.add(address["purpose"])
         validated.append(address)
-    if require_residential and PatientAddress.PURPOSE_RESIDENTIAL not in seen:
+    # One rule for every entry point (2026-12-22): a postal address needs a
+    # residential one beside it; an empty list means no fixed address.
+    if require_residential and validated and PatientAddress.PURPOSE_RESIDENTIAL not in seen:
         raise ValidationError({"addresses": "A residential address is required."})
     return validated
 
@@ -196,11 +201,19 @@ def _format_address_line(address):
 
 def _format_address(address):
     line = _format_address_line(address)
-    if (
-        address.format == PatientAddress.FORMAT_LOCAL
-        and address.purpose == PatientAddress.PURPOSE_POSTAL
-    ):
-        parts = [line, address.postal_code, address.city, address.county, address.country_name]
+    if address.format == PatientAddress.FORMAT_LOCAL:
+        # The Kenyan one-line form the registration screen composes (meeting
+        # 2026-12-18): "P.O. Box 123-00100, Nairobi, Nairobi County".
+        county = f"{address.county} County" if address.county else ""
+        if address.purpose == PatientAddress.PURPOSE_POSTAL:
+            box = line
+            if box and not box.upper().replace(".", "").startswith("PO BOX"):
+                box = f"P.O. Box {box}"
+            if box and address.postal_code:
+                box = f"{box}-{address.postal_code}"
+            parts = [box, address.city, county]
+        else:
+            parts = [line, address.unit, address.building_name, address.city, county]
     else:
         parts = [
             line,
@@ -257,13 +270,46 @@ def legacy_address_text(patient):
     return _format_address(address) if address else _clean(patient.address)
 
 
-def _sync_legacy_address(patient):
+# The meeting-2026-12-18 parts on Patient that registration reads back when a
+# client is edited. They are filled from the current structured address too,
+# so the form opens with that address rather than empty or stale parts.
+REGISTRATION_ADDRESS_PARTS = (
+    "po_box",
+    "postal_code",
+    "town",
+    "street",
+    "unit",
+    "city",
+    "state_province",
+    "country",
+)
+
+
+def sync_legacy_address(patient):
+    """Write every flat address field on Patient from its current structured
+    address. The only writer of those fields once a structured address exists
+    (2026-12-21): `Patient.address` is the composed one-line text."""
     address = address_for_display(patient)
     if address is None:
-        values = {field: "" for field in LEGACY_ADDRESS_FIELDS}
+        values = {field: "" for field in (*LEGACY_ADDRESS_FIELDS, *REGISTRATION_ADDRESS_PARTS)}
     else:
+        local = address.format == PatientAddress.FORMAT_LOCAL
+        street = " ".join(p for p in (address.street_number, address.street_name) if p)
+        # The registration parts carry a Kenyan P.O. Box beside the town: from
+        # the current postal address when there is one.
+        box = (
+            address
+            if address.purpose == PatientAddress.PURPOSE_POSTAL
+            else patient.addresses.filter(
+                is_current=True,
+                purpose=PatientAddress.PURPOSE_POSTAL,
+                format=PatientAddress.FORMAT_LOCAL,
+            ).first()
+        )
+        if not local or (box and box.format != PatientAddress.FORMAT_LOCAL):
+            box = None
         values = {
-            "address": _format_address_line(address),
+            "address": _format_address(address),
             "address_line_2": address.unit or address.building_name,
             "address_city": address.city,
             "county": address.county,
@@ -271,6 +317,14 @@ def _sync_legacy_address(patient):
             "address_postal_code": address.postal_code,
             "address_country": address.country_name,
             "address_format": address.format,
+            "po_box": box.po_box_number if box else "",
+            "postal_code": box.postal_code if box else address.postal_code,
+            "town": address.city if local else "",
+            "street": "" if local else street,
+            "unit": "" if local else address.unit,
+            "city": "" if local else address.city,
+            "state_province": "" if local else address.region,
+            "country": "" if local else address.country_name,
         }
     for field, value in values.items():
         setattr(patient, field, value)
@@ -328,4 +382,4 @@ def apply_patient_addresses(patient, data, *, require_residential=False):
             old.save(update_fields=("is_current", "updated_at"))
             changed = True
     if changed:
-        _sync_legacy_address(patient)
+        sync_legacy_address(patient)

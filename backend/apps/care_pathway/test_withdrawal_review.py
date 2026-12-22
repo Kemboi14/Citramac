@@ -278,3 +278,46 @@ class IntakeWithdrawalReviewTests(IntakeTestCase):
             )
             self.assertEqual(reviews.count(), 1)
             self.assertEqual(reviews.get().priority, "urgent")  # the triage was ORANGE
+
+
+class OneWithdrawalReviewTests(FindingStoreApiTests):
+    """Meeting 2026-12-18: when the withdrawal review is due it is the one
+    psychiatric review raised — a Section N review becomes it."""
+
+    def test_a_section_n_review_becomes_the_withdrawal_review(self):
+        self.make_clinical(role_name="Doctor")
+        registered = self.client.post(
+            reverse("care-triage-tasks", args=[self.te_id]),
+            {
+                "schema": "v5",
+                "tasks": [{"action": "psychiatric_review", "assignee": str(self.nurse.pk)}],
+            },
+            format="json",
+            **self.auth,
+        )
+        self.assertEqual(registered.status_code, 201, registered.data)
+        answers = {**BASE, **OPIOID_WD, **SAFETY}
+        evaluated = self.client.post(
+            reverse("care-triage-evaluate", args=[self.te_id]),
+            {"answers": answers},
+            format="json",
+            **self.auth,
+        )
+        foci = [t["focus"] for t in evaluated.data["signing_tasks"]]
+        self.assertNotIn(psychiatric_review.FOCUS, foci)
+        signed = self.sign_v5(answers)
+        self.assertEqual(signed.status_code, 201, signed.data)
+        with platform_admin_context():
+            reviews = CareTask.objects.filter(
+                triage_encounter_id=self.te_id,
+                focus_type__in=(psychiatric_review.FOCUS, "TRIAGE_PSYCHIATRIC_REVIEW"),
+            )
+            self.assertEqual(reviews.count(), 1)
+            review = reviews.get()
+            self.assertEqual(review.focus_type, psychiatric_review.FOCUS)
+            self.assertEqual(review.assignee_id, self.nurse.pk)
+            self.assertTrue(
+                AuditLogEntry.objects.filter(
+                    object_id=str(review.pk), field_diff__event="ADOPTED"
+                ).exists()
+            )

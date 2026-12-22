@@ -204,6 +204,8 @@ V5_SAFETY = {
     "safety_location": "QUIET_ROOM",
     "safety_observer": "L. Wambui",
     "safety_observer_role": "staff",
+    # Picked from the staff list (meeting 2026-12-18): the person's user id.
+    "safety_observer_staff": "6f1b8f0e-2d1c-4b7a-9f3e-1a2b3c4d5e6f",
     # Meeting 2026-12-18: confirmed with the client before signing.
     "m_discussed": "yes",
     "m_consent": "yes",
@@ -765,13 +767,34 @@ class RegistrationEditTests(CarePathwayApiTestCase):
         self.assertEqual(second.data["addresses"][0]["city"], "Mombasa")
         with platform_admin_context():
             patient = Patient.objects.get(pk=patient_id)
-            self.assertEqual(patient.address, "Moi Avenue")
+            # The composed one-line text (meeting 2026-12-18), kept by the address service.
+            self.assertEqual(patient.address, "Moi Avenue, Mombasa, Mombasa County")
             self.assertEqual(patient.address_city, "Mombasa")
             self.assertEqual(patient.addresses.count(), 2)
             self.assertEqual(patient.addresses.filter(is_current=True).count(), 1)
 
     def test_poa_verification_requires_client_attachment_and_is_audited(self):
-        patient_id = self.register().data["patient_id"]
+        not_poa = self.register().data["patient_id"]
+        refused = self.client.post(
+            reverse("care-patient-power-of-attorney", args=[not_poa]),
+            {"verified": True, "attachment_id": str(uuid.uuid4())},
+            format="json",
+            **self.auth,
+        )
+        self.assertEqual(refused.status_code, 400)
+        self.assertIn("next_of_kin", refused.data)
+        patient_id = self.register(
+            full_name="Wanjiru Njeri Otieno",
+            date_of_birth="1985-07-02",
+            next_of_kin_is_power_of_attorney=True,
+        ).data["patient_id"]
+        bad_id = self.client.post(
+            reverse("care-patient-power-of-attorney", args=[patient_id]),
+            {"verified": True, "attachment_id": "not-a-uuid"},
+            format="json",
+            **self.auth,
+        )
+        self.assertEqual(bad_id.status_code, 400)
         missing = self.client.post(
             reverse("care-patient-power-of-attorney", args=[patient_id]),
             {"verified": True, "attachment_id": str(uuid.uuid4())},

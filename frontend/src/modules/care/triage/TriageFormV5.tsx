@@ -237,10 +237,13 @@ function Txt({
   grow,
   type,
   disabled,
+  name,
 }: {
   k: string;
   label: string;
   placeholder?: string;
+  /** A person's name or an identifier: no spell check or autocorrect. */
+  name?: boolean;
   rows?: number;
   /** The box grows with its text so the whole entry stays readable. */
   grow?: boolean;
@@ -269,6 +272,9 @@ function Txt({
           {...common}
           type={type ?? "text"}
           className={INPUT}
+          // Free text is spell-checked and autocorrected; names are not.
+          spellCheck={!name}
+          autoCorrect={name ? "off" : "on"}
           onChange={(e) => setAnswer(k, e.target.value)}
         />
       )}
@@ -1116,6 +1122,7 @@ export function TriageFormV5({
                       {a("b_informant") && a("b_informant") !== "client" && (
                         <Txt
                           k="b_third_party"
+                          name
                           label="Name / relationship"
                           placeholder="e.g. Sister — Jane"
                         />
@@ -1313,6 +1320,8 @@ export function TriageFormV5({
                                             aria-label="Other substance — name"
                                             placeholder="Other — name"
                                             className={`${INPUT} min-w-[120px]`}
+                                            spellCheck
+                                            autoCorrect="on"
                                             value={a("g_other_name")}
                                             onChange={(e) => set("g_other_name", e.target.value)}
                                           />
@@ -1655,7 +1664,7 @@ export function TriageFormV5({
                               label="Named observer"
                             />
                           ) : (
-                            <Txt k="safety_observer" label="Named observer" />
+                            <Txt k="safety_observer" name label="Named observer" />
                           )}
                           {(a("safety_observer_role") === "family" ||
                             a("safety_observer_role") === "other") && (

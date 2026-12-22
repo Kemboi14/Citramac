@@ -457,12 +457,24 @@ def _existing(te, focus):
 
     if focus == psychiatric_review.FOCUS:
         # One review per triage encounter, in any status (psychiatric_review.request).
-        return psychiatric_review.for_triage(te)
+        # An open Section N psychiatric review becomes it on signing
+        # (_adoptable_review), so it is not raised or assigned again.
+        return psychiatric_review.for_triage(te) or _adoptable_review(te)
     if focus == triage_psychiatric_review.FOCUS:
         return triage_psychiatric_review.for_triage(te)
     return CareTask.objects.filter(
         triage_encounter=te, focus_type=focus, status__in=("INITIATED", "PENDING")
     ).first()
+
+
+def _adoptable_review(te):
+    """The open Section N "Psychiatric review" for this triage, which becomes
+    the withdrawal review when that is due (meeting 2026-12-18: the withdrawal
+    review is the one psychiatric review raised)."""
+    from . import triage_psychiatric_review
+
+    task = triage_psychiatric_review.for_triage(te)
+    return task if task and task.status in CareTask.OPEN_STATUSES else None
 
 
 def _signing_assignees(te, plan, chosen):
@@ -493,7 +505,8 @@ def _link_signing_tasks(te, user):
     tasks): tasks raised by the signature itself — urgent medical review,
     psychiatric reviews, referral — join the episode's care plan like the
     Section N tasks do (triage_care_plan.link_registered_tasks). Tasks with a
-    coded outcome are never completed by the care plan (_complete skips them)."""
+    coded outcome are never completed by the care plan
+    (triage_care_plan.PLAN_COMPLETABLE_FOCUS)."""
     from . import triage_care_plan
 
     tasks = te.tasks.filter(
@@ -525,7 +538,13 @@ def _create_tasks(te, user, plan, assignees, final):
             continue
         if focus == psychiatric_review.FOCUS:
             if person is None:
-                continue  # already raised for this triage encounter
+                # Already raised for this triage encounter, or the Section N
+                # review registered for it becomes the withdrawal review.
+                if psychiatric_review.for_triage(te) is None:
+                    section_n = _adoptable_review(te)
+                    if section_n is not None:
+                        psychiatric_review.adopt(section_n, user, spec["reasons"], final)
+                continue
             task = psychiatric_review.request(te, user, spec["reasons"], final, "triage", person)
             task_notify.tasks_assigned(te, [task], user, assignee_id=person["id"])
             continue
