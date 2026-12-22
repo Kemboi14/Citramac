@@ -16,7 +16,8 @@ fhir.resources==8.3.0
 django-structlog==10.1.0
 sentry-sdk==2.36.0
 django-prometheus==2.5.0
-Pillow==13.0.0
+# CVE-2026-137940: upstream fix from PR #10641, pinned until a fixed release is published.
+Pillow @ https://github.com/python-pillow/Pillow/archive/f1d7ae17507a9131ee5f7599dd045a6ef4d40e08.tar.gz
 # Server-made PDFs of every printable document (apps/documents/printing.py).
 # Needs Pango + fonts in the image (backend/Dockerfile).
 weasyprint==70.0
