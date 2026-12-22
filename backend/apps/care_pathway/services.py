@@ -294,7 +294,8 @@ def _apply_details(patient, data, clear=False):
     if data.get("sex"):
         patient.gender = _coded(data, "sex", Patient.GENDER_CHOICES)
     take("contact_phone", "phone")
-    _apply_address(patient, data, clear)
+    if "addresses" not in data:
+        _apply_address(patient, data, clear)
     take("id_document_type")
     take("id_document_number")
     take("preferred_language")
@@ -337,6 +338,15 @@ def _apply_details(patient, data, clear=False):
             patient.national_id = data["id_document_number"]
         elif data.get("id_document_type") == "PASSPORT":
             patient.passport_number = data["id_document_number"]
+
+
+def _apply_patient_addresses(patient, data, *, require_residential=False):
+    from apps.client_registry.addressing import apply_patient_addresses
+
+    try:
+        apply_patient_addresses(patient, data, require_residential=require_residential)
+    except DjangoValidationError as exc:
+        raise ValidationError(exc.message_dict) from exc
 
 
 ADDRESS_PARTS = {
@@ -669,6 +679,11 @@ def register_arrival(user, data):
     if allergy_status in ("NONE", "ACTIVE_ALLERGIES"):
         patient.allergy_status = allergy_status
     patient.save()
+    _apply_patient_addresses(
+        patient,
+        data,
+        require_residential=identity == Patient.IDENTITY_IDENTIFIED,
+    )
     identity_service.sync_identifiers(patient)
     for kind, value in claimed.items():
         identity_service.record_identifier(patient, kind, value)
@@ -861,6 +876,7 @@ def resolve_identity(user, patient, data):
     patient.identity_confirmed_at = timezone.now()
     _apply_details(patient, data)
     patient.save()
+    _apply_patient_addresses(patient, data, require_residential=True)
     _apply_next_of_kin(patient, data)
     identity_service.sync_identifiers(patient)
     for kind, value in claimed.items():
@@ -910,6 +926,7 @@ def update_registration(user, patient, data):
     if allergy_status in ("NONE", "ACTIVE_ALLERGIES"):
         patient.allergy_status = allergy_status
     patient.save()
+    _apply_patient_addresses(patient, data, require_residential=True)
     identity_service.sync_identifiers(patient)
     for kind, value in claimed.items():
         identity_service.record_identifier(patient, kind, value)

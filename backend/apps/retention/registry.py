@@ -29,6 +29,7 @@ PATIENT_PATHS = {
     "client_registry.ConsentRecord": "patient",
     "client_registry.ErasureRequest": "patient",
     "client_registry.PatientIdentifier": "patient",
+    "client_registry.PatientAddress": "patient",
     "client_registry.PatientMerge": "surviving",
     "client_registry.PatientMergeReversal": "merge__surviving",
     "client_registry.PatientBranchLink": "patient",
@@ -249,6 +250,7 @@ GENERAL_CLINICAL_MODELS = {
 # the last clinical contact, not from registration or a phone-number edit.
 ADMINISTRATIVE_MODELS = {
     "client_registry.Patient",
+    "client_registry.PatientAddress",
     "client_registry.EmergencyContact",
     "client_registry.InsuranceCoverage",
     "client_registry.Appointment",
