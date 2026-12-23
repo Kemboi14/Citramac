@@ -153,9 +153,13 @@ def active_roles(user):
 def has_permission(user, codename):
     """Whether a role the user holds at the working branch carries this
     permission (apps.accounts.catalogue). Super Admin is platform staff and holds
-    no organisation permission."""
+    no organisation permission. A folded codename means its replacement
+    (catalogue.FOLDED_PERMISSIONS)."""
+    from .catalogue import current_codename
+
     if not (user and user.is_authenticated) or user.is_superuser:
         return False
+    codename = current_codename(codename)
     # Read regardless of the ambient tenant context: the query is already
     # confined to this user's own roles, and outside a request (Celery, a
     # management command) RLS would otherwise hide the organisation's roles.
@@ -209,13 +213,15 @@ def roles_named(organization_id, names):
 
 def users_with_permission(codenames, organization_id):
     """Active staff of an organisation holding any of these permissions (any
-    branch) — for pickers such as the senior-review list."""
+    branch) — for pickers such as the senior-review list. A folded codename
+    means its replacement (catalogue.FOLDED_PERMISSIONS)."""
+    from .catalogue import current_codename
     from .models import User
 
     return User.objects.filter(
         organization_id=organization_id,
         is_active=True,
-        roles__permissions__codename__in=list(codenames),
+        roles__permissions__codename__in=[current_codename(c) for c in codenames],
     ).distinct()
 
 

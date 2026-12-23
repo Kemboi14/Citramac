@@ -485,6 +485,160 @@ class ShaClaimTests(ShaFixture):
             line = InsuranceClaim.objects.get(pk=claim["id"]).lines.get()
         self.assertEqual(line.sha_line_guid, "line-2")
 
+    def claim_row(self, claim):
+        with platform_admin_context():
+            return InsuranceClaim.objects.get(pk=claim["id"])
+
+    def line_guid(self, claim):
+        with platform_admin_context():
+            return InsuranceClaim.objects.get(pk=claim["id"]).lines.get().sha_line_guid
+
+    def attachment_id(self, claim):
+        with platform_admin_context():
+            claim = InsuranceClaim.objects.get(pk=claim["id"])
+            return claim.attachments.get(category="DISCHARGE_SUMMARY").sha_attachment_id
+
+    def test_a_line_is_marked_before_it_is_sent_so_a_stopped_worker_never_resends_it(self):
+        from . import sha_claims
+
+        with FakeHie() as hie:
+            claim = self.ready_claim(hie)
+            # The worker stops while the line's POST is in flight.
+            hie.on("POST", "/claims/lines", RuntimeError("worker stopped"))
+            with platform_admin_context(), self.assertRaises(RuntimeError):
+                sha_claims.sync_claim(self.claim_row(claim), self.finance)
+            self.assertEqual(self.line_guid(claim), "unconfirmed")
+            hie.on(
+                "POST",
+                "/claims/preview",
+                {
+                    "invoices": [
+                        {
+                            "lines": [
+                                {
+                                    "id": "sha-line-3",
+                                    "intervention_code": REHAB,
+                                    "unit_price": "67200.00",
+                                    "quantity": "1",
+                                }
+                            ]
+                        }
+                    ]
+                },
+            )
+            hie.on("POST", "/claims/lines", {"id": "line-2"})
+            hie.on("POST", "/claims/diagnoses", {})
+            synced = self.post("billing-claim-sha", [claim["id"], "sync"])
+        self.assertEqual(synced.status_code, 200, synced.data)
+        self.assertEqual(len(hie.call("POST", "/claims/lines")), 1)
+        self.assertEqual(self.line_guid(claim), "sha-line-3")
+
+    def test_a_line_is_cleared_only_when_sha_certainly_does_not_hold_it(self):
+        with FakeHie() as hie:
+            claim = self.ready_claim(hie)
+            hie.on("POST", "/claims/lines", {"message": "unit_price invalid"}, status=400)
+            refused = self.post("billing-claim-sha", [claim["id"], "sync"])
+            self.assertEqual(refused.status_code, 400)
+            self.assertEqual(self.line_guid(claim), "")
+            hie.on("POST", "/claims/lines", requests.ConnectTimeout("never connected"))
+            never = self.post("billing-claim-sha", [claim["id"], "sync"])
+            self.assertEqual(never.status_code, 400)
+            self.assertEqual(self.line_guid(claim), "")
+            hie.on("POST", "/claims/lines", {"message": "boom"}, status=500)
+            failed = self.post("billing-claim-sha", [claim["id"], "sync"])
+        self.assertEqual(failed.status_code, 400)
+        self.assertIn("checks SHA's claim first", failed.data["error"]["message"])
+        self.assertEqual(self.line_guid(claim), "unconfirmed")
+
+    def test_a_diagnosis_with_no_answer_is_checked_on_shas_claim_not_resent(self):
+        from apps.sysadmin_audit.models import AuditLogEntry
+
+        with FakeHie() as hie:
+            claim = self.ready_claim(hie)
+            hie.on("POST", "/claims/lines", {"id": "line-1"})
+            hie.on("POST", "/claims/diagnoses", requests.ReadTimeout("no answer"))
+            first = self.post("billing-claim-sha", [claim["id"], "sync"])
+            self.assertEqual(first.status_code, 400)
+            self.assertIn("checks SHA's claim first", first.data["error"]["message"])
+            self.assertEqual(self.claim_row(claim).sha_diagnoses, [f"?TEST-DX@{REHAB}"])
+            hie.on(
+                "POST",
+                "/claims/preview",
+                {"claim_diagnoses": [{"diagnosis_code": "test-dx", "intervention_code": REHAB}]},
+            )
+            hie.on("POST", "/claims/diagnoses", {})
+            second = self.post("billing-claim-sha", [claim["id"], "sync"])
+        self.assertEqual(second.status_code, 200, second.data)
+        self.assertEqual(len(hie.call("POST", "/claims/diagnoses")), 1)
+        self.assertEqual(self.claim_row(claim).sha_diagnoses, ["TEST-DX"])
+        with platform_admin_context():
+            self.assertTrue(
+                AuditLogEntry.objects.filter(
+                    action=AuditLogEntry.ACTION_HIE_DISCLOSURE, object_id=str(self.patient.id)
+                ).exists()
+            )
+
+    def test_a_diagnosis_sha_never_received_is_sent_again_after_the_check(self):
+        with FakeHie() as hie:
+            claim = self.ready_claim(hie)
+            hie.on("POST", "/claims/lines", {"id": "line-1"})
+            hie.on("POST", "/claims/diagnoses", requests.ReadTimeout("no answer"))
+            self.post("billing-claim-sha", [claim["id"], "sync"])
+            hie.on("POST", "/claims/preview", {"claim_diagnoses": []})
+            hie.on("POST", "/claims/diagnoses", {})
+            synced = self.post("billing-claim-sha", [claim["id"], "sync"])
+        self.assertEqual(synced.status_code, 200, synced.data)
+        self.assertEqual(len(hie.call("POST", "/claims/diagnoses")), 2)
+        self.assertEqual(self.claim_row(claim).sha_diagnoses, ["TEST-DX"])
+
+    def test_a_document_with_no_answer_is_checked_on_shas_claim_not_resent(self):
+        with FakeHie() as hie:
+            claim = self.ready_claim(hie)
+            self.assertEqual(self.attach_discharge_summary(claim).status_code, 201)
+            hie.on("POST", "/claims/lines", {"id": "line-1"})
+            hie.on("POST", "/claims/diagnoses", {})
+            hie.on("POST", "/claims/attachments", requests.ReadTimeout("no answer"))
+            first = self.post("billing-claim-sha", [claim["id"], "sync"])
+            self.assertEqual(first.status_code, 400)
+            self.assertIn("checks SHA's claim first", first.data["error"]["message"])
+            self.assertEqual(self.attachment_id(claim), "unconfirmed")
+            hie.on(
+                "POST",
+                "/claims/preview",
+                {
+                    "claim_attachments": [
+                        {
+                            "id": "sha-att-7",
+                            "attachment_type": "DISCHARGE_SUMMARY",
+                            "intervention_code": REHAB,
+                        }
+                    ]
+                },
+            )
+            hie.on("POST", "/claims/attachments", {"id": "att-2"})
+            second = self.post("billing-claim-sha", [claim["id"], "sync"])
+        self.assertEqual(second.status_code, 200, second.data)
+        self.assertEqual(len(hie.call("POST", "/claims/attachments")), 1)
+        self.assertEqual(self.attachment_id(claim), "sha-att-7")
+
+    def test_a_document_sha_never_received_is_sent_again_and_a_refused_one_is_cleared(self):
+        with FakeHie() as hie:
+            claim = self.ready_claim(hie)
+            self.attach_discharge_summary(claim)
+            hie.on("POST", "/claims/lines", {"id": "line-1"})
+            hie.on("POST", "/claims/diagnoses", {})
+            hie.on("POST", "/claims/attachments", {"message": "bad file"}, status=400)
+            self.post("billing-claim-sha", [claim["id"], "sync"])
+            self.assertEqual(self.attachment_id(claim), "")
+            hie.on("POST", "/claims/attachments", requests.ReadTimeout("no answer"))
+            self.post("billing-claim-sha", [claim["id"], "sync"])
+            hie.on("POST", "/claims/preview", {"claim_attachments": []})
+            hie.on("POST", "/claims/attachments", {"id": "att-3"})
+            synced = self.post("billing-claim-sha", [claim["id"], "sync"])
+        self.assertEqual(synced.status_code, 200, synced.data)
+        self.assertEqual(len(hie.call("POST", "/claims/attachments")), 3)
+        self.assertEqual(self.attachment_id(claim), "att-3")
+
     def test_a_submission_sha_took_without_answering_is_recorded_as_submitted(self):
         with FakeHie() as hie:
             claim = self.ready_claim(hie)

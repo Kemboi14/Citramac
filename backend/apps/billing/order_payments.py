@@ -286,13 +286,21 @@ def override(user, kind, pk, reason):
 # ── charging at hand-over ──────────────────────────────────────────────────
 
 
+def dispensed_drug_id(record):
+    """The medicine a dispense record handed over: the product chosen for an
+    ingredient-named order (DispenseRecord.dispensed_drug), else the ordered
+    medicine itself. Charged and listed by what was handed over."""
+    return record.dispensed_drug_id or record.prescription_item.drug_id
+
+
 def tariff_line_for(kind, order, known=None):
     """The active tariff line linked to this order's medicine or test, if any.
-    `known` is {("drug" | "lab", id): line}, already read for a whole list."""
+    `known` is {("drug" | "lab", id): line}, already read for a whole list.
+    For a dispense, the medicine handed over (dispensed_drug_id)."""
     from apps.care_pathway.models import BillingService
 
     if kind in ("medication", "dispense"):
-        drug_id = order.drug_id if kind == "medication" else order.prescription_item.drug_id
+        drug_id = order.drug_id if kind == "medication" else dispensed_drug_id(order)
         if known is not None:
             return known.get(("drug", drug_id))
         return BillingService.objects.filter(active=True, drug_id=drug_id).first()
@@ -349,22 +357,28 @@ def charge_dispense(user, prescription_item, records, clearance):
         return charges
     if clearance["basis"] == "PAID":
         return []
-    service = tariff_line_for("medication", prescription_item)
-    if service is None:
-        # Handed over with nothing to charge it to: listed for finance under
-        # "not charged" (not_charged), and the pharmacist sees it on the
-        # dispense (DispenseRecordSerializer.charged). Logged, so a missing
-        # tariff line shows in the logs too (audit 2026-12-19).
-        logger.warning(
-            "Dispense not charged: no tariff line for drug %s (order %s)",
-            prescription_item.drug_id,
-            prescription_item.pk,
+    charges = []
+    for record in records:
+        # Charged at the line for the medicine handed over: a product chosen
+        # for an ingredient-named order, else the ordered medicine.
+        service = tariff_line_for("dispense", record)
+        if service is None:
+            # Handed over with nothing to charge it to: listed for finance under
+            # "not charged" (not_charged), and the pharmacist sees it on the
+            # dispense (DispenseRecordSerializer.charged). Logged, so a missing
+            # tariff line shows in the logs too (audit 2026-12-19).
+            logger.warning(
+                "Dispense not charged: no tariff line for drug %s (order %s)",
+                dispensed_drug_id(record),
+                prescription_item.pk,
+            )
+            continue
+        charges.append(
+            _create_charge(
+                user, patient, service, record.quantity_dispensed, dispense_record=record
+            )
         )
-        return []
-    return [
-        _create_charge(user, patient, service, record.quantity_dispensed, dispense_record=record)
-        for record in records
-    ]
+    return charges
 
 
 def charge_collection(user, lab_order, clearance):
@@ -394,6 +408,7 @@ def not_charged():
         .exclude(prescription_item__charge_item__isnull=False)
         .select_related(
             "prescription_item__drug",
+            "dispensed_drug",
             "prescription_item__prescription__encounter__patient",
             "dispensed_by",
         )
@@ -401,6 +416,8 @@ def not_charged():
     ):
         item = record.prescription_item
         patient = item.prescription.encounter.patient
+        # The medicine handed over: the product, for an ingredient-named order.
+        drug = record.dispensed_drug or item.drug
         rows.append(
             {
                 "kind": "dispense",
@@ -408,8 +425,8 @@ def not_charged():
                 "client_id": str(patient.pk),
                 "client_name": patient.preferred_name or patient.get_full_name(),
                 "client_number": patient.citramac_number,
-                "what": f"{item.drug} × {record.quantity_dispensed}",
-                "search_hint": item.drug.generic_name,
+                "what": f"{drug} × {record.quantity_dispensed}",
+                "search_hint": drug.generic_name,
                 "quantity": record.quantity_dispensed,
                 "linked_service": _linked("dispense", record),
                 "handed_over_at": record.dispensed_at,
@@ -458,7 +475,7 @@ def remember_line(kind, order, service):
     # Each line is saved on its own (not .update()), so the audit signals record
     # every link moved off a line as well as the one set (review 2026-12-03).
     if kind in ("medication", "dispense"):
-        drug_id = order.drug_id if kind == "medication" else order.prescription_item.drug_id
+        drug_id = order.drug_id if kind == "medication" else dispensed_drug_id(order)
         for other in BillingService.objects.filter(drug_id=drug_id).exclude(pk=service.pk):
             other.drug = None
             other.save(update_fields=["drug", "updated_at"])

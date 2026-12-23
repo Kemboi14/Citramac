@@ -450,6 +450,11 @@ class MedicationAdministrationViewSet(AuditedReadMixin, NoHardDeleteMixin, views
         with transaction.atomic():
             # Locked so a double click can't create the same dose time twice.
             item = type(item).objects.select_for_update().get(pk=item.pk)
+            # No dose rows for an order that is stopped, held or ended — the
+            # same check as recording a dose (administer_order).
+            from apps.care_pathway.medication_orders import require_active
+
+            require_active(item, "charted")
             when = serializer.validated_data.get("scheduled_time")
             slots = open_slot_times(item)
             if slots and when not in slots:

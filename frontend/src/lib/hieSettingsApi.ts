@@ -182,7 +182,13 @@ export function getHieTransactionLog(accessToken: string, filters: HieLogFilters
   if (filters.service) params.set("service", filters.service);
   if (filters.status) params.set("status", filters.status);
   if (filters.days) params.set("days", filters.days);
-  const q = (filters.q ?? "").trim().replace(/^HIE log\s+/i, "");
+  // Staff quote a reference as shown to them: "(trace <id>)" or "HIE log <id>".
+  const q = (filters.q ?? "")
+    .trim()
+    .replace(/^\(+|\)+$/g, "")
+    .trim()
+    .replace(/^(?:HIE\s+log|trace)\s+/i, "")
+    .trim();
   if (q) params.set("q", q);
   const query = params.toString();
   return apiRequest<{

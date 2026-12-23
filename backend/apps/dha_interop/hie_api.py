@@ -112,6 +112,10 @@ RETRYABLE_STATUSES = frozenset({408, 429, 500, 502, 503, 504})
 # left out: the biometrics routes use it for one workstation not being live
 # (consent.openapi.json), which says nothing about the HIE as a whole.
 UNREACHABLE_STATUSES = frozenset({502, 504})
+# A repeat of a write is sent only with at least this long left to read its
+# answer (after the connect timeout); with less, it fails as never sent rather
+# than going out with a read timeout too short for the HIE to answer.
+MIN_WRITE_READ_SECONDS = 5.0
 # Backoff before the 2nd, 3rd, … attempt (seconds), plus up to 0.25 s jitter.
 BACKOFF_SECONDS = (0.5, 1.5, 3.0)
 
@@ -444,18 +448,21 @@ def _hint(status, facility_scoped):
 # ── Tokens ──
 
 
-def get_token(creds, *, force=False):
+def get_token(creds, *, force=False, timeout=None):
+    """The service account's bearer token, cached. `timeout` is the (connect,
+    read) pair for the sign-in; a repeat inside call() passes what is left of
+    its retry deadline."""
     if not force:
         token = cache.get(creds.cache_key)
         if token:
             return token
     try:
-        # bandit B113 false positive: timeout=_timeout() below.
+        # bandit B113 false positive: timeout below.
         response = _session().post(  # nosec B113
             f"{creds.base_url}{TOKEN_PATH}",
             data={"client_id": creds.client_id, "client_secret": creds.client_secret},
             headers={"Accept": "application/json"},
-            timeout=_timeout(),
+            timeout=timeout or _timeout(),
         )
     except requests.RequestException as exc:
         raise HieError(
@@ -465,14 +472,20 @@ def get_token(creds, *, force=False):
         ) from exc
     if not response.ok:
         body, message, trace_id, details, error = _error_from(response)
+        status = response.status_code
+        refused = status in (400, 401, 403)
         raise HieError(
-            f"The HIE refused the client credentials: {message}",
-            http_status=response.status_code,
+            (
+                f"The HIE refused the client credentials: {message}"
+                if refused
+                else f"The HIE sign-in failed: {message}"
+            ),
+            http_status=status,
             trace_id=trace_id,
             body=body,
             details=details,
             error=error,
-            hint=STATUS_HINTS.get(401) if response.status_code in (400, 401) else "",
+            hint=STATUS_HINTS.get(401) if status in (400, 401) else STATUS_HINTS.get(status, ""),
             sent=False,
         )
     try:
@@ -612,6 +625,9 @@ def call(
     log of the call with it.
     """
     hide = fingerprinted(transaction_type, path)
+    if organization_id is None and branch is not None:
+        # A facility's call belongs to the facility's organisation.
+        organization_id = getattr(branch, "organization_id", None)
     log = _new_log(
         organization_id=organization_id,
         branch_id=getattr(branch, "id", None),
@@ -669,20 +685,46 @@ def call(
             and (time.monotonic() - started) + wait + connect_timeout < deadline
         )
 
+    def remaining():
+        return deadline - (time.monotonic() - started)
+
     while True:
         attempt += 1
         try:
-            token = get_token(creds, force=refreshed)
+            token = get_token(
+                creds, force=refreshed, timeout=None if attempt == 1 else _timeout(remaining())
+            )
         except HieError as exc:
-            if exc.http_status is None:
+            status = exc.http_status
+            # The sign-in's gateway not answering counts towards the guard as a
+            # transport failure does; a 503 does not (see UNREACHABLE_STATUSES).
+            if status is None or status in UNREACHABLE_STATUSES:
                 _breaker_failure(creds.base_url)
-                # Signing in sent nothing of the call itself: safe to try again.
-                if may_retry():
-                    log.retry_count += 1
-                    _sleep(_backoff(attempt))
-                    continue
+            # Signing in sent nothing of the call itself: safe to try again.
+            if (status is None or status in RETRYABLE_STATUSES) and may_retry():
+                log.retry_count += 1
+                _sleep(_backoff(attempt))
+                continue
             _fail(log, started, exc)
             raise
+        if (
+            attempt > 1
+            and not idempotent
+            and remaining()
+            < connect_timeout
+            + float(getattr(settings, "HIE_API_MIN_WRITE_READ_SECONDS", MIN_WRITE_READ_SECONDS))
+        ):
+            # Too little of the deadline is left to hear the HIE's answer: a write
+            # sent now would likely end "no answer, outcome unknown". Not sent.
+            raise _fail(
+                log,
+                started,
+                HieError(
+                    "The HIE could not be reached in the time allowed for this request",
+                    sent=False,
+                    hint="Nothing was sent; try again shortly.",
+                ),
+            )
         request_headers = {"Authorization": f"Bearer {token}", "Accept": "application/json"}
         request_headers.update(facility_headers)
         request_headers.update(headers or {})
@@ -695,11 +737,7 @@ def call(
                 data=data,
                 files=files,
                 headers=request_headers,
-                timeout=(
-                    _timeout()
-                    if attempt == 1
-                    else _timeout(deadline - (time.monotonic() - started))
-                ),
+                timeout=_timeout() if attempt == 1 else _timeout(remaining()),
             )
         except requests.RequestException as exc:
             never_sent = _never_sent(exc)
@@ -840,6 +878,9 @@ def test_connection():
             "does."
         )
     log = _new_log(transaction_type="CONNECTION_TEST", method="POST", endpoint=TOKEN_PATH)
+    # Saved before signing in, as call() does: a test whose process stops
+    # before the HIE answers stays in the log as interrupted.
+    log.save()
     started = time.monotonic()
     try:
         get_token(creds, force=True)

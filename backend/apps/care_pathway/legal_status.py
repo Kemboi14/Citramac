@@ -53,7 +53,7 @@ from apps.client_registry.addressing import legacy_address_text
 from apps.client_registry.models import Attachment, EmergencyContact, PatientIdentifier
 from apps.clinical_encounter.models import DiagnosisCode, Encounter
 
-from . import episode_scope, facility_time, legal_config, legal_copies
+from . import episode_scope, facility_time, legal_config, legal_copies, task_teams
 from .legal_config import LEGAL_ALERT_LABELS
 from .legal_models import (
     INVOLUNTARY_APPLICATION_TEMPLATE,
@@ -88,6 +88,12 @@ TASK_EXPIRY_REVIEW = "legal_expiry_review"
 TASK_NOTICE_REVIEW = "legal_notice_psych_review"
 TASK_NOTICE_DISCHARGE = "legal_notice_discharge_planning"
 TASK_LEGAL_REVIEW = "legal_status_clinical_review"
+# Owners of a legal task raised with no assignee: team names that
+# task_teams.TEAM_ROLE_KEYS maps to roles, so the task reaches a team list and
+# its members are told (task_notify.team_task_raised).
+OWNER_RESPONSIBLE_CLINICIAN = task_teams.RESPONSIBLE_CLINICIAN
+OWNER_CARE_TEAM = task_teams.CARE_TEAM
+TASK_MODULE = "Legal status"
 RISK_REVIEW_PROMPT = "Clinical review of legal status required"
 CAPACITY_PROMPT = "Capacity to consent to voluntary admission — clinician confirmation required"
 SOURCE_CODES = {
@@ -144,7 +150,9 @@ def is_admitting_officer(user):
 
 
 def can_unmask(user):
-    codename = legal_config.privacy()["unmaskPermission"]
+    from apps.accounts.catalogue import current_codename
+
+    codename = current_codename(legal_config.privacy()["unmaskPermission"])
     return bool(
         user
         and user.is_authenticated
@@ -279,13 +287,13 @@ def _resolve_alert(patient, code, user):
 
 
 def _task(ls, code, label, user, *, due_at=None, priority="routine", assignee=None, owner=""):
-    return CareTask.objects.create(
+    task = CareTask.objects.create(
         organization_id=ls.organization_id,
         patient=ls.patient,
         episode=ls.episode,
         action_code=code,
         action_label=label,
-        owner=owner or (_name(assignee) if assignee else "Responsible clinician"),
+        owner=owner or (_name(assignee) if assignee else OWNER_RESPONSIBLE_CLINICIAN),
         status="INITIATED",
         created_by=user,
         priority=priority,
@@ -294,6 +302,11 @@ def _task(ls, code, label, user, *, due_at=None, priority="routine", assignee=No
         focus_type=TASK_FOCUS,
         focus_id=str(ls.pk),
     )
+    if assignee is None:
+        from . import task_notify
+
+        task_notify.team_task_raised(task, user, module=TASK_MODULE)
+    return task
 
 
 def _open_task(ls, code):
@@ -1656,7 +1669,7 @@ def give_notice(ls, user, data):
         user,
         due_at=notice.earliest_departure_at,
         priority="urgent",
-        owner="Care team",
+        owner=OWNER_CARE_TEAM,
     )
     _alert(ls.patient, "DISCHARGE_NOTICE_ACTIVE", user)
     _notice_risk_check(ls, user)

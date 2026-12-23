@@ -6,7 +6,6 @@ import { useAuth } from "../../auth/useAuth";
 import { usePatientContext } from "../../clinical/usePatientContext";
 import {
   addNursingNote,
-  administerMarEntry,
   getPsychiatricReviewRequest,
   listAdmissions,
   listMarEntries,
@@ -59,9 +58,6 @@ export function NursingCarePage() {
   const [admission, setAdmission] = useState<Admission | null>(null);
   const [loadedFor, setLoadedFor] = useState<string | null>(null);
   const [marEntries, setMarEntries] = useState<MedicationAdministration[]>([]);
-  // The MAR entry whose dose is being recorded: one request per entry, so a
-  // double-tap can't send Administered twice, or Administered then Refused.
-  const [recordingEntryId, setRecordingEntryId] = useState<string | null>(null);
   const [notes, setNotes] = useState<NursingNote[]>([]);
   const [marCount, setMarCount] = useState(0);
   const [notesCount, setNotesCount] = useState(0);
@@ -178,25 +174,6 @@ export function NursingCarePage() {
     );
   }
 
-  const administer = async (entryId: string, status: MarStatus) => {
-    if (!accessToken || recordingEntryId) return;
-    setError(null);
-    setRecordingEntryId(entryId);
-    try {
-      await administerMarEntry(accessToken, entryId, status);
-      refresh();
-    } catch (err) {
-      // e.g. a controlled drug needs a witness, a PRN dose an indication, a
-      // declined dose a reason: record those on the client record's MAR.
-      setError(
-        formErrorSummary(err, "Couldn't record the dose.") +
-          " Doses that need a witness, indication or reason are recorded on the client record's MAR.",
-      );
-    } finally {
-      setRecordingEntryId(null);
-    }
-  };
-
   const addNote = async () => {
     if (!accessToken || !noteText.trim()) return;
     setBusy(true);
@@ -309,6 +286,13 @@ export function NursingCarePage() {
                 />
               </div>
             )}
+            {/* The admission's MAR rows, read-only: a dose is charted in the
+                MAR panel above, which asks for a reason to decline or withhold,
+                a reason for an early dose, a witness and a PRN indication. */}
+            <h3 className="mb-2 mt-2 text-sm font-semibold text-ink-900">MAR history</h3>
+            <p className="mb-2 text-xs text-ink-500">
+              Read-only. Record a dose in the MAR panel above.
+            </p>
             {marEntries.length === 0 && <p className="text-sm text-ink-500">No MAR entries yet.</p>}
             {marEntries.map((entry) => (
               <div
@@ -326,25 +310,12 @@ export function NursingCarePage() {
                 >
                   {entry.status}
                 </span>
-                {entry.status === "SCHEDULED" && (
-                  <div className="flex gap-1.5">
-                    <button
-                      type="button"
-                      className="rounded-sm border border-surface-border px-2 py-1 text-[11px] font-semibold text-ink-700 hover:bg-brand-green-tint-2"
-                      disabled={recordingEntryId !== null}
-                      onClick={() => administer(entry.id, "ADMINISTERED")}
-                    >
-                      Administered
-                    </button>
-                    <button
-                      type="button"
-                      className="rounded-sm border border-surface-border px-2 py-1 text-[11px] font-semibold text-status-red hover:bg-status-red-tint"
-                      disabled={recordingEntryId !== null}
-                      onClick={() => administer(entry.id, "REFUSED")}
-                    >
-                      Refused
-                    </button>
-                  </div>
+                {(entry.notes || entry.early_dose_reason) && (
+                  <span className="basis-full text-xs text-ink-500">
+                    {entry.notes}
+                    {entry.notes && entry.early_dose_reason ? " · " : ""}
+                    {entry.early_dose_reason && `Early dose: ${entry.early_dose_reason}`}
+                  </span>
                 )}
               </div>
             ))}

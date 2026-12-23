@@ -608,6 +608,112 @@ class MarOrderTests(ModulesTestCase):
             )
             self.assertEqual(iv.record_missed_doses(), 0)  # nothing written twice
 
+    # ── audit 2026-12-23: late-charted doses, the sweep and the legacy route ──
+    def test_a_missed_dose_charted_late_after_a_given_round_needs_a_reason(self):
+        with platform_admin_context():
+            iv.record_missed_doses()
+            missed = (
+                MedicationAdministration.objects.filter(
+                    prescription_item=self.regular, status="MISSED"
+                )
+                .order_by("-scheduled_time")
+                .first()
+            )
+        self.assertIsNotNone(missed)
+        round_time = self.order_row(self.get("care-mar").data, self.regular)["slots"][0]["time"]
+        self.assertEqual(self.give(self.regular, slot=round_time.isoformat()).status_code, 201)
+        # The missed dose is a round time, but charting it now is a second dose.
+        blocked = self.give(self.regular, slot=missed.scheduled_time.isoformat())
+        self.assertEqual(blocked.status_code, 400)
+        self.assertIn("early_reason", blocked.data)
+        given = self.give(
+            self.regular,
+            slot=missed.scheduled_time.isoformat(),
+            early_reason="Found not given; prescriber agreed",
+        )
+        self.assertEqual(given.status_code, 201, given.data)
+
+    def test_an_older_round_charted_after_a_later_one_needs_a_reason(self):
+        times = [
+            s["time"] for s in self.order_row(self.get("care-mar").data, self.regular)["slots"]
+        ]
+        self.assertEqual(self.give(self.regular, slot=times[1].isoformat()).status_code, 201)
+        blocked = self.give(self.regular, slot=times[0].isoformat())
+        self.assertEqual(blocked.status_code, 400)
+        self.assertIn("early_reason", blocked.data)
+
+    def test_the_missed_sweep_skips_prn_depot_and_stopped_orders_and_keeps_notes(self):
+        depot = self._item(frequency="Every 4 weeks", first_due_on=timezone.localdate())
+        stopped = self._item(frequency="BD")
+        old = timezone.now() - timedelta(hours=30)
+        with platform_admin_context():
+            PrescriptionItem.objects.filter(pk=stopped.pk).update(status="stopped")
+
+            def row(item, notes=""):
+                return MedicationAdministration.objects.create(
+                    organization=self.org,
+                    admission=self.admission,
+                    prescription_item=item,
+                    scheduled_time=old,
+                    is_prn=item.is_prn,
+                    notes=notes,
+                )
+
+            prn, dep, stop = row(self.prn), row(depot), row(stopped)
+            regular = row(self.regular, notes="Client at court")
+            iv.record_missed_doses()
+            for entry in (prn, dep, stop):
+                entry.refresh_from_db()
+                self.assertEqual(entry.status, "SCHEDULED")
+            regular.refresh_from_db()
+        self.assertEqual(regular.status, "MISSED")
+        self.assertEqual(regular.notes, "Client at court\n" + iv.MISSED_NOTE)
+
+    def test_the_legacy_mar_route_refuses_a_stopped_order(self):
+        with platform_admin_context():
+            PrescriptionItem.objects.filter(pk=self.regular.pk).update(status="stopped")
+        made = self.client.post(
+            reverse("ipd-mar-list"),
+            {
+                "admission": str(self.admission.pk),
+                "prescription_item": str(self.regular.pk),
+                "scheduled_time": iv.open_slot_times(self.regular)[0].isoformat(),
+            },
+            format="json",
+            **self.auth,
+        )
+        self.assertEqual(made.status_code, 400)
+        self.assertIn("stopped", str(made.data))
+
+    def test_the_legacy_mar_list_shows_an_early_dose_reason(self):
+        self.assertEqual(self.give(self.regular).status_code, 201)
+        self.assertEqual(self.give(self.regular, early_reason="Prescriber agreed").status_code, 201)
+        listed = self.client.get(
+            reverse("ipd-mar-list"), {"admission": str(self.admission.pk)}, **self.auth
+        )
+        self.assertEqual(listed.status_code, 200)
+        reasons = [e["early_dose_reason"] for e in listed.data["results"]]
+        self.assertIn("Prescriber agreed", reasons)
+
+    def test_recording_a_dose_locks_the_order_before_the_dose_row(self):
+        # The same lock order as administer_order, so the two can't deadlock.
+        from django.db import connection
+        from django.test.utils import CaptureQueriesContext
+
+        with platform_admin_context():
+            entry = MedicationAdministration.objects.create(
+                organization=self.org,
+                admission=self.admission,
+                prescription_item=self.regular,
+                scheduled_time=timezone.now(),
+            )
+            with CaptureQueriesContext(connection) as queries:
+                iv.record_administration(entry, self.nurse, "REFUSED", notes="Declined")
+        locks = [q["sql"] for q in queries.captured_queries if "FOR UPDATE" in q["sql"]]
+        self.assertGreaterEqual(len(locks), 2, locks)
+        self.assertIn(PrescriptionItem._meta.db_table, locks[0].split("FROM")[1].split()[0])
+        self.assertIn(MedicationAdministration._meta.db_table, locks[1].split("FROM")[1].split()[0])
+
     def test_an_order_for_another_client_is_not_found(self):
         other = self.other_client()
         response = self.client.post(

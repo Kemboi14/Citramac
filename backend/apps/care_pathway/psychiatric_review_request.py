@@ -77,6 +77,10 @@ def request(admission, user):
         sbar=build_sbar(admission.patient, user),
     )
     _audit(task, "RAISED", {"admission": str(admission.id), "priority": task.priority})
+    # Owned by Psychiatry: its psychiatrists who may see the branch are told.
+    from . import task_notify
+
+    task_notify.team_task_raised(task, user, module="Inpatient")
     return task, True
 
 

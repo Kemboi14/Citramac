@@ -3,7 +3,8 @@ Which staff a team-owned task belongs to.
 
 A CareTask with no assignee is owned by a team, written as text in
 `CareTask.owner`: either a role's name (older triage Section N tasks) or a
-team name the code uses, such as psychiatric_review.OWNER ("Psychiatry").
+team name the code uses, such as psychiatric_review.OWNER ("Psychiatry") or
+the legal-status owners below.
 Matching that text against role names alone broke when an Org Admin renamed a
 role, and never matched "Psychiatry" at all (the role is "Psychiatrist"), so
 unassigned psychiatric reviews reached no one's team list.
@@ -18,9 +19,23 @@ from django.db.models import Q
 from apps.accounts.access import role_names, roles_named
 from apps.tenancy.context import platform_admin_context
 
+# Team names written as CareTask.owner by code that raises a task with no assignee.
+PSYCHIATRY = "Psychiatry"
+# A legal-status task whose client has no consultant or named doctor
+# (legal_status.responsible_psychiatrist): the psychiatrists take it.
+RESPONSIBLE_CLINICIAN = "Responsible clinician"
+# Discharge planning before a voluntary client leaves on notice: the discharge
+# summary (documents.medical) and the discharge medication list
+# (clinical.medication.prescribe) are both prescriber work, held by Psychiatrist
+# and Doctor (catalogue.PRESCRIBERS) and by Clinical Officer, which starts with
+# Doctor's permissions (accounts 0022).
+CARE_TEAM = "Care team"
+
 # Team names used as CareTask.owner → the standard role keys that make up the team.
 TEAM_ROLE_KEYS = {
-    "psychiatry": ("psychiatrist",),
+    PSYCHIATRY.lower(): ("psychiatrist",),
+    RESPONSIBLE_CLINICIAN.lower(): ("psychiatrist",),
+    CARE_TEAM.lower(): ("psychiatrist", "doctor", "clinical_officer"),
 }
 
 

@@ -377,6 +377,8 @@ export interface MedicationAdministration {
   administered_by: string | null;
   administered_at: string | null;
   notes: string;
+  /** Why a dose was given early (check_dose_timing); "" when it wasn't. */
+  early_dose_reason: string;
 }
 
 export function listMarEntries(accessToken: string, admissionId: string, page = 1) {
@@ -385,19 +387,6 @@ export function listMarEntries(accessToken: string, admissionId: string, page = 
     `/ipd/mar/?admission=${admissionId}${pageQuery}`,
     { accessToken },
   );
-}
-
-export function administerMarEntry(
-  accessToken: string,
-  entryId: string,
-  status: MarStatus,
-  notes?: string,
-) {
-  return apiRequest<MedicationAdministration>(`/ipd/mar/${entryId}/administer/`, {
-    method: "POST",
-    body: { status, notes },
-    accessToken,
-  });
 }
 
 export interface NursingNote {

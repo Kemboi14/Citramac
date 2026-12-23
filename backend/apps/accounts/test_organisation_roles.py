@@ -459,3 +459,91 @@ class LegalFormSignersAndTeamsTests(_RolesFixture):
         with platform_admin_context():
             self.assertEqual(team_roles(self.org.id, OWNER), [self.own("psychiatrist")])
             self.assertEqual(team_roles(self.org.id, "Psychiatrist"), [self.own("psychiatrist")])
+
+
+class MergedRoleLookupTests(_RolesFixture):
+    """A merged legacy role (catalogue.MERGED_ROLES) is looked up as the standard
+    role it was merged into: never its retired copy, never a new legacy copy."""
+
+    def _retired(self, key, standard_key):
+        legacy = self._legacy_copy(key, standard_key)
+        legacy.is_active = False
+        legacy.save(update_fields=["is_active"])
+        return legacy
+
+    def test_a_merged_key_gives_the_standard_role_and_makes_no_legacy_copy(self):
+        from .roles import organization_role
+
+        with platform_admin_context():
+            self.assertEqual(
+                organization_role(self.org, "therapist"), self.own("clinical_psychologist")
+            )
+            self.assertEqual(organization_role(self.org, "billing_clerk"), self.own("cashier"))
+            self.assertFalse(
+                Role.objects.filter(
+                    organization=self.org, system_key__in=["therapist", "billing_clerk"]
+                ).exists()
+            )
+
+    def test_a_retired_legacy_copy_is_never_returned(self):
+        from .roles import organization_role, organization_role_named, own_role
+
+        with platform_admin_context():
+            self._retired("therapist", "clinical_psychologist")
+            self._retired("billing_clerk", "cashier")
+            psychologist, cashier = self.own("clinical_psychologist"), self.own("cashier")
+            definition = Role.objects.get(organization__isnull=True, system_key="therapist")
+            self.assertEqual(organization_role(self.org, "therapist"), psychologist)
+            self.assertEqual(own_role(self.org, definition), psychologist)
+            self.assertEqual(organization_role_named(self.org, "Therapist"), psychologist)
+            self.assertEqual(organization_role_named(self.org, "billing clerk"), cashier)
+
+    def test_an_older_client_sending_a_merged_definition_gets_the_standard_role(self):
+        from .serializers import validate_assignments
+
+        with platform_admin_context():
+            self._retired("therapist", "clinical_psychologist")
+            definition = Role.objects.get(organization__isnull=True, system_key="therapist")
+            pairs = validate_assignments([{"role": definition}], self.org)
+            self.assertEqual(pairs[0][0], self.own("clinical_psychologist"))
+
+    def test_a_named_lookup_never_gives_a_retired_role(self):
+        from .roles import organization_role_named
+
+        with platform_admin_context():
+            radiologist = self.own("radiologist")
+            radiologist.is_active = False
+            radiologist.save(update_fields=["is_active"])
+            self.assertIsNone(organization_role_named(self.org, "Radiologist"))
+
+
+class FoldedCodenameTests(_RolesFixture):
+    """A folded permission's old codename (catalogue.FOLDED_PERMISSIONS) is read
+    as its replacement wherever a codename is checked."""
+
+    def _holder(self, key):
+        with platform_admin_context():
+            user = User.objects.create_user(
+                email=f"{key}@amani-fold.test", organization=self.org, is_active=True
+            )
+            set_assignments(user, [(self.own(key), None)])
+        return user
+
+    def test_an_old_codename_means_its_replacement(self):
+        from .access import users_with_permission
+
+        desk, cashier = self._holder("front_desk"), self._holder("cashier")
+        self.assertTrue(has_permission(desk, "records.identity.merge"))
+        self.assertTrue(has_permission(cashier, "documents.financial"))
+        self.assertFalse(has_permission(desk, "documents.financial"))
+        with platform_admin_context():
+            self.assertEqual(
+                list(users_with_permission(["documents.financial"], self.org.id)), [cashier]
+            )
+
+    def test_a_legal_form_naming_an_old_codename_still_has_signers(self):
+        from apps.care_pathway.legal_forms import _may_sign
+
+        desk = self._holder("front_desk")
+        self.assertTrue(_may_sign(desk, {"signer_permissions": ["records.identity.merge"]}))
+        self.assertFalse(_may_sign(desk, {"signer_permissions": ["documents.financial"]}))

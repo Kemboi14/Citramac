@@ -15,7 +15,7 @@ from django.db import transaction
 
 from apps.tenancy.context import platform_admin_context
 
-from .catalogue import ORGANISATION_ROLES, RESERVED_ROLE_NAMES
+from .catalogue import MERGED_ROLES, ORGANISATION_ROLES, RESERVED_ROLE_NAMES
 
 LEGACY_KEYS = {key for key, _, _, _, legacy in ORGANISATION_ROLES if legacy}
 
@@ -66,10 +66,21 @@ def provision_organization_roles(organization):
         return [_copy(organization, d) for d in definitions if d.system_key not in LEGACY_KEYS]
 
 
+def standard_key(key):
+    """The standard role a key stands for: a legacy duplicate merged on
+    2026-12-19 (catalogue.MERGED_ROLES) stands for the role it was merged into."""
+    return MERGED_ROLES.get(key, key)
+
+
 def organization_role(organization, key):
-    """The organisation's own role for a standard key (made on first use), or None."""
+    """The organisation's own role for a standard key (made on first use), or
+    None. A merged legacy key gives the standard role it was merged into: its
+    retired copy is never returned, and no new legacy copy is ever made."""
     from .models import Role
 
+    key = standard_key(key)
+    if key in LEGACY_KEYS:
+        return None
     with platform_admin_context():
         role = Role.objects.filter(organization=organization, system_key=key).first()
         if role is not None:
@@ -82,7 +93,8 @@ def own_role(organization, role):
     """
     The role as this organisation holds it. A standard definition
     (organization=None) stands for the organisation's own copy of it, so an
-    older client that sends a definition's id still lands on the right role.
+    older client that sends a definition's id still lands on the right role
+    (a merged legacy definition on the role it was merged into).
     """
     from .models import Role
 
@@ -93,7 +105,8 @@ def own_role(organization, role):
 
 def organization_role_named(organization, name):
     """The organisation's active role with this name (case-insensitive), or the
-    organisation's copy of the standard role of that name, or None."""
+    organisation's active copy of the standard role of that name (a merged
+    legacy name gives the role it was merged into), or None."""
     from .models import Role
 
     with platform_admin_context():
@@ -109,7 +122,8 @@ def organization_role_named(organization, name):
             .exclude(system_key="")
             .first()
         )
-        return organization_role(organization, definition.system_key) if definition else None
+        role = organization_role(organization, definition.system_key) if definition else None
+        return role if role is not None and role.is_active else None
 
 
 def name_problem(name, organization_id, exclude_id=None):

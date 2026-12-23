@@ -239,6 +239,46 @@ class IngredientOrderDispensingTests(_DispensingBase):
         self.assertEqual(response.data[0]["dispensed_drug"], self.drug.code)
         self.assertEqual(self.on_hand(), 13)
 
+    def _dispense_product(self, quantity=2):
+        body = {
+            "prescription_item": str(self.prescription_item.id),
+            "store": str(self.store.id),
+            "quantity_dispensed": quantity,
+            "client_request_id": str(uuid.uuid4()),
+            "product": self.drug.code,
+        }
+        response = self.client.post(
+            reverse("pharmacy-dispense-list"), body, format="json", **self.auth
+        )
+        self.assertEqual(response.status_code, 201, response.data)
+        return response
+
+    def test_the_product_handed_over_is_charged_not_the_ingredient(self):
+        # Audit 2026-12-23: the charge looked up the ingredient's tariff line.
+        from apps.care_pathway.models import BillingService, ChargeItem
+
+        with platform_admin_context():
+            product_line = BillingService.objects.create(
+                organization=self.org, name="Fluoxetine 20 mg caps", rate="10.00", drug=self.drug
+            )
+            BillingService.objects.create(
+                organization=self.org, name="Fluoxetine (any)", rate="99.00", drug=self.ingredient
+            )
+        self._dispense_product()
+        with platform_admin_context():
+            charges = ChargeItem.objects.filter(dispense_record__isnull=False)
+            self.assertEqual([c.service_id for c in charges], [product_line.id])
+
+    def test_an_uncharged_product_dispense_is_listed_under_the_product(self):
+        from apps.billing.order_payments import not_charged
+
+        self._dispense_product()
+        with platform_admin_context():
+            rows = [r for r in not_charged() if r["kind"] == "dispense"]
+        self.assertTrue(rows)
+        self.assertEqual(rows[0]["search_hint"], self.drug.generic_name)
+        self.assertIn(str(self.drug), rows[0]["what"])
+
     def test_a_combination_product_is_not_a_fill(self):
         body = {
             "prescription_item": str(self.prescription_item.id),

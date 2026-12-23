@@ -753,6 +753,9 @@ def _create_follow_up(user, session, patient, episode):
         action_code=FOLLOW_UP_CODE,
         action_label=FOLLOW_UP_LABEL,
         owner=facilitator_label(session),
+        # The facilitator's own follow-up: without an assignee a person's name
+        # as owner reaches no one's attention list (task_teams).
+        assignee_id=session.facilitator_id,
         status="INITIATED",
         created_by=user,
     )

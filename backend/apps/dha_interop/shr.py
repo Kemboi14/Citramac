@@ -326,6 +326,16 @@ def _verify_consent(consent, user, otp, approve, rejection_reason):
 
 
 def resend_otp(consent):
+    with _lock(
+        f"shr-consent:{consent.pk}",
+        "This SHR consent is already being updated. Try again in a moment.",
+    ):
+        return _resend_otp(consent)
+
+
+def _resend_otp(consent):
+    # Re-read under the lock: a verification or a close may just have changed it.
+    consent = ShrConsent.objects.get(pk=consent.pk)
     if consent.status not in (ShrConsent.STATUS_PENDING, ShrConsent.STATUS_CLOSING):
         raise ShrError("This consent is not awaiting an OTP.")
     body = (
@@ -344,6 +354,16 @@ def resend_otp(consent):
 
 
 def refresh_token(consent):
+    with _lock(
+        f"shr-consent:{consent.pk}",
+        "This SHR consent is already being updated. Try again in a moment.",
+    ):
+        return _refresh_token(consent)
+
+
+def _refresh_token(consent):
+    # Re-read under the lock: the visit may just have been closed.
+    consent = ShrConsent.objects.get(pk=consent.pk)
     if consent.status != ShrConsent.STATUS_APPROVED or not consent.visit_id:
         raise ShrError("Only an open SHR visit can be refreshed.")
     body = (
@@ -407,9 +427,10 @@ def _close_visit(consent, user, patient_incapable, incapacity_reason):
 # ── Security labels ──
 
 
-def label_catalogue(branch, organization_id):
-    """{label code: {system, code, display}} from GET /shr/security-labels, cached a day."""
-    cached = cache.get("shr-security-labels")
+def label_catalogue(branch, organization_id, *, fresh=False):
+    """{label code: {system, code, display}} from GET /shr/security-labels, cached a day.
+    `fresh` reads DHA's catalogue now (the UAT probe), and refreshes the cache."""
+    cached = None if fresh else cache.get("shr-security-labels")
     if cached:
         return cached
     body = (

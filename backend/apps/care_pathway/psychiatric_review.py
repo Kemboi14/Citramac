@@ -89,6 +89,13 @@ def request(triage_encounter, user, reasons, priority, source, assignee=None):
         focus_type=FOCUS,
     )
     _audit(task, "RAISED", {"source": source, "reasons": reasons, "priority": task.priority})
+    if assignee is None:
+        # Owned by Psychiatry: its psychiatrists who may see the branch are told.
+        from . import task_notify
+
+        task_notify.team_task_raised(
+            task, user, module="Intake" if source == "intake" else "Triage"
+        )
     return task
 
 

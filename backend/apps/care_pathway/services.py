@@ -543,6 +543,23 @@ def _allergy_items(text):
     return [item.strip() for item in re.split(r"[;,]", text or "") if item.strip()]
 
 
+def _registration_allergy_status(patient, data):
+    """The allergy status a registration may set, or None to leave it alone.
+
+    Registration reports what the client, or whoever brought them, says. It may record
+    a new allergy ("ACTIVE_ALLERGIES" from no allergy or unknown), or "none" on a record
+    that knows nothing yet. It never clears or downgrades what triage or a clinician
+    recorded: a known, suspected or reported allergy stays (guide.md 2026-12-23).
+    """
+    status = data.get("allergy_status")
+    if status not in ("NONE", "ACTIVE_ALLERGIES"):
+        return None
+    current = patient.allergy_status if patient.pk else "UNKNOWN"
+    if status == "NONE":
+        return status if current == "UNKNOWN" else None
+    return status if current in ("UNKNOWN", "NONE") else None
+
+
 def _record_allergies(patient, items, user, source, verification):
     existing = {
         record.substance.lower(): record for record in AllergyRecord.objects.filter(patient=patient)
@@ -779,8 +796,9 @@ def register_arrival(user, data):
     if not patient.referral_source:
         patient.referral_source = referral
 
-    allergy_status = data.get("allergy_status") or "UNKNOWN"
-    if allergy_status in ("NONE", "ACTIVE_ALLERGIES"):
+    reported_allergy = data.get("allergy_status") == "ACTIVE_ALLERGIES"
+    allergy_status = _registration_allergy_status(patient, data)
+    if allergy_status:
         patient.allergy_status = allergy_status
     patient.save()
     _save_address_list(patient)
@@ -791,7 +809,7 @@ def register_arrival(user, data):
 
     _capture_hie_consent(patient, user, data)
 
-    if allergy_status == "ACTIVE_ALLERGIES":
+    if reported_allergy:
         _record_allergies(
             patient,
             _allergy_items(data.get("allergy_details")) or ["Client reports an allergy"],
@@ -1029,8 +1047,9 @@ def update_registration(user, patient, data):
     _apply_details(patient, data, clear=True)
     if "referral_source" in data:
         patient.referral_source = (data.get("referral_source") or "").strip()
-    allergy_status = data.get("allergy_status")
-    if allergy_status in ("NONE", "ACTIVE_ALLERGIES"):
+    reported_allergy = data.get("allergy_status") == "ACTIVE_ALLERGIES"
+    allergy_status = _registration_allergy_status(patient, data)
+    if allergy_status:
         patient.allergy_status = allergy_status
     patient.save()
     _save_address_list(patient)
@@ -1039,7 +1058,7 @@ def update_registration(user, patient, data):
         identity_service.record_identifier(patient, kind, value)
     _apply_next_of_kin(patient, data)
     _capture_hie_consent(patient, user, data)
-    if allergy_status == "ACTIVE_ALLERGIES":
+    if reported_allergy:
         _record_allergies(
             patient,
             _allergy_items(data.get("allergy_details")) or ["Client reports an allergy"],
@@ -2887,9 +2906,24 @@ def _check_codes(data):
     if bad_education:
         errors["education"] = "Unknown education item."
     actions = _valid_codes("discharge-medication-action")
-    for index, line in enumerate(data.get("medications") or []):
+    lines = data.get("medications") or []
+    if not isinstance(lines, list) or not all(isinstance(line, dict) for line in lines):
+        # A malformed body is a 400, not a 500 on line.get / line["action"].
+        raise ValidationError({"medications": "Send the medication lines as a list."})
+    seen = {}
+    for index, line in enumerate(lines):
         if line.get("action") not in actions:
             errors[f"medications.{index}.action"] = "Choose continue, stop, change or new."
+        order = str(line.get("prescription_item") or "")
+        if order:
+            if order in seen:
+                # Two lines for one order would both decide its fate (e.g.
+                # CONTINUE and STOP); one line per order.
+                errors[f"medications.{index}.prescription_item"] = (
+                    f"This order is already on line {seen[order] + 1}; one line per order."
+                )
+            else:
+                seen[order] = index
     if errors:
         raise ValidationError(errors)
 
@@ -3205,7 +3239,11 @@ def sign_discharge(admission, user, data=None):
             summary.follow_up_appointment = appointment
         summary.save()
 
-        if not amending:
+        if amending:
+            # An amendment that now stops or changes an order (it said continue
+            # before) ends that order too; one already stopped is left as it is.
+            _end_discharged_orders(summary, user)
+        else:
             admission.status = "DISCHARGED"
             admission.discharged_at = discharged_at
             admission.save(update_fields=["status", "discharged_at", "updated_at"])

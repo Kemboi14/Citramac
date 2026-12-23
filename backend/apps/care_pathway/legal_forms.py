@@ -34,8 +34,10 @@ def _spec(key):
 
 def _may_sign(user, spec):
     from apps.accounts.access import has_permission, role_names
+    from apps.accounts.catalogue import current_codename
 
-    permissions = spec.get("signer_permissions") or []
+    # A codename folded into another (accounts 0035) means its replacement.
+    permissions = [current_codename(c) for c in spec.get("signer_permissions") or []]
     roles = spec.get("signer_roles") or []
     if not (permissions or roles):
         # A form configured without named signers is signed by a credentialed

@@ -12,27 +12,59 @@ In-app only: no email or SMS, because the notice names the client
 from apps.accounts.access import users_with_permission, visible_branch_ids
 from apps.notifications.dispatch import notify
 from apps.notifications.models import Notification
+from apps.tenancy.context import platform_admin_context
 
 from .triage_care_plan import task_link
 
 CODENAME = "clinical.care.record"
 
 
-def recipients(te, *, assignee_id=None, team=""):
-    staff = users_with_permission([CODENAME], te.organization_id)
+def _branch_ids(obj):
+    """The branches a triage encounter or task reaches, by the same paths that
+    scope it in a request (apps.tenancy.branch_scope)."""
+    paths = type(obj).branch_scope_path or ()
+    if not paths:
+        return set()
+    with platform_admin_context():
+        rows = type(obj).all_objects.filter(pk=obj.pk).values_list(*paths)
+    return {str(value) for row in rows for value in row if value}
+
+
+def _may_see(user, branch_ids, patient_id):
+    """Whether the user's branches show this record, as the attention list would:
+    a record that reaches a branch is seen there; one that reaches none is seen
+    wherever its client is."""
+    visible = visible_branch_ids(user)
+    if visible is None:
+        return True
+    if branch_ids:
+        return bool(branch_ids & visible)
+    from apps.client_registry.models import Patient
+    from apps.tenancy.branch_scope import patient_scope_q
+
+    with platform_admin_context():
+        return Patient.all_objects.filter(pk=patient_id).filter(patient_scope_q(visible)).exists()
+
+
+def recipients(obj, *, assignee_id=None, team=""):
+    """Who to tell: the named assignee, or each member of the team who can see
+    the record's branch. `obj` is a triage encounter or a CareTask."""
+    staff = users_with_permission([CODENAME], obj.organization_id)
     if assignee_id:
         return list(staff.filter(pk=assignee_id))
     if not team:
         return []
-    branch_id = str(te.episode.branch_id) if te.episode_id and te.episode.branch_id else None
-    out = []
     from .task_teams import team_roles
 
-    for user in staff.filter(roles__in=team_roles(te.organization_id, team)).distinct():
-        visible = visible_branch_ids(user)
-        if visible is None or branch_id is None or branch_id in visible:
-            out.append(user)
-    return out
+    roles = team_roles(obj.organization_id, team)
+    if not roles:
+        return []
+    branch_ids = _branch_ids(obj)
+    return [
+        user
+        for user in staff.filter(roles__in=roles).distinct()
+        if _may_see(user, branch_ids, obj.patient_id)
+    ]
 
 
 def tasks_assigned(te, tasks, by, *, assignee_id=None, team=""):
@@ -79,6 +111,33 @@ def quiet_task_assigned(task, by, *, title, module):
         category=Notification.CATEGORY_CARE_TASK,
         title=title,
         body=f"Assigned to you by {user_display(by)}.",
+        subject_label=task.patient.get_full_name(),
+        module=module,
+        dedupe_key=f"care-task:{task.pk}",
+        organization_id=task.organization_id,
+        link=task_link(task),
+    )
+
+
+def team_task_raised(task, by, *, module):
+    """Tell the team that owns a task raised with no assignee (CareTask.owner,
+    task_teams.TEAM_ROLE_KEYS): each member who may see the task's branch, as
+    in the attention list. The client and module only, never the action
+    (guide.md 2026-12-01). `by` may be None (a scheduled sweep)."""
+    if task.assignee_id or not task.owner:
+        return 0
+    people = [user for user in recipients(task, team=task.owner) if by is None or user.pk != by.pk]
+    if not people:
+        return 0
+    from .services import user_display
+
+    body = f"Assigned to the {task.owner} team"
+    body += f" by {user_display(by)}." if by is not None else "."
+    return notify(
+        people,
+        category=Notification.CATEGORY_CARE_TASK,
+        title="Team task assigned",
+        body=body,
         subject_label=task.patient.get_full_name(),
         module=module,
         dedupe_key=f"care-task:{task.pk}",

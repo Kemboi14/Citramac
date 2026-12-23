@@ -1,3 +1,4 @@
+import re
 import uuid
 from datetime import timedelta
 
@@ -800,9 +801,9 @@ class PlatformHieLogView(APIView):
                     rows = rows.filter(created_at__gte=now - timedelta(days=max(int(days), 1)))
                 except ValueError:
                     raise ValidationError({"days": ["Enter a number of days."]}) from None
-            query = (params.get("q") or "").strip()
-            if query.lower().startswith("hie log "):
-                query = query[8:].strip()
+            # Staff quote a reference as shown to them: "(trace <id>)" or "HIE log <id>".
+            query = (params.get("q") or "").strip().strip("()").strip()
+            query = re.sub(r"^(?:hie\s+log|trace)\s+", "", query, flags=re.IGNORECASE).strip()
             if query:
                 rows = rows.filter(
                     Q(trace_id__icontains=query)

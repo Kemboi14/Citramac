@@ -167,7 +167,8 @@ class Command(BaseCommand):
         if branch is None:
             return
         try:
-            catalogue = shr.label_catalogue(branch, branch.organization_id)
+            # Read from DHA now: a cached catalogue would not test the HIE.
+            catalogue = shr.label_catalogue(branch, branch.organization_id, fresh=True)
         except shr.ShrError as exc:
             self.fail(f"SHR security labels: {exc.message}")
             return

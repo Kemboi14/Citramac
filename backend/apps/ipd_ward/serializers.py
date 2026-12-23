@@ -426,8 +426,9 @@ class MedicationAdministrationSerializer(serializers.ModelSerializer):
             "administered_by",
             "administered_at",
             "notes",
+            "early_dose_reason",
         ]
-        read_only_fields = ["status", "administered_by", "administered_at"]
+        read_only_fields = ["status", "administered_by", "administered_at", "early_dose_reason"]
         # The ward MAR records doses against an admission; clinic depots have their own route.
         extra_kwargs = {"admission": {"required": True, "allow_null": False}}
 

@@ -513,6 +513,37 @@ class DischargeFhirTests(DischargeFixture):
         line = self.payload()["medications"][0] | {"prescription_item": None, "action": "STOP"}
         self.assertEqual(self.sign(medications=[line]).status_code, 400)
 
+    # ── audit 2026-12-23 ──
+    def test_a_line_with_no_action_is_refused_not_a_server_error(self):
+        line = dict(self.payload()["medications"][0])
+        del line["action"]
+        response = self.sign(medications=[line])
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("medications.0.action", response.data)
+        self.assertEqual(self.sign(medications=["not a line"]).status_code, 400)
+
+    def test_one_order_cannot_be_on_two_lines(self):
+        line = self.payload()["medications"][0]
+        response = self.sign(medications=[line, line | {"action": "STOP"}])
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("medications.1.prescription_item", response.data)
+        self.refresh(self.item)
+        self.assertEqual(self.item.status, "active")
+
+    def test_an_amendment_that_stops_a_continued_order_stops_it(self):
+        self.assertEqual(self.sign().status_code, 200)
+        self.refresh(self.item)
+        self.assertEqual(self.item.status, "active")
+        with platform_admin_context():
+            first = DischargeSummary.objects.get(admission=self.admission)
+        amend = self.client.post(reverse("care-discharge-amend", args=[first.id]), **self.auth)
+        self.assertEqual(amend.status_code, 201, amend.data)
+        stopped = self.payload()["medications"][0] | {"action": "STOP"}
+        self.assertEqual(self.sign(medications=[stopped]).status_code, 200)
+        self.refresh(self.item)
+        self.assertEqual(self.item.status, "stopped")
+        self.assertEqual(self.item.status_reason_text, "Stopped at discharge")
+
     def test_the_form_lists_current_orders_only(self):
         with platform_admin_context():
             PrescriptionItem.objects.filter(pk=self.item.pk).update(status="stopped")

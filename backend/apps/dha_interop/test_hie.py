@@ -10,6 +10,7 @@ from pathlib import Path
 
 import requests
 from django.conf import settings
+from django.core.cache import cache
 from django.test import SimpleTestCase
 from django.urls import reverse
 from django.utils import timezone
@@ -517,6 +518,99 @@ class HieConnectivityTests(HieFixture):
                 hie.on("GET", "/facilities/search", {"frCode": FR})
                 self.assertEqual(self.get_facility(), {"frCode": FR})
 
+    def test_a_sign_in_repeat_is_held_to_what_is_left_of_the_deadline(self):
+        with FakeHie() as hie:
+            hie.tokens(requests.ConnectTimeout("slow"), (200, {"access_token": "t"}))
+            hie.on("GET", "/facilities/search", {"frCode": FR})
+            with self.settings(HIE_API_TIMEOUT_SECONDS=30, HIE_API_RETRY_DEADLINE_SECONDS=20):
+                self.get_facility()
+        first, second = [r["timeout"] for r in hie.token_requests]
+        self.assertEqual(first[1], 30)
+        self.assertLessEqual(second[1], 20)
+
+    def test_a_write_with_too_little_time_left_is_not_sent(self):
+        with FakeHie() as hie:
+            hie.on("POST", "/claims/otp", requests.ConnectTimeout("connect timeout"))
+            # 14 s allowed: a repeat may still connect (10 s) but has < 5 s to hear back.
+            with self.settings(
+                HIE_API_CONNECT_TIMEOUT_SECONDS=10, HIE_API_RETRY_DEADLINE_SECONDS=14
+            ):
+                with platform_admin_context(), self.assertRaises(hie_api.HieError) as raised:
+                    hie_api.call(
+                        "POST", "/claims/otp", transaction_type="CLAIM_CONSENT", branch=self.branch
+                    )
+                with platform_admin_context():
+                    log = ShaTransactionLog.objects.get()
+        self.assertEqual(len(hie.call("POST", "/claims/otp")), 1)
+        self.assertFalse(raised.exception.sent)
+        self.assertFalse(raised.exception.outcome_unknown)
+        self.assertTrue(log.error_detail.startswith("Not sent"))
+
+    def test_a_sign_in_gateway_failure_is_retried_and_counts_towards_the_pause(self):
+        gateway = (502, {"message": "Bad Gateway"})
+        with FakeHie() as hie:
+            hie.tokens(gateway, (200, {"access_token": "t"}))
+            hie.on("GET", "/facilities/search", {"frCode": FR})
+            self.assertEqual(self.get_facility(), {"frCode": FR})
+            self.assertEqual(hie.token_calls, 2)
+            cache.clear()  # no cached token: the next call signs in again
+            hie.tokens(gateway, gateway, gateway)
+            with self.settings(HIE_API_BREAKER_THRESHOLD=10):
+                with self.assertRaises(hie_api.HieError) as raised:
+                    self.get_facility()
+                state = hie_api.breaker_state(hie_api.platform_credentials_base_url())
+        self.assertEqual(state["failures"], 3)
+        self.assertFalse(raised.exception.sent)
+        self.assertIn("sign-in failed", raised.exception.message)
+        self.assertIn("gateway", raised.exception.describe())
+
+    def test_a_sign_in_503_is_retried_but_does_not_count_towards_the_pause(self):
+        busy = (503, {"message": "Service Unavailable"})
+        with FakeHie() as hie:
+            hie.tokens(busy, busy, busy)
+            with self.assertRaises(hie_api.HieError):
+                self.get_facility()
+            state = hie_api.breaker_state(hie_api.platform_credentials_base_url())
+        self.assertEqual(hie.token_calls, 3)
+        self.assertEqual(state["failures"], 0)
+
+    def test_refused_credentials_are_not_retried(self):
+        with FakeHie() as hie:
+            hie.tokens((401, {"message": "invalid client"}))
+            with self.assertRaises(hie_api.HieError) as raised:
+                self.get_facility()
+        self.assertEqual(hie.token_calls, 1)
+        self.assertIn("refused the client credentials", raised.exception.message)
+
+    def test_the_connection_test_is_logged_before_it_signs_in(self):
+        from unittest.mock import patch
+
+        seen = []
+
+        def sign_in(creds, **kwargs):
+            seen.extend(ShaTransactionLog.objects.values_list("status", flat=True))
+            return "tok"
+
+        with FakeHie(), platform_admin_context():
+            with patch.object(hie_api, "get_token", side_effect=sign_in):
+                self.assertTrue(hie_api.test_connection()["success"])
+            log = ShaTransactionLog.objects.get()
+        self.assertEqual(seen, ["PENDING"])
+        self.assertEqual(log.status, "SUCCESS")
+
+    def test_a_facility_call_is_logged_under_the_branchs_organisation(self):
+        with FakeHie() as hie:
+            hie.on("GET", "/patients/eligibility", {"schemes": []})
+            with platform_admin_context():
+                hie_api.call(
+                    "GET",
+                    "/patients/eligibility",
+                    transaction_type="MEMBER_VERIFICATION",
+                    branch=self.branch,
+                )
+                log = ShaTransactionLog.objects.get()
+        self.assertEqual(log.organization_id, self.org.id)
+
     def test_the_connection_test_flags_a_base_url_that_is_not_the_api(self):
         with FakeHie():
             with self.settings(HIE_API_BASE_URL="http://hie.example.test"):
@@ -692,11 +786,16 @@ class PlatformHieSettingsApiTests(APITestCase):
             response = self.client.get(url, {"status": "FAILED"}, **self.auth)
             by_trace = self.client.get(url, {"q": "trace-abc"}, **self.auth)
             by_reference = self.client.get(url, {"q": str(failed.id)[:8]}, **self.auth)
+            # As quoted from a message: "(trace <id>)" and "(HIE log <id>)".
+            as_quoted = self.client.get(url, {"q": " (trace trace-abc-123) "}, **self.auth)
+            log_quoted = self.client.get(url, {"q": f"(HIE log {str(failed.id)[:8]})"}, **self.auth)
         self.assertEqual(response.status_code, 200, response.data)
         self.assertEqual([t["id"] for t in response.data["transactions"]], [str(failed.id)])
         self.assertEqual(response.data["transactions"][0]["retries"], 2)
         self.assertEqual([t["id"] for t in by_trace.data["transactions"]], [str(failed.id)])
         self.assertEqual([t["id"] for t in by_reference.data["transactions"]], [str(failed.id)])
+        self.assertEqual([t["id"] for t in as_quoted.data["transactions"]], [str(failed.id)])
+        self.assertEqual([t["id"] for t in log_quoted.data["transactions"]], [str(failed.id)])
         connection = response.data["connection"]
         self.assertEqual(connection["recent_failures"], settings.HIE_API_BREAKER_THRESHOLD)
         self.assertGreater(connection["paused_for_seconds"], 0)
@@ -1125,6 +1224,44 @@ class ShrTests(HieFixture):
             )
         self.assertEqual(sent.status_code, 400)
         self.assertIn("PSY", sent.data["error"]["message"])
+
+    def test_resend_and_refresh_take_the_consent_lock_and_reread_it(self):
+        with FakeHie() as hie:
+            consent_id = self.open_visit(hie)
+            hie.on("POST", "/shr/consents/c-1/resend-otp", {"otp_record": "o-9"})
+            hie.on("POST", "/shr/visits/v-1/refresh", {"consent_token": "token-2"})
+            with platform_admin_context():
+                consent = ShrConsent.objects.get(pk=consent_id)
+                key = f"shr-consent:{consent.pk}"
+                cache.add(key, "another-update")
+                try:
+                    for action in (shr.resend_otp, shr.refresh_token):
+                        with self.assertRaises(shr.ShrError) as busy:
+                            action(consent)
+                        self.assertIn("already being updated", busy.exception.message)
+                finally:
+                    cache.delete(key)
+                # A stale copy still says PENDING; the row says APPROVED.
+                stale = ShrConsent.objects.get(pk=consent_id)
+                stale.status = ShrConsent.STATUS_PENDING
+                with self.assertRaises(shr.ShrError):
+                    shr.resend_otp(stale)
+                ShrConsent.objects.filter(pk=consent_id).update(status=ShrConsent.STATUS_CLOSED)
+                with self.assertRaises(shr.ShrError):
+                    shr.refresh_token(consent)  # this copy still says APPROVED
+            self.assertEqual(hie.call("POST", "/shr/consents/c-1/resend-otp"), [])
+            self.assertEqual(hie.call("POST", "/shr/visits/v-1/refresh"), [])
+
+    def test_the_label_catalogue_can_be_read_fresh(self):
+        with FakeHie() as hie:
+            hie.on("GET", "/shr/security-labels", LABELS)
+            with platform_admin_context():
+                shr.label_catalogue(self.branch, self.org.id)
+                shr.label_catalogue(self.branch, self.org.id)
+                self.assertEqual(len(hie.call("GET", "/shr/security-labels")), 1)
+                catalogue = shr.label_catalogue(self.branch, self.org.id, fresh=True)
+        self.assertEqual(len(hie.call("GET", "/shr/security-labels")), 2)
+        self.assertIn("PSY", catalogue)
 
     def test_reading_the_national_record_needs_a_puid_and_is_audited(self):
         with FakeHie() as hie:

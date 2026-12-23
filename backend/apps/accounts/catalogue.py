@@ -622,6 +622,14 @@ FOLDED_PERMISSIONS = {
     "documents.financial": "finance.manage",
 }
 
+
+def current_codename(codename):
+    """The permission a codename means today: a folded one is read as its
+    replacement (FOLDED_PERMISSIONS), so a stored or configured reference to it
+    (a legal form's signer_permissions, a setting) keeps working."""
+    return FOLDED_PERMISSIONS.get(codename, codename)
+
+
 # Legacy duplicate roles and the standard role each was merged into on
 # 2026-12-19 (accounts 0035): same permissions, one role. A configured role
 # name (legal-form signers, task teams) naming the old role still matches.

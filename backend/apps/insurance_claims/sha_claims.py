@@ -791,6 +791,8 @@ def _held_diagnoses(claim, visit):
     for one held under only some."""
     held = set()
     for entry in claim.sha_diagnoses or []:
+        if str(entry).startswith(UNCONFIRMED_DIAGNOSIS_PREFIX):
+            continue  # may or may not be on SHA's claim: see _unconfirmed_diagnoses
         icd, _, intervention = str(entry).partition("@")
         if intervention:
             held.add((icd, intervention))
@@ -799,7 +801,19 @@ def _held_diagnoses(claim, visit):
     return held
 
 
-def _stored_diagnoses(held, visit):
+def _unconfirmed_diagnoses(claim):
+    """{(icd, intervention)} whose send got no answer (`?code@intervention`)."""
+    pending = set()
+    for entry in claim.sha_diagnoses or []:
+        entry = str(entry)
+        if entry.startswith(UNCONFIRMED_DIAGNOSIS_PREFIX):
+            icd, _, intervention = entry[len(UNCONFIRMED_DIAGNOSIS_PREFIX) :].partition("@")
+            if icd and intervention:
+                pending.add((icd, intervention))
+    return pending
+
+
+def _stored_diagnoses(held, visit, pending=()):
     stored = []
     for icd in sorted({icd for icd, _ in held}):
         under = [i for i in visit.intervention_codes if (icd, i) in held]
@@ -807,7 +821,35 @@ def _stored_diagnoses(held, visit):
             stored.append(icd)
         else:
             stored.extend(f"{icd}@{i}" for i in under)
+    stored.extend(f"{UNCONFIRMED_DIAGNOSIS_PREFIX}{icd}@{i}" for icd, i in sorted(pending))
     return stored
+
+
+def _not_on_shas_claim(exc):
+    """A failed add certainly left nothing on SHA's claim: it was never sent,
+    or SHA answered and refused it (4xx). Anything else — no answer, a 5xx, a
+    2xx we could not read — may have been carried out."""
+    if isinstance(exc, hie_api.HieNotConfigured):
+        return True
+    status = exc.http_status
+    return not exc.sent or (status is not None and 400 <= status < 500)
+
+
+def _maybe_added(what, exc, field):
+    """The ShaError for an add whose outcome is unknown: it stays unconfirmed
+    and is checked on SHA's claim (POST /claims/preview) before any resend."""
+    if exc.outcome_unknown:
+        message = (
+            f"No answer from SHA while adding {what}, so it may already be on SHA's claim. "
+            "Send again: CITRAMAC checks SHA's claim first and adds it only if it is not there. "
+            f"({exc.describe()})"
+        )
+    else:
+        message = (
+            f"{exc.describe()} SHA may still have added {what}: the next send checks SHA's "
+            "claim first and adds it only if it is not there."
+        )
+    return ShaError(message, field=field, trace_id=exc.trace_id)
 
 
 def _charge_outside_visit(charge, visit):
@@ -834,9 +876,10 @@ def sync_claim(claim, user):
     branch, org = visit.branch, claim.organization_id
     sent = {"lines": 0, "diagnoses": 0, "attachments": 0}
 
-    # A line whose earlier send got no answer is settled against SHA's own claim
-    # before anything is sent again (guide.md §5: no blind retries).
-    reconcile_unconfirmed_lines(claim, visit)
+    # A line, diagnosis or document whose earlier send got no answer is settled
+    # against SHA's own claim before anything is sent again (guide.md §5: no
+    # blind retries).
+    reconcile_unconfirmed(claim, visit)
     lines = list(claim.lines.filter(sha_line_guid="").select_related("charge_item"))
     outside = [
         line.service_name for line in lines if _charge_outside_visit(line.charge_item, visit)
@@ -856,6 +899,10 @@ def sync_claim(claim, user):
                 "intervention to the visit.",
                 field="lines",
             )
+        # Marked before it is sent: a worker stopped mid-send leaves it
+        # unconfirmed, so the next sync checks SHA's claim instead of re-posting.
+        line.sha_line_guid = UNCONFIRMED_HIE_ID
+        line.save(update_fields=["sha_line_guid", "updated_at"])
         try:
             body = hie_api.call(
                 "POST",
@@ -873,21 +920,13 @@ def sync_claim(claim, user):
                     **practitioner,
                 },
             )
-        except hie_api.HieError as exc:
-            if exc.outcome_unknown:
-                # SHA may hold it: never posted again until its claim is checked.
-                line.sha_line_guid = UNCONFIRMED_HIE_ID
+        except (hie_api.HieError, hie_api.HieNotConfigured) as exc:
+            if _not_on_shas_claim(exc):
+                line.sha_line_guid = ""
                 line.save(update_fields=["sha_line_guid", "updated_at"])
-                raise ShaError(
-                    f"No answer from SHA while adding {line.service_name}, so it may already "
-                    "be on SHA's claim. Send again: CITRAMAC checks SHA's claim first and "
-                    f"adds it only if it is not there. ({exc.describe()})",
-                    field="lines",
-                    trace_id=exc.trace_id,
-                ) from None
-            raise_from(exc)
-        except hie_api.HieNotConfigured as exc:
-            raise_from(exc)
+                raise_from(exc)
+            # SHA may hold it: never posted again until its claim is checked.
+            raise _maybe_added(line.service_name, exc, "lines") from None
         line.sha_line_guid = str((body or {}).get("id") or "")[:64] or UNKNOWN_HIE_ID
         line.save(update_fields=["sha_line_guid", "updated_at"])
         sent["lines"] += 1
@@ -895,9 +934,11 @@ def sync_claim(claim, user):
     # Every (diagnosis, intervention) pair SHA holds is recorded the moment SHA
     # accepts it, so a retry after a failure part-way never sends one twice.
     held = _held_diagnoses(claim, visit)
+    # Pairs sent with no answer yet; reconcile_unconfirmed settled earlier ones.
+    pending = _unconfirmed_diagnoses(claim)
 
     def record_diagnoses():
-        claim.sha_diagnoses = _stored_diagnoses(held, visit)
+        claim.sha_diagnoses = _stored_diagnoses(held, visit, pending)
         claim.save(update_fields=["sha_diagnoses", "updated_at"])
 
     # A diagnosis since entered in error, ruled out or flagged for re-coding is
@@ -924,26 +965,39 @@ def sync_claim(claim, user):
         sent["diagnoses_removed"] = sent.get("diagnoses_removed", 0) + 1
 
     for icd in visit_diagnosis_codes(claim, visit):
-        missing = [i for i in visit.intervention_codes if (icd, i) not in held]
+        missing = [
+            i for i in visit.intervention_codes if (icd, i) not in held and (icd, i) not in pending
+        ]
         if not missing:
             continue
         posted = False
         try:
             for intervention in missing:
-                _call(
-                    "POST",
-                    "/claims/diagnoses",
-                    transaction_type="E_CLAIM",
-                    branch=branch,
-                    organization_id=org,
-                    json_body={
-                        "consent_token": visit.consent_token,
-                        "icd_code": icd,
-                        "intervention_code": intervention,
-                        **practitioner,
-                    },
-                )
+                # Marked before it is sent, as a line is.
+                pending.add((icd, intervention))
+                record_diagnoses()
+                try:
+                    hie_api.call(
+                        "POST",
+                        "/claims/diagnoses",
+                        transaction_type="E_CLAIM",
+                        branch=branch,
+                        organization_id=org,
+                        json_body={
+                            "consent_token": visit.consent_token,
+                            "icd_code": icd,
+                            "intervention_code": intervention,
+                            **practitioner,
+                        },
+                    )
+                except (hie_api.HieError, hie_api.HieNotConfigured) as exc:
+                    if _not_on_shas_claim(exc):
+                        pending.discard((icd, intervention))
+                        record_diagnoses()
+                        raise_from(exc)
+                    raise _maybe_added(f"diagnosis {icd}", exc, "diagnoses") from None
                 posted = True
+                pending.discard((icd, intervention))
                 held.add((icd, intervention))
                 record_diagnoses()
         finally:
@@ -962,19 +1016,31 @@ def sync_claim(claim, user):
             content = attachment.file.file.read()
         finally:
             attachment.file.file.close()
-        body = _call(
-            "POST",
-            "/claims/attachments",
-            transaction_type="E_CLAIM",
-            branch=branch,
-            organization_id=org,
-            data={
-                "consent_token": visit.consent_token,
-                "document_type": attachment.sha_document_type,
-                "intervention_code": attachment.intervention_code or _primary_intervention(visit),
-            },
-            files={"file_blob": (attachment.file.file.name.rsplit("/", 1)[-1], content)},
-        )
+        # Marked before it is sent, as a line is.
+        attachment.sha_attachment_id = UNCONFIRMED_HIE_ID
+        attachment.save(update_fields=["sha_attachment_id", "updated_at"])
+        try:
+            body = hie_api.call(
+                "POST",
+                "/claims/attachments",
+                transaction_type="E_CLAIM",
+                branch=branch,
+                organization_id=org,
+                data={
+                    "consent_token": visit.consent_token,
+                    "document_type": attachment.sha_document_type,
+                    "intervention_code": attachment.intervention_code
+                    or _primary_intervention(visit),
+                },
+                files={"file_blob": (attachment.file.file.name.rsplit("/", 1)[-1], content)},
+            )
+        except (hie_api.HieError, hie_api.HieNotConfigured) as exc:
+            if _not_on_shas_claim(exc):
+                attachment.sha_attachment_id = ""
+                attachment.save(update_fields=["sha_attachment_id", "updated_at"])
+                raise_from(exc)
+            label = attachment.sha_document_type.replace("_", " ").lower()
+            raise _maybe_added(f"the {label}", exc, "file") from None
         attachment.sha_attachment_id = str((body or {}).get("id") or "")[:64] or UNKNOWN_HIE_ID
         attachment.save(update_fields=["sha_attachment_id", "updated_at"])
         sent["attachments"] += 1
@@ -983,8 +1049,11 @@ def sync_claim(claim, user):
 
 # Recorded when the HIE accepted an item but its response carried no id.
 UNKNOWN_HIE_ID = "added"
-# Recorded when a line's send got no answer: it may or may not be on SHA's claim.
+# Recorded on a line or an attachment just before it is sent, and kept when the
+# send got no answer: it may or may not be on SHA's claim.
 UNCONFIRMED_HIE_ID = "unconfirmed"
+# The same for a diagnosis, kept in InsuranceClaim.sha_diagnoses as `?code@intervention`.
+UNCONFIRMED_DIAGNOSIS_PREFIX = "?"
 
 
 def _amount(value):
@@ -1000,21 +1069,27 @@ def _line_key(intervention_code, unit_price, quantity):
     return (str(intervention_code or ""), _amount(unit_price), _amount(quantity))
 
 
-def reconcile_unconfirmed_lines(claim, visit):
+def reconcile_unconfirmed(claim, visit):
     """
-    Settle lines whose send got no answer against SHA's own claim
-    (POST /claims/preview → invoices[].lines[], eclaims.openapi.json), using
-    only the fields both sides publish: id, intervention_code, unit_price and
-    quantity. Lines with the same three values are interchangeable for billing.
-    For each such group: SHA lines we have not already recorded (by id, or as
-    accepted without one) are adopted, one per unconfirmed line; the rest were
-    never added and are cleared to be sent. Returns {"adopted", "cleared"}.
+    Settle what was sent with no answer against SHA's own claim
+    (POST /claims/preview, eclaims.openapi.json), using only fields both sides
+    publish. One read covers:
+
+    - lines (invoices[].lines[]: id, intervention_code, unit_price, quantity);
+    - attachments (claim_attachments[]: id, attachment_type, intervention_code);
+    - diagnoses (claim_diagnoses[]: diagnosis_code, intervention_code).
+
+    A line or attachment found there is adopted with SHA's id, one per
+    unconfirmed item; a diagnosis found there is recorded as held and its
+    disclosure audited. The rest were never added and are cleared to be sent.
+    Returns {"lines" | "attachments" | "diagnoses": {"adopted", "cleared"}}.
     """
-    pending = list(
-        claim.lines.filter(sha_line_guid=UNCONFIRMED_HIE_ID).select_related("charge_item")
-    )
-    if not pending:
-        return {"adopted": 0, "cleared": 0}
+    lines = list(claim.lines.filter(sha_line_guid=UNCONFIRMED_HIE_ID))
+    attachments = list(claim.attachments.filter(sha_attachment_id=UNCONFIRMED_HIE_ID))
+    diagnoses = _unconfirmed_diagnoses(claim)
+    result = {kind: {"adopted": 0, "cleared": 0} for kind in ("lines", "attachments", "diagnoses")}
+    if not (lines or attachments or diagnoses):
+        return result
     preview = _call(
         "POST",
         "/claims/preview",
@@ -1023,14 +1098,27 @@ def reconcile_unconfirmed_lines(claim, visit):
         organization_id=claim.organization_id,
         json_body={"consent_token": visit.consent_token},
     )
-    invoices = (preview or {}).get("invoices") if isinstance(preview, dict) else None
+    preview = preview if isinstance(preview, dict) else {}
+    if lines:
+        result["lines"] = _settle_lines(claim, visit, preview, lines)
+    if attachments:
+        result["attachments"] = _settle_attachments(claim, visit, preview, attachments)
+    if diagnoses:
+        result["diagnoses"] = _settle_diagnoses(claim, visit, preview, diagnoses)
+    return result
+
+
+def _settle_lines(claim, visit, preview, pending):
+    """Lines with the same intervention, price and quantity are interchangeable
+    for billing. For each such group, SHA lines we have not already recorded
+    (by id, or as accepted without one) are adopted, one per unconfirmed line."""
     known = set(
         claim.lines.exclude(sha_line_guid__in=("", UNKNOWN_HIE_ID, UNCONFIRMED_HIE_ID)).values_list(
             "sha_line_guid", flat=True
         )
     )
     unclaimed = {}
-    for invoice in invoices or []:
+    for invoice in preview.get("invoices") or []:
         for item in (invoice or {}).get("lines") or []:
             if not isinstance(item, dict) or item.get("is_active") is False:
                 continue
@@ -1065,6 +1153,78 @@ def reconcile_unconfirmed_lines(claim, visit):
     return {"adopted": adopted, "cleared": cleared}
 
 
+def _attachment_key(document_type, intervention_code):
+    return (str(document_type or "").strip().upper(), str(intervention_code or "").strip())
+
+
+def _settle_attachments(claim, visit, preview, pending):
+    """Attachments of the same document type under the same intervention are
+    matched as lines are: SHA's attachments we have not recorded, one per
+    unconfirmed attachment. The preview's `attachment_type` is read as the
+    `document_type` the attachment was sent with (the spec names no other
+    field for it); when the two differ nothing matches, and the attachment is
+    sent again, as before this check existed."""
+    known = set(
+        claim.attachments.exclude(
+            sha_attachment_id__in=("", UNKNOWN_HIE_ID, UNCONFIRMED_HIE_ID)
+        ).values_list("sha_attachment_id", flat=True)
+    )
+    unclaimed = {}
+    for item in preview.get("claim_attachments") or []:
+        if not isinstance(item, dict):
+            continue
+        attachment_id = str(item.get("id") or "")
+        if not attachment_id or attachment_id in known:
+            continue
+        key = _attachment_key(item.get("attachment_type"), item.get("intervention_code"))
+        unclaimed.setdefault(key, []).append(attachment_id)
+    for attachment in claim.attachments.filter(sha_attachment_id=UNKNOWN_HIE_ID):
+        key = _attachment_key(
+            attachment.sha_document_type,
+            attachment.intervention_code or _primary_intervention(visit),
+        )
+        if unclaimed.get(key):
+            unclaimed[key].pop(0)
+    adopted = cleared = 0
+    for attachment in pending:
+        key = _attachment_key(
+            attachment.sha_document_type,
+            attachment.intervention_code or _primary_intervention(visit),
+        )
+        if unclaimed.get(key):
+            attachment.sha_attachment_id = unclaimed[key].pop(0)[:64]
+            adopted += 1
+        else:
+            attachment.sha_attachment_id = ""
+            cleared += 1
+        attachment.save(update_fields=["sha_attachment_id", "updated_at"])
+    return {"adopted": adopted, "cleared": cleared}
+
+
+def _settle_diagnoses(claim, visit, preview, pending):
+    """A diagnosis is one (ICD-11 code, intervention) pair on SHA's claim:
+    found there, it is held (and its disclosure audited); not found, it is
+    cleared to be sent."""
+    on_claim = set()
+    for item in preview.get("claim_diagnoses") or []:
+        if isinstance(item, dict):
+            on_claim.add(
+                (
+                    str(item.get("diagnosis_code") or "").strip().upper(),
+                    str(item.get("intervention_code") or "").strip(),
+                )
+            )
+    held = _held_diagnoses(claim, visit)
+    found = {(icd, i) for icd, i in pending if (icd.strip().upper(), i) in on_claim}
+    held.update(found)
+    claim.sha_diagnoses = _stored_diagnoses(held, visit)
+    claim.save(update_fields=["sha_diagnoses", "updated_at"])
+    codes = sorted({icd for icd, _ in found})
+    if codes:
+        _audit_diagnosis_disclosure(claim, visit, codes, "/claims/diagnoses")
+    return {"adopted": len(found), "cleared": len(pending) - len(found)}
+
+
 def remove_line(claim, line):
     """Take a line off the HIE claim (PATCH /claims/lines) before it leaves ours,
     so SHA is never billed for a service the claim no longer carries."""
@@ -1076,7 +1236,7 @@ def remove_line(claim, line):
             field="lines",
         )
     if line.sha_line_guid == UNCONFIRMED_HIE_ID:
-        reconcile_unconfirmed_lines(claim, visit)
+        reconcile_unconfirmed(claim, visit)
         line.refresh_from_db()
         if not line.sha_line_guid:
             return  # never reached SHA's claim: nothing to take off there
@@ -1098,6 +1258,17 @@ def remove_line(claim, line):
 
 def remove_attachment(claim, attachment):
     visit = claim.sha_visit
+    if attachment.sha_attachment_id == UNCONFIRMED_HIE_ID:
+        if visit is None or visit.status != ShaVisit.STATUS_OPEN:
+            raise ShaError(
+                "This document may be on SHA's claim and the visit is no longer open — it can't "
+                "be checked or removed here.",
+                field="file",
+            )
+        reconcile_unconfirmed(claim, visit)
+        attachment.refresh_from_db()
+        if not attachment.sha_attachment_id:
+            return  # never reached SHA's claim: nothing to take off there
     if attachment.sha_attachment_id == UNKNOWN_HIE_ID:
         raise ShaError(
             "SHA accepted this document without returning its id, so it can't be removed from "

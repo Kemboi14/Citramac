@@ -196,6 +196,9 @@ does, the earlier entry carries an italic pointer. Read the latest entry on a to
   can go once ended-unsigned drafts are shown through the summary view.
 - Clinical (2026-12-07): whether a dose or dispense against an allergy recorded after the order
   should be blocked outright rather than allowed with a reason.
+- 2026-12-23: every order in force on a discharge line; the real time of a late-charted dose;
+  all-branch HIE checks as a background job; what "Care team" means; the preview's
+  `attachment_type` to confirm in UAT.
 
 ### 2026-09-18 — documented exception to §1: `fhir.resources.R4B` for construction
 
@@ -3659,3 +3662,76 @@ The meeting entry and the address / POA entry were checked against the code. Fix
 
 Reversibility: cheap. There are no migrations and no signed record is rewritten. A structured
 address made non-current by a flat edit is kept.
+
+### 2026-12-23 — gaps closed against the 2026-12-19 entries; allergies at registration
+
+On the owner's request ("improve, find gaps and fix"). The four 2026-12-19 entries (HIE
+connectivity, the HIE call log, roles and permissions, medication orders) were checked against the
+code. No migrations.
+
+1. **Allergies at registration.** Registration (a returning client or an edit) no longer clears or
+   downgrades an allergy status that triage or a clinician recorded (`_registration_allergy_status`).
+   It may still record "none" on a record that knows nothing, and a newly reported allergy, which is
+   kept unconfirmed beside the existing ones.
+2. **Medication.**
+   - **Early doses.** A MISSED dose charted late, or an older round charted after a later one, is a
+     second dose inside the gap and needs a reason. Before, only unscheduled doses needed one.
+   - **Dispensing by ingredient.** An order naming an ingredient is charged at the tariff of the
+     product handed over, and "not charged" names that product.
+   - **Discharge.**
+     - Malformed lines and an order on two lines are a 400.
+     - An amended summary that changes a line to STOP or CHANGE stops the order.
+   - **Nursing care page.** The old MAR list is read-only history, with the early-dose reason
+     shown. Its Give/Refuse buttons bypassed the timing checks, and Refuse always failed. Doses
+     are charted in the MAR panel. `ipd/mar/` refuses a stopped order.
+   - **The missed-dose sweep** marks only regular doses of active orders (not PRN, not depot) and
+     keeps any note already on the row.
+   - **Locking.** Recording a dose locks the order before the dose row, as `administer_order` does,
+     so the two routes cannot deadlock.
+3. **Roles and teams.**
+   - **Unassigned tasks reach a team.** Legal-status tasks with no responsible psychiatrist were
+     owned by "Responsible clinician", and discharge planning by "Care team", but neither name
+     matched any team (`task_teams.TEAM_ROLE_KEYS`):
+     - "Responsible clinician" now reaches psychiatrists;
+     - "Care team" reaches psychiatrists, doctors and clinical officers. These are the roles that
+       hold the discharge summary and prescribing permissions; nurses hold neither.
+     - A test checks that every owner name in the code reaches a role.
+     - A group follow-up is assigned to the session's facilitator.
+   - **Team notifications.** Unassigned tasks now notify their team
+     (`task_notify.team_task_raised`), only staff who can see the record's branch, with the same
+     non-clinical card.
+   - **Merged roles.** A merged legacy role ("Therapist", "Billing Clerk") resolves to its standard
+     role. It is never handed out again or recreated, and a retired role is never returned.
+   - **Folded permissions.** An old codename is read as its replacement wherever a permission is
+     checked (`catalogue.current_codename`), legal-form signers included.
+4. **DHA HIE.**
+   - **Write-ahead for claims.** A claim line, document or diagnosis is marked unconfirmed *before*
+     it is sent. A worker stopped mid-call therefore never leads to a second send.
+     - The mark is cleared only when nothing was sent or SHA refused (4xx).
+     - Otherwise the next sync first checks SHA's claim (`/claims/preview`: `claim_attachments[]`,
+       `claim_diagnoses[]`), adopts what SHA holds and sends the rest.
+     - **VERIFY in UAT:** that the preview's `attachment_type` is the `document_type` we sent. If
+       it is not, nothing matches and the document is sent again, as before.
+   - **Timeouts.** A repeated sign-in is held to what is left of the retry deadline. A repeated
+     write with less than the connect timeout + 5 s left is not sent (`never sent`), rather than
+     going out with a 1 s read timeout.
+   - **Sign-in failures.** A sign-in 502/504 counts towards the connection guard, and a 503 does
+     not. Gateway answers are retried like other calls; refused credentials are not.
+   - **Call log.**
+     - Test Connection is logged PENDING before it signs in.
+     - The log search accepts the reference staff see ("trace …", "(HIE log …)").
+     - A call made for a branch is logged under the branch's organisation.
+   - **SHR consents.** Resending the consent OTP and refreshing the consent token take the
+     consent lock and re-read the consent.
+   - **The UAT probe** reads the security-label catalogue fresh, not from the day's cache.
+
+Left for the owner (not built, §7):
+- whether every ward order in force must have a discharge line;
+- recording the time a late-charted dose was actually given (it is recorded at charting time);
+- moving Test Connection and callback registration for all branches into a background job (they
+  run in the request, within gunicorn's 120 s);
+- whether "Care team" should mean the client's own care team rather than these roles;
+- assigned legal-status tasks notifying the responsible psychiatrist.
+
+Reversibility: cheap. There are no migrations and no data is rewritten. The missed-dose sweep marks
+fewer rows from now on.

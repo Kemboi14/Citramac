@@ -1190,7 +1190,8 @@ def check_dose_timing(entry, order, early_reason=""):
     - stat: once only, across the order and the orders it replaced;
     - depot: not again within 24 h (as the depot clinic, depots.py);
     - regular: an unscheduled dose, or a round dose after an unscheduled one,
-      within the order's shortest gap between rounds needs a reason.
+      within the order's shortest gap between rounds needs a reason; so does
+      a MISSED dose charted late, or a round dose no later than one given.
     PRN orders keep their written maximum per 24 h (record_administration)."""
     from apps.ipd_ward.models import MedicationAdministration
 
@@ -1228,8 +1229,15 @@ def check_dose_timing(entry, order, early_reason=""):
     recent = list(given.filter(administered_at__gt=now - gap))
     if not recent:
         return ""
-    if _on_round(entry) and all(_on_round(e) for e in recent):
-        return ""  # an ordinary round, even if the last one was late
+    if (
+        entry.status != "MISSED"
+        and _on_round(entry)
+        and all(_on_round(e) and e.scheduled_time < entry.scheduled_time for e in recent)
+    ):
+        # An ordinary round after the earlier rounds, even if the last one was
+        # late. A MISSED dose charted late, or an older round charted after a
+        # later one, is a second dose close to the last and needs a reason.
+        return ""
     reason = (early_reason or "").strip()
     if not reason:
         last = recent[0]
@@ -1379,18 +1387,39 @@ def record_missed_doses(now=None):
     24 h becomes MISSED too. Depot doses stay open until recorded, and PRN and
     stat orders have no dose times. A MISSED dose can still be charted late.
     Returns how many rows were written. Cross-tenant (run by the beat task)."""
+    from django.db.models import Case, F, TextField, Value, When
+    from django.db.models.functions import Concat
+
     from apps.ipd_ward.models import Admission, MedicationAdministration
 
     from .services import CURRENT_ADMISSION_STATUSES
 
     now = now or timezone.now()
     cutoff = now - timedelta(hours=24)
-    written = MedicationAdministration.objects.filter(
-        status="SCHEDULED",
-        scheduled_time__lt=cutoff,
-        prescription_item__isnull=False,
-        admission__status__in=CURRENT_ADMISSION_STATUSES,
-    ).update(status="MISSED", notes=MISSED_NOTE, updated_at=now)
+    # Only a regular dose of an order still in force is missed: a PRN row is an
+    # offer, a depot stays open until recorded, and a stopped order's rows are
+    # not doses due. A note already on the row is kept, the reason appended.
+    written = (
+        MedicationAdministration.objects.filter(
+            status="SCHEDULED",
+            scheduled_time__lt=cutoff,
+            prescription_item__isnull=False,
+            prescription_item__status="active",
+            prescription_item__is_prn=False,
+            is_prn=False,
+            admission__status__in=CURRENT_ADMISSION_STATUSES,
+        )
+        .exclude(prescription_item__frequency__in=list(INTERVAL_FREQUENCIES))
+        .update(
+            status="MISSED",
+            notes=Case(
+                When(notes="", then=Value(MISSED_NOTE)),
+                default=Concat(F("notes"), Value("\n" + MISSED_NOTE)),
+                output_field=TextField(),
+            ),
+            updated_at=now,
+        )
+    )
     for admission in Admission.objects.filter(status__in=CURRENT_ADMISSION_STATUSES):
         for item in admission_orders(admission).filter(status="active", is_prn=False):
             if interval_days(item):
@@ -1615,11 +1644,15 @@ def record_administration(
     double-tap, or a retry) recording the same dose at once record it once; the
     second gets "already recorded". A given dose also locks its order, so two
     doses given together can't both pass the 24 h maximum or the timing check
-    (check_dose_timing) on the same count."""
+    (check_dose_timing) on the same count. The order is locked before the dose
+    row, in the same order as administer_order, so the two can't deadlock."""
+    order = None
+    if entry.prescription_item_id:
+        order_model = type(entry)._meta.get_field("prescription_item").related_model
+        order = order_model.objects.select_for_update().get(pk=entry.prescription_item_id)
     entry = type(entry).objects.select_for_update().get(pk=entry.pk)
     if entry.status not in ("SCHEDULED", "MISSED"):
         raise ValidationError({"detail": "This dose has already been recorded."})
-    order = entry.prescription_item if entry.prescription_item_id else None
     if order is not None:
         # The order decides the checks, whichever route created the MAR row
         # (ipd/mar/ rows were created with these flags off).
@@ -1646,9 +1679,8 @@ def record_administration(
         if entry.is_prn and not (indication or "").strip():
             raise ValidationError({"prn_indication": "Say why the PRN dose is being given now."})
         if order:
-            # Lock the order: two doses recorded together can't both pass the
-            # 24 h maximum or the timing check on the same count.
-            order = type(order).objects.select_for_update().get(pk=order.pk)
+            # The order was locked above: two doses recorded together can't
+            # both pass the 24 h maximum or the timing check on the same count.
             entry.early_dose_reason = check_dose_timing(entry, order, early_reason)
         if (
             entry.is_prn

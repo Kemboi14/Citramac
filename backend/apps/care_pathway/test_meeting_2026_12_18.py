@@ -434,6 +434,28 @@ class GapFixTests(MeetingTestCase):
         fields = {f for _, f in triage_v5.safety_problems(observer, "RED")}
         self.assertIn("safety_observer_staff", fields)
 
+    def test_registration_never_clears_a_known_allergy(self):
+        pid = self.register(allergy_status="ACTIVE_ALLERGIES", allergy_details="Penicillin").data[
+            "patient_id"
+        ]
+        self.assertEqual(self.patient(pid).allergy_status, "ACTIVE_ALLERGIES")
+        # An edit, and a returning-client registration, saying "none" leave it alone.
+        self.assertEqual(self.edit(pid, allergy_status="NONE").status_code, 200)
+        self.assertEqual(self.patient(pid).allergy_status, "ACTIVE_ALLERGIES")
+        self.register(patient_id=pid, allergy_status="NONE")
+        self.assertEqual(self.patient(pid).allergy_status, "ACTIVE_ALLERGIES")
+        # A newly reported allergy is still recorded, unconfirmed, beside the known one.
+        self.edit(pid, allergy_status="ACTIVE_ALLERGIES", allergy_details="Latex")
+        with platform_admin_context():
+            records = set(self.patient(pid).allergy_records.values_list("substance", flat=True))
+        self.assertEqual(records, {"Penicillin", "Latex"})
+
+    def test_registration_records_none_only_when_nothing_is_known(self):
+        pid = self.register(allergy_status="NONE").data["patient_id"]
+        self.assertEqual(self.patient(pid).allergy_status, "NONE")
+        self.edit(pid, allergy_status="ACTIVE_ALLERGIES", allergy_details="Sulfa")
+        self.assertEqual(self.patient(pid).allergy_status, "ACTIVE_ALLERGIES")
+
 
 class FacilitySettingsAuditTests(FacilitySettingsTests):
     def test_a_custom_area_left_out_is_hidden_and_the_change_audited(self):

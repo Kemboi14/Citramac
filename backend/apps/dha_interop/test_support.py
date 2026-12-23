@@ -46,6 +46,7 @@ class FakeHie:
         self.routes = {}
         self.calls = []
         self.token_calls = 0
+        self.token_requests = []  # kwargs of each sign-in POST (timeout, …)
         self.token_answers = []
         self.sleeps = []
         self.configured = configured
@@ -79,6 +80,7 @@ class FakeHie:
 
     def _token(self, url, **kwargs):
         self.token_calls += 1
+        self.token_requests.append(kwargs)
         if self.token_answers:
             answer = self.token_answers.pop(0)
             if isinstance(answer, Exception):
