@@ -1,0 +1,9 @@
+[Unit]
+Description=Citramac weekly restore drill, Sunday 03:30 UTC (06:30 EAT)
+
+[Timer]
+OnCalendar=Sun *-*-* 03:30:00 UTC
+Persistent=true
+
+[Install]
+WantedBy=timers.target

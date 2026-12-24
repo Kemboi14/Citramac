@@ -3735,3 +3735,26 @@ Left for the owner (not built, §7):
 
 Reversibility: cheap. There are no migrations and no data is rewritten. The missed-dose sweep marks
 fewer rows from now on.
+
+### 2026-12-24 — scheduled backups, restore drills and the backup heartbeat (DHA G01–G08)
+
+On the owner's instruction ("open cron backup and recovery, and continue"), lifting the
+2026-12-09 hold on backups. Status per gap: `docs/security/DHA_GAP_TRACKER.md`. Runbook:
+`infra/vps/backup/README.md`.
+
+1. **On each VPS** (`infra/vps/backup/citramac-backup`, installed by `install.sh`, systemd
+   timers, not part of the auto-deploy):
+   - A nightly backup. It dumps the database with owners and grants, the roles, and the
+     uploaded files into the vault.
+   - It copies the backup off the server, encrypted with age to a key held off the server.
+   - A weekly restore drill into a scratch database, which is then dropped.
+2. **In the application**: each run is a `BackupRun` (append-only, `sysadmin_audit 0016`). An
+   hourly check alerts platform admins in-app, by email and SMS when a backup or drill is
+   overdue, failed, or has no off-server copy. It stays quiet until a server first reports,
+   unless `BACKUP_HEARTBEAT_REQUIRED` is set.
+
+Not done here: installing on demo or live, choosing the off-server store, making the key. The
+register's wording for G01–G07 still has to be checked against the tracker rows.
+
+Reversibility: cheap. One additive table; the host job is removed by disabling its timers.
+Backups never change the database they read.

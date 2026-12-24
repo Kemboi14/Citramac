@@ -191,3 +191,72 @@ class AuditSeal(models.Model):
 
     def delete(self, *args, **kwargs):
         raise PermissionError("AuditSeal rows are append-only and cannot be deleted.")
+
+
+class BackupRun(models.Model):
+    """One run of the server's backup job or restore drill (DHA gaps G01-G08).
+
+    The job runs on the host, outside the application (infra/vps/backup), and
+    reports each run here with `manage.py record_backup_run`. The hourly
+    heartbeat (apps.sysadmin_audit.backups) alerts platform admins when a
+    backup or drill is overdue, failed, or left no off-server copy, so a job
+    that stops running at all is noticed too. Holds checksums, sizes and
+    timings only, never data. Append-only, like the trail.
+    """
+
+    KIND_BACKUP = "BACKUP"
+    KIND_DRILL = "DRILL"
+    KIND_CHOICES = [(KIND_BACKUP, "Backup"), (KIND_DRILL, "Restore drill")]
+
+    OUTCOME_SUCCESS = "SUCCESS"
+    OUTCOME_FAILURE = "FAILURE"
+    OUTCOME_CHOICES = [(OUTCOME_SUCCESS, "Success"), (OUTCOME_FAILURE, "Failure")]
+
+    OFFSITE_COPIED = "COPIED"
+    OFFSITE_NOT_CONFIGURED = "NOT_CONFIGURED"
+    OFFSITE_FAILED = "FAILED"
+    OFFSITE_NOT_APPLICABLE = "N/A"
+    OFFSITE_CHOICES = [
+        (OFFSITE_COPIED, "Copied off the server"),
+        (OFFSITE_NOT_CONFIGURED, "No off-server destination configured"),
+        (OFFSITE_FAILED, "Off-server copy failed"),
+        (OFFSITE_NOT_APPLICABLE, "Not applicable"),
+    ]
+
+    recorded_at = models.DateTimeField(auto_now_add=True)
+    kind = models.CharField(max_length=10, choices=KIND_CHOICES)
+    outcome = models.CharField(max_length=10, choices=OUTCOME_CHOICES)
+    started_at = models.DateTimeField()
+    finished_at = models.DateTimeField()
+    host = models.CharField(max_length=100, blank=True)
+    environment = models.CharField(max_length=30, blank=True)
+    # The backup set: the database dump, and for BACKUP the uploaded files.
+    # A drill names the set it restored.
+    backup_name = models.CharField(max_length=200, blank=True)
+    dump_sha256 = models.CharField(max_length=64, blank=True)
+    size_bytes = models.BigIntegerField(null=True, blank=True)
+    offsite = models.CharField(
+        max_length=20, choices=OFFSITE_CHOICES, default=OFFSITE_NOT_APPLICABLE
+    )
+    # Drill only: tables restored, and the time to a usable database (RTO).
+    tables_restored = models.PositiveIntegerField(null=True, blank=True)
+    # Short, operator-facing; the job never puts row content here.
+    detail = models.CharField(max_length=500, blank=True)
+
+    objects = AppendOnlyQuerySet.as_manager()
+
+    class Meta:
+        ordering = ["-finished_at"]
+        indexes = [models.Index(fields=["kind", "-finished_at"])]
+
+    @property
+    def duration_seconds(self):
+        return int((self.finished_at - self.started_at).total_seconds())
+
+    def save(self, *args, **kwargs):
+        if self.pk and BackupRun.objects.filter(pk=self.pk).exists():
+            raise PermissionError("BackupRun rows are append-only and cannot be modified.")
+        super().save(*args, **kwargs)
+
+    def delete(self, *args, **kwargs):
+        raise PermissionError("BackupRun rows are append-only and cannot be deleted.")
