@@ -1,7 +1,7 @@
 # CITRAMAC — DHA gap register tracker
 
 Source: *CITRAMAC — DHA Gap Register & Remediation Plan*, v1.1, 8 December 2026.
-Updated 2026-12-24. Statuses: NOT_STARTED, IN_PROGRESS, IMPLEMENTED, TESTED,
+Updated 2026-12-14. Statuses: NOT_STARTED, IN_PROGRESS, IMPLEMENTED, TESTED,
 DEPLOYED, VERIFIED_EXTERNALLY, BLOCKED, MANAGEMENT_APPROVAL_REQUIRED.
 
 A status says only what has been shown. **TESTED** means automated tests ran and
@@ -41,25 +41,13 @@ against PostgreSQL in this pass (DB-free tests, lint, bandit and
 | G31 | IMPLEMENTED | `backend/gunicorn.conf.py`: the master writes `SYSTEM_START` when ready and `SYSTEM_STOP` on exit (no organisation; host and pid). A failed write is logged and never blocks start or stop. `sysadmin_audit 0015`. Super Admin audit log can filter them. | `SystemEventTests`; hook run with the database down |
 | G33 | IMPLEMENTED | Every CSV / Excel download (`documents.tabular.respond`) writes an `EXPORT` row with its format and row count per sheet. The client billing CSV export now records its row count. | `test_tabular.py::RespondTests` |
 
-## Done 2026-12-24: backups (G01–G07, G08 backup heartbeat)
+## Not started: leave backups alone (owner, 2026-12-09)
 
-The owner's 2026-12-09 hold on backups was lifted on 2026-12-24. The register's own wording
-for G01–G07 was not in the repo when this was done. The work covers scheduled
-backups, encryption, off-server copies, retention, restore drills, RTO / RPO
-and monitoring. Check each row against the register before treating it as
-closed. IMPLEMENTED, not TESTED as defined above: the database tests ran on
-PostgreSQL **16** (not 18) as the non-superuser `citramac_app`. Not installed on
-either server. Runbook: `infra/vps/backup/README.md`.
+G01, G02, G03, G04, G05, G06, G07, and the backup-heartbeat part of G08.
 
-| Gap | Status | What | Evidence |
-|---|---|---|---|
-| G01–G07 | IMPLEMENTED | `infra/vps/backup/citramac-backup` runs from systemd timers (nightly backup 01:30 UTC; Sunday restore drill 03:30 UTC). It does the following: (1) refuses to run unless the vault is mounted, and waits out an auto-deploy; (2) `pg_dump` (custom format, with owners and grants, as the container superuser so RLS hides nothing), roles without passwords, and the uploaded files; (3) `SHA256SUMS` and a manifest; (4) each file encrypted with age to a public key whose private half is held off the server, copied off with rclone, and the copy's sizes checked; (5) the newest 7 sets kept on the server, longer retention on the store (write-only credential / object lock advised). The drill restores the newest set into a scratch database with owners and grants. It checks the checksums, the table count, the core tables, the uploads archive and the off-server copy, records the restore time (the RTO), then drops the scratch database. A quarterly manual drill from the off-server copy, and a full server recovery procedure, are in the runbook. RPO: 24 hours. | End-to-end, 2026-12-24, on a local PostgreSQL 16 with kubectl stood in: backup (227 tables), off-server copy, drill passed (97 s), decrypting the off-server copy with the private key and checking its checksums. Failure paths each recorded as FAILURE: no vault, a tampered dump, a missing off-server copy, no age key. |
-| G08 (backups) | IMPLEMENTED | Every run is recorded as an append-only `BackupRun` (`manage.py record_backup_run`; ORM + trigger, `sysadmin_audit 0016`). The hourly `check_backup_heartbeat` alerts platform admins in-app, by email and SMS when: there has been no successful backup for 26 h; the newest backup failed or has no off-server copy; there has been no successful drill for 8 days; or the newest drill failed. It alerts once a day per problem. It stays quiet until a server first reports, unless `BACKUP_HEARTBEAT_REQUIRED` is set. | `sysadmin_audit/test_backups.py` (14 tests, PostgreSQL 16 as `citramac_app`); the full `sysadmin_audit` suite passed (78) |
-
-To finish: install on demo, then live (`infra/vps/backup/install.sh`). Choose
-the off-server store and give it a write-only credential. Keep the age private
-key off the servers, in two places. Set `BACKUP_HEARTBEAT_REQUIRED=true` in each
-overlay. Run the first drill, then update these rows to DEPLOYED.
+2026-12-26: backups are a separate project (`cron-backup-and-recovery`, owner's
+instruction), not part of this repo. Its `docs/citramac.md` shows how to set it
+up on these servers. Nothing is installed on either server yet.
 
 ## Not started: needs a decision before code
 

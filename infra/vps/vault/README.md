@@ -33,8 +33,7 @@ start empty on the plain disk.
 ## Keys
 
 - The passphrase is held by the owner, off the server. Losing it loses the
-  data on that server; the off-server backups (`infra/vps/backup`) are encrypted
-  to a separate key.
+  data on that server (backups G01–G07 are a separate programme).
 - Change it with `cryptsetup luksChangeKey /srv/citramac-vault.luks`.
 - `/srv/citramac-vault.luks.header` is a header backup. With the passphrase it
   restores a damaged header. Keep a copy off the server. After changing the

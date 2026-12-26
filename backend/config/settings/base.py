@@ -326,12 +326,6 @@ CELERY_BEAT_SCHEDULE = {
         "task": "apps.sysadmin_audit.tasks.verify_audit_trail",
         "schedule": crontab(hour=2, minute=40),
     },
-    # Backup heartbeat (apps.sysadmin_audit.backups): overdue / failed backups
-    # and restore drills, missing off-server copies.
-    "check-backup-heartbeat": {
-        "task": "apps.sysadmin_audit.tasks.check_backup_heartbeat",
-        "schedule": crontab(minute=25),
-    },
     # Durable HIE outbox (guide.md §4): deliver queued / retry-due resources.
     "drain-hie-outbox": {
         "task": "apps.dha_interop.tasks.drain_hie_outbox",
@@ -786,11 +780,6 @@ AUDIT_SEAL_KEY = env("AUDIT_SEAL_KEY", default="")
 AUDIT_SEAL_PREVIOUS_KEYS = env("AUDIT_SEAL_PREVIOUS_KEYS", default="")
 # Which deployment wrote an audit row (demo, live, staging, ...).
 ENVIRONMENT_NAME = env("ENVIRONMENT_NAME", default="development")
-# Backup heartbeat (apps.sysadmin_audit.backups). REQUIRED: alert even before
-# the server's backup job has reported once; set where the job is installed.
-BACKUP_MAX_AGE_HOURS = env.int("BACKUP_MAX_AGE_HOURS", default=26)
-BACKUP_DRILL_MAX_AGE_DAYS = env.int("BACKUP_DRILL_MAX_AGE_DAYS", default=8)
-BACKUP_HEARTBEAT_REQUIRED = env.bool("BACKUP_HEARTBEAT_REQUIRED", default=False)
 SENTRY_RELEASE = env("SENTRY_RELEASE", default="") or None
 init_sentry(SENTRY_DSN, SENTRY_ENVIRONMENT, SENTRY_RELEASE)
 

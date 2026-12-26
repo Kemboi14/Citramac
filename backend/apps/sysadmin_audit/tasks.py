@@ -38,14 +38,3 @@ def verify_audit_trail():
             sms_text="CITRAMAC: the audit trail integrity check failed. Check the platform console.",
         )
     return {"ok": result["ok"], "checked": result["checked"], "problems": len(result["problems"])}
-
-
-@shared_task
-def check_backup_heartbeat():
-    """Hourly: alert platform admins when a backup or restore drill is overdue,
-    failed, or left no off-server copy (apps.sysadmin_audit.backups)."""
-    from . import backups
-
-    result = backups.check()
-    backups.alert(result)
-    return {"ok": result["ok"], "problems": [p["code"] for p in result["problems"]]}
