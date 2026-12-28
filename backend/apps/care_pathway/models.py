@@ -1377,7 +1377,9 @@ class InterventionRecord(TenantScopedModel):
     note = models.TextField(blank=True)  # "What was done"
     response = models.TextField(blank=True)
     outcome = models.TextField(blank=True)
-    next_action = models.CharField(max_length=255, blank=True)
+    next_action = models.TextField(blank=True)
+    # A signed medical review's codes and what signing it changed (medical_review.py).
+    medical_review = models.JSONField(default=dict, blank=True)
     completes_activity = models.BooleanField(default=False)
     billable = models.BooleanField(default=False)
     billing_service = models.ForeignKey(

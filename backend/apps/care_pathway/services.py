@@ -1868,7 +1868,7 @@ def record_intervention(user, patient, data, activity=None):
         from .triage_care_plan import work_recorded
 
         work_recorded(activity, user, record.completes_activity)
-        if not record.completes_activity:
+        if not record.completes_activity and not data.get("keeps_activity_open"):
             from .care_plan_delivery import complete_when_sessions_delivered
 
             complete_when_sessions_delivered(activity, user)
@@ -1911,6 +1911,10 @@ def void_intervention(user, record, reason, after=None):
         if not charge.billed_as():
             charge.voided_at = now
             charge.save(update_fields=["voided_at", "updated_at"])
+    if record.medical_review:
+        from . import medical_review
+
+        medical_review.corrected(record, user)
     return record
 
 

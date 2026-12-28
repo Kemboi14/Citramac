@@ -1145,7 +1145,7 @@ class CareTaskView(APIView):
             raise ValidationError(
                 {"status": "Use the psychiatric review inbox to start or complete this task."}
             )
-        from . import allergy_review, legal_status
+        from . import allergy_review, legal_status, medical_review
 
         if task.focus_type == allergy_review.FOCUS:
             # Done by confirming, refuting or resolving the allergy, so the record
@@ -1153,6 +1153,8 @@ class CareTaskView(APIView):
             raise ValidationError(
                 {"status": "Confirm or refute the suspected allergy on the Allergies page."}
             )
+        if task.focus_type == medical_review.RE_REVIEW_FOCUS:
+            raise ValidationError({"status": "Sign the medical review to complete this task."})
         if task.focus_type == legal_status.TASK_FOCUS:
             # Legal-status tasks are completed through Legal & consent, which
             # writes the LegalStatus event; a bare status change would skip it.

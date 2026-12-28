@@ -1,170 +1,250 @@
-import type { ReactNode } from "react";
-import { getMedicalReviewSummary, type VitalRow } from "../../../../lib/carePathwayApi";
-import { formatDateTime } from "../../shared/format";
-import { ErrorNote } from "../../shared/ui";
-import { useRecordData } from "../useRecordData";
+import { Fragment, useId, useState, type ReactNode } from "react";
+import {
+  ORDER_STATUS_LABEL,
+  type MedicalReviewSummary as Summary,
+  type VitalRow,
+} from "../../../../lib/carePathwayApi";
+import { formatDate, formatDateTime } from "../../shared/format";
+import { TABLE, TD, TH } from "../../shared/styles";
+import { Tag } from "../../shared/ui";
 
-// The EWS response colours the observation charts use (ChartsView).
-const TONE: Record<string, string> = {
-  ok: "border-brand-green bg-brand-green-tint text-brand-green-dark",
-  warn: "border-priority-orange bg-priority-orange-tint text-priority-orange",
-  bad: "border-priority-red bg-priority-red-tint text-priority-red",
-};
+const HOUR = 3_600_000;
+const TONE = new Map([
+  ["warn", "text-priority-orange"],
+  ["bad", "text-priority-red"],
+]);
 
-function Section({
-  title,
-  source,
-  children,
+function DataTable({
+  label,
+  columns,
+  rows,
 }: {
-  title: string;
-  source?: string;
-  children: ReactNode;
+  label: string;
+  columns: string[];
+  rows: { id: string; cells: ReactNode[] }[];
 }) {
   return (
-    <section className="border-t border-surface-border py-2.5 first:border-t-0">
-      <h4 className="text-[11px] font-bold uppercase tracking-[.35px] text-ink-500">
-        {title}
-        {source && (
-          <span className="ml-2 font-normal normal-case tracking-normal text-ink-400">
-            {source}
-          </span>
-        )}
-      </h4>
-      <div className="mt-1.5 text-[13px] text-ink-900">{children}</div>
-    </section>
+    <div className="overflow-x-auto border border-surface-border">
+      <table
+        aria-label={label}
+        className={`${TABLE} [&_td:first-child]:min-w-[104px] [&_tbody_tr:last-child_td]:border-b-0`}
+      >
+        <thead>
+          <tr>
+            {columns.map((column) => (
+              <th key={column} scope="col" className={TH}>
+                {column}
+              </th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((row) => (
+            <tr key={row.id}>
+              {row.cells.map((cell, index) => (
+                <td key={columns.at(index)} className={TD}>
+                  {cell || cell === 0 ? cell : "—"}
+                </td>
+              ))}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
   );
 }
 
-function None({ children }: { children: ReactNode }) {
-  return <p className="text-ink-500">{children}</p>;
+/** A score is a call to act only while its readings are recent. */
+function isOld(vitals: VitalRow, now: number) {
+  return now - new Date(vitals.recorded_at).getTime() >= 24 * HOUR;
 }
 
-function vitalParts(v: VitalRow): string[] {
-  const parts: string[] = [];
-  if (v.systolic_bp != null && v.diastolic_bp != null)
-    parts.push(`BP ${v.systolic_bp}/${v.diastolic_bp}`);
-  if (v.heart_rate != null) parts.push(`HR ${v.heart_rate}`);
-  if (v.respiratory_rate != null) parts.push(`RR ${v.respiratory_rate}`);
-  if (v.temperature_c != null) parts.push(`Temp ${v.temperature_c} °C`);
-  if (v.spo2 != null) parts.push(`SpO₂ ${v.spo2}%${v.supplemental_o2 ? " (on O₂)" : ""}`);
-  if (v.blood_glucose_mmol != null) parts.push(`Glucose ${v.blood_glucose_mmol} mmol/L`);
-  if (v.consciousness) parts.push(`AVPU ${v.consciousness}`);
-  return parts;
-}
-
-/** Medical review — what the record already holds, read-only, so the reviewer
- * starts from the latest observations, allergies, medicines and medical
- * history instead of asking again. Nothing here is copied or stored. */
-export function MedicalReviewSummary({ patientId }: { patientId: string }) {
-  const { data, error } = useRecordData(
-    patientId,
-    0,
-    (token) => getMedicalReviewSummary(token, patientId),
-    "Couldn't load the medical review summary.",
+/** The few things in the record that need action before deciding. Everything
+ * else stays in its own record, one click away (MedicalReviewSummary). */
+export function MedicalReviewWarnings({ data, now }: { data: Summary; now: number }) {
+  const { vitals, labs } = data;
+  const warnings: string[] = [];
+  if (vitals?.ews && !isOld(vitals, now) && vitals.ews.response.tone !== "ok")
+    warnings.push(`${vitals.ews.label} — ${vitals.ews.response.text}`);
+  const open = labs.results.filter((r) => r.critical || r.needs_acknowledging);
+  if (open.length)
+    warnings.push(
+      `Laboratory results needing attention: ${open.map((r) => `${r.name} ${r.value} ${r.unit}`.trim()).join(", ")}.`,
+    );
+  if (!warnings.length) return null;
+  return (
+    <ul className="flex flex-col gap-1 text-[13px] font-semibold text-priority-orange">
+      {warnings.map((text) => (
+        <li key={text}>{text}</li>
+      ))}
+    </ul>
   );
-  if (error) return <ErrorNote>{error}</ErrorNote>;
-  if (!data) return <p className="text-[13px] text-ink-500">Loading…</p>;
-  const { vitals, allergies, medicines, reported_medicines, intake } = data;
+}
+
+type Tab = "diagnoses" | "medicines" | "laboratory" | "vitals" | "history";
+
+/** What the record holds, read-only: one table at a time, none until asked for.
+ * Allergies, priority and alerts are in the client banner above, and earlier
+ * reviews on the History tab, so neither is repeated. */
+export function MedicalReviewSummary({ data }: { data: Summary }) {
+  const id = useId();
+  const [open, setOpen] = useState<Tab | null>(null);
+  const { diagnoses, vitals, medicines, labs, reported_medicines, intake } = data;
+  const tabs: [Tab, string, number][] = [
+    ["diagnoses", "Diagnoses", diagnoses.length],
+    ["medicines", "Medicines", medicines.length + reported_medicines.length],
+    ["laboratory", "Laboratory", labs.results.length + labs.pending.length],
+    ["vitals", "Vital signs", vitals ? 1 : 0],
+    ["history", "Medical history", intake.history.length],
+  ];
+  const current = tabs.find(([tab]) => tab === open);
 
   return (
     <div>
-      <Section
-        title="Latest vital signs"
-        source={
-          vitals ? `${formatDateTime(vitals.recorded_at)} · ${vitals.recorded_by}` : undefined
-        }
-      >
-        {vitals ? (
-          <>
-            <p>{vitalParts(vitals).join(" · ") || "No values recorded in this set"}</p>
-            {vitals.ews && (
-              <p
-                role="status"
-                className={`mt-1.5 rounded-lg border px-3 py-2 font-semibold ${
-                  TONE[vitals.ews.response.tone] ?? TONE.ok
-                }`}
-              >
-                {vitals.ews.label} — {vitals.ews.response.text}
-              </p>
-            )}
-          </>
-        ) : (
-          <None>No vital signs recorded</None>
+      <div role="group" aria-label="Client record" className="flex flex-wrap gap-2">
+        {tabs.map(([tab, label, count]) => (
+          <button
+            key={tab}
+            type="button"
+            aria-expanded={open === tab}
+            aria-controls={`${id}-panel`}
+            onClick={() => setOpen(open === tab ? null : tab)}
+            className={`border px-3 py-1.5 text-[12.5px] font-semibold transition-colors ${
+              open === tab
+                ? "border-brand-green bg-brand-green-tint text-brand-green"
+                : "border-surface-border text-ink-700 hover:border-brand-green"
+            }`}
+          >
+            {label}
+            {count === 0 && <span className="font-normal text-ink-500"> · none</span>}
+          </button>
+        ))}
+      </div>
+      <div id={`${id}-panel`} className={current ? "mt-3" : ""}>
+        {current && current[2] === 0 && (
+          <p className="text-[13px] text-ink-500">
+            Nothing recorded under {current[1].toLowerCase()}.
+          </p>
         )}
-      </Section>
-
-      <Section title="Allergies">
-        {allergies.length ? (
-          <ul className="flex flex-col gap-1">
-            {allergies.map((a) => (
-              <li key={`${a.substance}-${a.type}`}>
-                <span className="font-semibold">{a.substance}</span>
-                {[a.reaction, a.severity, a.type, a.verified].filter(Boolean).length > 0 && (
-                  <span className="text-ink-500">
-                    {" — "}
-                    {[a.reaction, a.severity, a.type, a.verified].filter(Boolean).join(" · ")}
-                  </span>
-                )}
-              </li>
-            ))}
-          </ul>
-        ) : (
-          <None>No active allergies recorded</None>
+        {open === "diagnoses" && diagnoses.length > 0 && (
+          <DataTable
+            label="Diagnoses"
+            columns={["Date", "Type", "Name (ICD-11)", "Certainty", "Status"]}
+            rows={diagnoses.map((d) => ({
+              id: d.id,
+              cells: [
+                formatDate(d.noted_at),
+                d.primary ? "Primary" : "Secondary",
+                [d.code, d.name].filter(Boolean).join(" "),
+                d.certainty,
+                d.status,
+              ],
+            }))}
+          />
         )}
-      </Section>
-
-      <Section title="Recent prescriptions" source="latest 10">
-        {medicines.length ? (
-          <ul className="flex flex-col gap-1">
-            {medicines.map((m, i) => (
-              <li key={`${m.drug}-${m.prescribed_on}-${i}`}>
-                <span className="font-semibold">{m.drug || "Unnamed medicine"}</span>{" "}
-                {[m.dose, m.route, m.frequency, m.duration].filter(Boolean).join(" · ")}
-                <span className="block text-[11.5px] text-ink-500">
-                  {[m.prescribed_on, m.prescribed_by].filter(Boolean).join(" · ")}
-                </span>
-              </li>
-            ))}
-          </ul>
-        ) : (
-          <None>No prescriptions recorded</None>
+        {open === "medicines" && medicines.length + reported_medicines.length > 0 && (
+          <DataTable
+            label="Medicines"
+            columns={["Medicine", "Dose", "Source", "Status"]}
+            rows={[
+              ...medicines.map((m) => ({
+                id: m.id,
+                cells: [
+                  m.drug,
+                  [m.dose, m.route, m.frequency].filter(Boolean).join(" · "),
+                  "Prescribed here",
+                  m.status === "on-hold" ? (
+                    <Tag tone="risk">{ORDER_STATUS_LABEL[m.status]}</Tag>
+                  ) : (
+                    ORDER_STATUS_LABEL[m.status]
+                  ),
+                ],
+              })),
+              ...reported_medicines.map((m, index) => ({
+                id: `reported-${index}`,
+                cells: [
+                  m.name,
+                  [m.dose, m.route, m.frequency].filter(Boolean).join(" · "),
+                  "Reported by client",
+                  m.status,
+                ],
+              })),
+            ]}
+          />
         )}
-      </Section>
-
-      <Section title="Medicines the client reported" source="intake medication history">
-        {reported_medicines.length ? (
-          <ul className="flex flex-col gap-1">
-            {reported_medicines.map((m, i) => (
-              <li key={`${m.name}-${i}`}>
-                <span className="font-semibold">{m.name}</span>{" "}
-                {[m.dose, m.route, m.frequency, m.status].filter(Boolean).join(" · ")}
-              </li>
-            ))}
-          </ul>
-        ) : (
-          <None>None reported</None>
+        {open === "laboratory" && labs.results.length + labs.pending.length > 0 && (
+          <DataTable
+            label="Laboratory"
+            columns={["Date", "Test", "Result", "Reference", "Status"]}
+            rows={[
+              ...labs.results.map((r) => ({
+                id: r.id,
+                cells: [
+                  formatDate(r.recorded_at),
+                  r.name,
+                  `${r.value} ${r.unit}`.trim(),
+                  r.reference_range,
+                  <Fragment key="status">
+                    {r.critical ? (
+                      <Tag tone="risk">Critical</Tag>
+                    ) : r.abnormal ? (
+                      <Tag tone="warn">Abnormal</Tag>
+                    ) : (
+                      "Not flagged"
+                    )}
+                    {r.needs_acknowledging && <div>Not yet acknowledged</div>}
+                    {r.correction_pending && <div>Correction awaiting validation</div>}
+                  </Fragment>,
+                ],
+              })),
+              ...labs.pending.map((o) => ({
+                id: o.id,
+                cells: [formatDate(o.ordered_at), o.name, "Awaiting result", "", o.status],
+              })),
+            ]}
+          />
         )}
-      </Section>
-
-      <Section
-        title="Medical & neurological history"
-        source={intake.signed_at ? `signed intake, ${formatDateTime(intake.signed_at)}` : undefined}
-      >
-        {!intake.signed_at ? (
-          <None>No signed intake yet</None>
-        ) : intake.history.length ? (
-          <dl className="grid grid-cols-[minmax(120px,40%)_1fr] gap-x-3 gap-y-1">
-            {intake.history.map((row) => (
-              <div key={row.label} className="contents">
-                <dt className="text-ink-500">{row.label}</dt>
-                <dd>{row.value}</dd>
-              </div>
-            ))}
-          </dl>
-        ) : (
-          <None>Nothing recorded in this section of the signed intake</None>
+        {open === "vitals" && vitals && (
+          <DataTable
+            label="Vital signs"
+            columns={["Taken", "BP", "Pulse", "Resp.", "Temp", "SpO₂", "Glucose", "AVPU", "Score"]}
+            rows={[
+              {
+                id: vitals.id,
+                cells: [
+                  formatDateTime(vitals.recorded_at),
+                  vitals.systolic_bp != null && vitals.diastolic_bp != null
+                    ? `${vitals.systolic_bp}/${vitals.diastolic_bp}`
+                    : "",
+                  vitals.heart_rate,
+                  vitals.respiratory_rate,
+                  vitals.temperature_c != null ? `${vitals.temperature_c} °C` : "",
+                  vitals.spo2 != null
+                    ? `${vitals.spo2}%${vitals.supplemental_o2 ? " on O₂" : ""}`
+                    : "",
+                  vitals.blood_glucose_mmol != null ? `${vitals.blood_glucose_mmol} mmol/L` : "",
+                  vitals.consciousness,
+                  vitals.ews && (
+                    <span
+                      key="ews"
+                      className={`font-semibold ${TONE.get(vitals.ews.response.tone) ?? ""}`}
+                    >
+                      {vitals.ews.label}
+                    </span>
+                  ),
+                ],
+              },
+            ]}
+          />
         )}
-      </Section>
+        {open === "history" && intake.history.length > 0 && (
+          <DataTable
+            label="Medical history"
+            columns={["Question", "Answer"]}
+            rows={intake.history.map((row) => ({ id: row.label, cells: [row.label, row.value] }))}
+          />
+        )}
+      </div>
     </div>
   );
 }

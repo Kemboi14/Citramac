@@ -75,12 +75,8 @@ MODULES = [
         "group": "Assess",
         "billing_service": "Medical Review",
         "unit": "review",
-        "options": [
-            "Assessment of physical symptoms",
-            "Abnormal vital-sign review",
-            "Medical clearance",
-            "Transfer decision",
-        ],
+        # Recorded on its own form (medical_review.py).
+        "options": [],
     },
     {
         "code": "appointments",

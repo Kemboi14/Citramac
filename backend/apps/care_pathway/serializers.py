@@ -233,6 +233,7 @@ class InterventionRecordSerializer(serializers.ModelSerializer):
     the caller names the billed service explicitly."""
 
     provider_name = serializers.SerializerMethodField()
+    medical_review = serializers.SerializerMethodField()
     activity_title = serializers.CharField(source="activity.title", read_only=True, default="")
     activity_goal = serializers.CharField(source="activity.goal", read_only=True, default="")
     billing_service_name = serializers.CharField(
@@ -264,6 +265,7 @@ class InterventionRecordSerializer(serializers.ModelSerializer):
             "voided_at",
             "void_reason",
             "corrections",
+            "medical_review",
         ]
         # The provider is whoever records the delivery: naming someone else
         # would attribute care (and a charge) to a clinician who didn't record it.
@@ -271,11 +273,19 @@ class InterventionRecordSerializer(serializers.ModelSerializer):
         # Optional for a module record (defaults to the module's name, below).
         extra_kwargs = {"intervention": {"required": False, "allow_blank": True}}
 
+    def get_medical_review(self, obj):
+        """A signed medical review's codes, or None (medical_review.py)."""
+        fields = ("reason", "physical_cause", "impression", "outcome", "re_review_at")
+        review = obj.medical_review
+        return {field: review.get(field) for field in fields} if review else None
+
     def validate_module(self, value):
         from . import intervention_catalogue
 
         if value and not intervention_catalogue.is_served(value):
             raise serializers.ValidationError("Unknown intervention module.")
+        if value == "medical_review":
+            raise serializers.ValidationError("Record a medical review on its own form.")
         return value
 
     def validate(self, attrs):

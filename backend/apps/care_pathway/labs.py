@@ -91,6 +91,38 @@ def _result_row(r):
     }
 
 
+REVIEW_RESULTS = 10
+
+
+def review_rows(patient):
+    """Laboratory work for a medical review: every result still needing
+    acknowledgement, then the latest others up to REVIEW_RESULTS, and the tests
+    ordered whose result is not back yet."""
+    rows = [_result_row(r) for r in _results(patient)]
+    waiting = [r for r in rows if r["needs_acknowledging"]]
+    others = [r for r in rows if not r["needs_acknowledging"]]
+    pending = (
+        episode_scope.in_current_episode(
+            LabOrder.objects.filter(encounter__patient=patient), patient, "encounter__episode"
+        )
+        .exclude(status__in=("RESULT_VALIDATED", "CANCELLED"))
+        .select_related("loinc_code")
+        .order_by("-ordered_at")
+    )
+    return {
+        "results": waiting + others[: max(0, REVIEW_RESULTS - len(waiting))],
+        "pending": [
+            {
+                "id": str(o.pk),
+                "name": o.loinc_code.description,
+                "status": o.get_status_display(),
+                "ordered_at": o.ordered_at,
+            }
+            for o in pending
+        ],
+    }
+
+
 def _specimen_row(sp):
     return {
         "id": str(sp.pk),

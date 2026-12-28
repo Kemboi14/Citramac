@@ -202,6 +202,38 @@ def complete_finished_courses(now=None):
     return done
 
 
+def current_rows(patient):
+    """The client's current orders, newest first: active or on hold, course not
+    ended (an ended course may still read active until the sweep marks it)."""
+    from apps.clinical_encounter.models import PrescriptionItem
+
+    from .services import user_display
+
+    now = timezone.now()
+    items = (
+        PrescriptionItem.objects.filter(
+            prescription__encounter__patient=patient, status__in=("active", "on-hold")
+        )
+        .select_related("drug", "prescription__prescribed_by")
+        .order_by("-prescription__prescribed_at")
+    )
+    return [
+        {
+            "id": str(item.pk),
+            "drug": item.drug.generic_name,
+            "dose": item.dose,
+            "route": item.route,
+            "frequency": item.frequency,
+            "duration": item.duration,
+            "status": item.status,
+            "prescribed_by": user_display(item.prescription.prescribed_by),
+            "prescribed_at": item.prescription.prescribed_at.isoformat(),
+        }
+        for item in items
+        if not course_ended(item, now)
+    ]
+
+
 def stop_replaced(old, user, new_item):
     """Called by place_order inside its transaction: the order a new one replaces
     is stopped, with text only (no HL7 reason fits "dose changed")."""

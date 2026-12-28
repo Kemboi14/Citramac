@@ -1,4 +1,5 @@
-"""Nurse-requested psychiatric reviews, raised from an inpatient admission."""
+"""Requested psychiatric reviews: by a nurse from an inpatient admission, or by a
+prescriber from a medical review."""
 
 from django.db import transaction
 from django.db.models import Q
@@ -82,6 +83,51 @@ def request(admission, user):
 
     task_notify.team_task_raised(task, user, module="Inpatient")
     return task, True
+
+
+def request_from_review(record, user, urgent):
+    """A medical review asks for a psychiatric review. One already open for the
+    client in this episode is that review; it is made urgent when this one is."""
+    from .interventions import build_sbar
+    from .services import current_admission
+
+    existing = (
+        CareTask.objects.select_for_update()
+        .filter(
+            focus_type=FOCUS,
+            patient=record.patient,
+            episode=record.episode,
+            status__in=CareTask.OPEN_STATUSES,
+        )
+        .first()
+    )
+    if existing:
+        if urgent and existing.priority != "urgent":
+            existing.priority = "urgent"
+            existing.save(update_fields=["priority", "updated_at"])
+            _audit(existing, "PRIORITY_SET", {"priority": "urgent"})
+        return existing
+    admission = current_admission(record.patient)
+    task = CareTask.objects.create(
+        organization_id=record.organization_id,
+        patient=record.patient,
+        episode=record.episode,
+        encounter=admission.encounter if admission else None,
+        action_code=FOCUS.lower(),
+        action_label="Psychiatric review requested",
+        owner=OWNER,
+        status="INITIATED",
+        created_by=user,
+        priority="urgent" if urgent else "routine",
+        focus_type=FOCUS,
+        focus_id=str(admission.pk) if admission else "",
+        sbar=build_sbar(record.patient, user),
+    )
+    _audit(task, "RAISED", {"medical_review": str(record.pk), "priority": task.priority})
+    from . import task_notify
+
+    task_notify.team_task_raised(task, user, module="Medical review")
+    return task
 
 
 def latest_for_admission(admission):

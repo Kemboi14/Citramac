@@ -13,3 +13,8 @@ export function scopedModules(modules: InterventionModule[], scope: ModuleScope)
     .sort((a, b) => Number(forPlan(b.module)) - Number(forPlan(a.module)) || a.index - b.index)
     .map(({ module }) => module);
 }
+
+/** Whether a care-plan action is simply called what its module is called. */
+export function sameName(a: string, b: string) {
+  return a.trim().toLowerCase() === b.trim().toLowerCase();
+}

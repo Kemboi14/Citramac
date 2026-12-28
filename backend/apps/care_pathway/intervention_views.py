@@ -13,7 +13,7 @@ from apps.ipd_ward.models import MedicationAdministration
 
 from . import episode_scope, intervention_catalogue
 from . import interventions as iv
-from .access import CARE, clinical_only
+from .access import CARE, PRESCRIBE, clinical_only
 from .models import (
     CosignRequest,
     InterventionRecord,
@@ -36,14 +36,23 @@ class InterventionWorkspaceView(APIView):
 class MedicalReviewSummaryView(APIView):
     """GET care/clients/<id>/medical-review/summary/ — what the record already
     holds for a medical review, read-only: the latest vital signs and early-warning
-    score, active allergies, recent prescriptions, and the latest signed intake's
-    Medical & Neurological History. Nothing is copied or stored."""
+    score, active allergies, current medication orders, laboratory results, and the
+    latest signed intake's Medical & Neurological History. Nothing is copied or stored."""
 
     @clinical_only()
     def get(self, request, patient_id):
         from apps.triage.models import VitalSigns
 
-        from . import client_report, intake, intake_schema, services
+        from . import (
+            client_report,
+            intake,
+            intake_schema,
+            labs,
+            medical_review,
+            medical_review_plan,
+            medication_orders,
+            services,
+        )
 
         patient = _patient(patient_id)
         vital = (
@@ -64,7 +73,11 @@ class MedicalReviewSummaryView(APIView):
             {
                 "vitals": _vital_row(vital) if vital else None,
                 "allergies": client_report._allergies(patient),
-                "medicines": client_report._medicines(patient)[:10],
+                "can_sign": iv.can_prescribe(request.user),
+                "diagnoses": medical_review.diagnosis_rows(patient),
+                "staff": medical_review_plan.staff(patient, episode_scope.current_episode(patient)),
+                "medicines": medication_orders.current_rows(patient),
+                "labs": labs.review_rows(patient),
                 # What the client reported taking at intake (current entries only).
                 "reported_medicines": [
                     {
@@ -86,6 +99,29 @@ class MedicalReviewSummaryView(APIView):
                 },
             }
         )
+
+
+class MedicalReviewView(APIView):
+    """POST care/clients/<id>/medical-review/ — sign a medical review."""
+
+    @clinical_only(PRESCRIBE)
+    def post(self, request, patient_id):
+        from . import medical_review
+
+        record = medical_review.sign(_patient(patient_id), request.user, request.data)
+        return Response(InterventionRecordSerializer(record).data, status=status.HTTP_201_CREATED)
+
+
+class MedicalReviewPlanView(APIView):
+    """GET care/medical-reviews/<id>/plan/ — how each action of a signed
+    review's plan stands now."""
+
+    @clinical_only()
+    def get(self, request, pk):
+        from . import medical_review, medical_review_plan
+
+        record = get_object_or_404(InterventionRecord, pk=pk, module=medical_review.MODULE)
+        return Response(medical_review_plan.progress(record))
 
 
 class InterventionVoidView(APIView):

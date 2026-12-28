@@ -1,3 +1,4 @@
+import { sameName } from "./scope";
 import { ChevronRight } from "lucide-react";
 import type { InterventionAction, InterventionModule } from "../../../../lib/carePathwayApi";
 import { ModuleGlyph } from "./moduleIcons";
@@ -61,7 +62,8 @@ export function ModuleMeta({
         )}
         {module.linked_actions.map((id) => {
           const action = actions.find((a) => a.id === id);
-          return action ? (
+          // An action named after the module adds nothing beside its name.
+          return action && !sameName(action.title, module.name) ? (
             <span
               key={id}
               className="rounded-md bg-surface-bg px-2 py-0.5 text-[11px] font-semibold text-ink-700"
@@ -77,6 +79,42 @@ export function ModuleMeta({
           <>
             {" · "}
             <span className="text-priority-orange">pre-auth required</span>
+          </>
+        )}
+      </span>
+    </>
+  );
+}
+
+/** The same facts as `ModuleMeta`, as a page heading: the name, then one quiet
+ * line of text instead of coloured badges. */
+export function ModuleHeading({
+  module,
+  actions,
+}: {
+  module: InterventionModule;
+  actions: InterventionAction[];
+}) {
+  const linked = actions.filter(
+    (a) => module.linked_actions.includes(a.id) && !sameName(a.title, module.name),
+  );
+  const facts = [
+    module.recommended && "Recommended",
+    module.delivered > 0 && deliveredText(module),
+    ...metaParts(module),
+    ...linked.map((a) => `For ${a.title}`),
+  ].filter(Boolean);
+  return (
+    <>
+      <span aria-hidden="true" className="block text-lg font-bold leading-6 text-ink-900">
+        {module.name}
+      </span>
+      <span className="mt-0.5 block text-[13px] leading-5 text-ink-500">
+        {facts.join(" · ")}
+        {module.preauth && (
+          <>
+            {" · "}
+            <span className="font-semibold text-priority-orange">Pre-auth required</span>
           </>
         )}
       </span>

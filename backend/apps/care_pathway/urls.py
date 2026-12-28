@@ -885,6 +885,16 @@ urlpatterns = [
         name="care-client-interventions",
     ),
     path(
+        "care/clients/<uuid:patient_id>/medical-review/",
+        iview.MedicalReviewView.as_view(),
+        name="care-medical-review",
+    ),
+    path(
+        "care/medical-reviews/<uuid:pk>/plan/",
+        iview.MedicalReviewPlanView.as_view(),
+        name="care-medical-review-plan",
+    ),
+    path(
         "care/clients/<uuid:patient_id>/medical-review/summary/",
         iview.MedicalReviewSummaryView.as_view(),
         name="care-medical-review-summary",

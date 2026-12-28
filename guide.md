@@ -3735,3 +3735,50 @@ Left for the owner (not built, §7):
 
 Reversibility: cheap. There are no migrations and no data is rewritten. The missed-dose sweep marks
 fewer rows from now on.
+
+### 2026-12-28 — medical review: its own signed form, and the work it closes and raises
+
+On the owner's confirmation of 2026-12-28 (mapping stated before building, §7):
+
+1. **Medical review is physical health only** (`care_pathway/medical_review.py`). Its form replaces
+   the generic delivery form and its four mixed options: reason, symptoms and examination, whether a
+   physical cause is likely, outcome, re-review date and time, and plan. Reason, physical cause and
+   outcome are served value sets (`medical-review-reason`, `medical-review-physical-cause`,
+   `medical-review-outcome`; migration `care_pathway 0089_medical_review_form`).
+2. **Only a prescriber signs one** (`clinical.medication.prescribe`), as the care plan already
+   required. Other clinical staff read the summary.
+3. **One store.** A review is an `InterventionRecord`, so history, billing and correction are
+   unchanged. A repeated request is recorded once. It needs an open episode.
+4. **Signing does the linked work.** Every outcome completes the client's open medical review tasks,
+   including the one raised by the triage signature.
+   - Fit for care here completes the care-plan action, unless the plan has further reviews to deliver.
+   - Treat and re-review keeps the action open and raises a dated task that only the next signed
+     review completes.
+   - Transfer keeps the action open and raises an urgent transfer on the plan's referral action.
+5. **Correcting** a review reopens the tasks and the action it closed, unless a later review stands.
+   A re-review or transfer task it raised stays open for its owner, and so do the tasks, orders and
+   observation level its plan raised.
+6. **The summary** opens one table at a time: diagnoses, validated laboratory results (those not acknowledged
+   first), tests awaited, and current medicines only (active or on hold).
+
+7. **The plan is actions, not a text box** (`care_pathway/medical_review_plan.py`). The prescriber
+   chooses what happens next and signing raises each action where it is done, in one transaction:
+   laboratory tests, repeat vital signs, observation level, psychiatric review, nursing instruction,
+   or an action in their own words, plus an optional note. Medicines are placed in the prescribing
+   screen, which makes the safety checks, and not by the signature.
+   - A task names one person. Nursing work goes to a named nurse of the branch; a written action goes
+     to any of its clinical staff.
+   - Repeat vital signs complete when vital signs are recorded at or after the due time.
+   - One action is written at a time and then becomes one line in the plan. Nursing actions are not
+     offered at a branch with no nurse.
+   - The opened review shows how each action stands now.
+8. **Short lists are one-tap choices**, not dropdowns. The history lists only what identifies a
+   review; opening it shows the full record.
+
+FHIR R4 (not emitted yet): `Procedure` (`reasonCode`, `outcome`) with a `ClinicalImpression`
+(`description`, `finding`, `summary`, `note`); the re-review, transfer and
+plan tasks are `Task`; laboratory tests are `ServiceRequest`. VERIFY: SNOMED
+CT codes for the three value sets before any are emitted. Outstanding from §3: profiles, validator
+run and published examples.
+
+Reversibility: cheap. The migration adds one column and widens `next_action` to text.

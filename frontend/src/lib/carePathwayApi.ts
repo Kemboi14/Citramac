@@ -1850,6 +1850,14 @@ export interface InterventionRecord {
   voided_at: string | null;
   void_reason: string;
   corrections: InterventionCorrection[];
+  /** A signed medical review's codes (served `medical-review-*` value sets). */
+  medical_review: {
+    reason: string;
+    physical_cause: string;
+    impression: string;
+    outcome: string;
+    re_review_at: string | null;
+  } | null;
 }
 
 export function listInterventions(accessToken: string, patientId: string) {
@@ -1994,6 +2002,21 @@ export interface InterventionWorkspace {
 
 /** What the record already holds for a medical review (read-only, nothing stored). */
 export interface MedicalReviewSummary {
+  /** The signed-in user is a prescriber, who may sign a medical review. */
+  can_sign: boolean;
+  /** This episode's diagnoses, primary first; none ruled out or entered in error. */
+  diagnoses: {
+    id: string;
+    noted_at: string;
+    primary: boolean;
+    certainty: string;
+    /** "" when the ICD-11 code is under review. */
+    code: string;
+    name: string;
+    status: string;
+  }[];
+  /** Who a plan's task can be given to: clinical staff at the client's branch. */
+  staff: { id: string; name: string; nurse: boolean }[];
   vitals: VitalRow | null;
   allergies: {
     substance: string;
@@ -2002,16 +2025,34 @@ export interface MedicalReviewSummary {
     type: string;
     verified: string;
   }[];
+  /** Current orders only: active or on hold, course not ended. */
   medicines: {
+    id: string;
     drug: string;
     dose: string;
     route: string;
     frequency: string;
     duration: string;
-    indication: string;
+    status: "active" | "on-hold";
     prescribed_by: string;
-    prescribed_on: string;
+    prescribed_at: string;
   }[];
+  /** Validated results (those needing acknowledgement first) and tests still awaited. */
+  labs: {
+    results: {
+      id: string;
+      name: string;
+      value: string;
+      unit: string;
+      reference_range: string;
+      abnormal: boolean;
+      critical: boolean;
+      recorded_at: string;
+      needs_acknowledging: boolean;
+      correction_pending: boolean;
+    }[];
+    pending: { id: string; name: string; status: string; ordered_at: string }[];
+  };
   reported_medicines: {
     name: string;
     dose: string;
@@ -2024,6 +2065,85 @@ export interface MedicalReviewSummary {
 
 export function getMedicalReviewSummary(accessToken: string, patientId: string) {
   return apiRequest<MedicalReviewSummary>(`/care/clients/${patientId}/medical-review/summary/`, {
+    accessToken,
+  });
+}
+
+export type ReviewActionKind =
+  | "LAB_TESTS"
+  | "REPEAT_VITALS"
+  | "OBSERVATION_LEVEL"
+  | "PSYCHIATRIC_REVIEW"
+  | "NURSING_INSTRUCTION"
+  | "OTHER";
+
+/** What signing carries out; each kind sends only its own fields. */
+export interface MedicalReviewPlanInput {
+  actions: {
+    kind: ReviewActionKind;
+    codes?: string[];
+    priority?: string;
+    level?: string;
+    reason?: string;
+    urgent?: boolean;
+    text?: string;
+    assignee?: string;
+    due_at?: string;
+  }[];
+  note: string;
+  transfer: { destination: string; reason: string; urgency: string } | null;
+}
+
+/** How a signed review's plan stands now. */
+export interface MedicalReviewPlanProgress {
+  actions: {
+    id: string;
+    text: string;
+    status: string;
+    done: boolean;
+    due_at: string | null;
+    /** The open task this screen can mark done, or null. */
+    task: string | null;
+  }[];
+  note: string;
+}
+
+export function getMedicalReviewPlan(accessToken: string, recordId: string) {
+  return apiRequest<MedicalReviewPlanProgress>(`/care/medical-reviews/${recordId}/plan/`, {
+    accessToken,
+  });
+}
+
+export function completeCareTask(accessToken: string, id: string) {
+  return apiRequest<CareTask>(`/care/tasks/${id}/`, {
+    method: "PATCH",
+    body: { status: "COMPLETED" },
+    accessToken,
+  });
+}
+
+/** Codes come from the served `medical-review-*` value sets. */
+export interface MedicalReviewPayload {
+  /** The same id on a retry records the review once. */
+  client_request_id: string;
+  reason: string;
+  findings: string;
+  physical_cause: string;
+  impression: string;
+  outcome: string;
+  /** Facility date and time; required for "Treat and re-review". */
+  re_review_at: string | null;
+  plan: MedicalReviewPlanInput;
+}
+
+export function signMedicalReview(
+  accessToken: string,
+  patientId: string,
+  payload: MedicalReviewPayload,
+) {
+  return apiRequest<InterventionRecord>(`/care/clients/${patientId}/medical-review/`, {
+    method: "POST",
+    body: payload,
     accessToken,
   });
 }

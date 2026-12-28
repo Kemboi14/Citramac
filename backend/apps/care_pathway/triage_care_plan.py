@@ -209,6 +209,16 @@ def task_link(task):
     if key == "admission":
         return f"/clinical/inpatient?patient={patient}"
     module = PLAN_MODULE.get(key)
+    if task.focus_type == "MEDICAL_REVIEW_PLAN" and task.action_code != "medical_repeat_vitals":
+        # The signed review: what was asked, and where it is marked done.
+        return (
+            f"/clinical/clients/{patient}/interventions"
+            f"?module=medical_review&record={task.focus_id}"
+        )
+    if task.action_code == "medical_repeat_vitals":
+        module = "observation_safety"
+    if task.action_code == "medical_re_review":
+        module = "medical_review"
     if module:
         return f"/clinical/clients/{patient}/interventions?module={module}"
     if task.action_code == "allergy_review":
