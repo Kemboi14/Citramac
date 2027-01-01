@@ -4,7 +4,7 @@ import { DocumentLibrary } from "../../../../components/DocumentLibrary";
 import { getClientFollowUps } from "../../../../lib/carePlanOutcomesApi";
 import { clientRecordPath, psychiatryAssessmentPath } from "../../shared/recordRoutes";
 import { BTN_GHOST, BTN_SM } from "../../shared/styles";
-import { Card, ErrorNote } from "../../shared/ui";
+import { ErrorNote } from "../../shared/ui";
 import { OatModule } from "../modules/ClinicalExtras";
 import { LabsModule } from "../modules/LabsModule";
 import { MarModule } from "../modules/MarModule";
@@ -24,10 +24,7 @@ interface Target {
 
 interface Tool {
   title: string;
-  note: string;
   render: (target: Target) => ReactNode;
-  /** The component draws its own card and heading. */
-  bare?: boolean;
 }
 
 interface FullPage {
@@ -78,7 +75,6 @@ const MODULES = new Map<string, ModuleDef>(
       tools: [
         {
           title: "SBAR handover",
-          note: "Built from the record",
           render: ({ patientId }: Target) => <SbarModule patientId={patientId} />,
         },
       ],
@@ -87,12 +83,10 @@ const MODULES = new Map<string, ModuleDef>(
       tools: [
         {
           title: "Observation & safety",
-          note: "Level, signed entries, observation sets + early warning score",
           render: ({ patientId }: Target) => <ObservationModule patientId={patientId} />,
         },
         {
           title: "Safety planning",
-          note: "Client-held safety plan, crisis & relapse plan, lethal-means counselling, 72-hour contact",
           render: ({ patientId }: Target) => <SafetyPlanModule patientId={patientId} />,
         },
       ],
@@ -101,7 +95,6 @@ const MODULES = new Map<string, ModuleDef>(
       tools: [
         {
           title: "Blood work",
-          note: "Order sets, result entry, abnormal-result acknowledgement",
           render: ({ patientId }: Target) => <LabsModule patientId={patientId} />,
         },
       ],
@@ -118,7 +111,6 @@ const MODULES = new Map<string, ModuleDef>(
       tools: [
         {
           title: "Medication orders",
-          note: "Structured orders — allergy and duplicate checks run before the order is placed",
           render: ({ patientId }: Target) => <PrescribingModule patientId={patientId} />,
         },
       ],
@@ -131,7 +123,6 @@ const MODULES = new Map<string, ModuleDef>(
       tools: [
         {
           title: "Withdrawal chart",
-          note: "CIWA-Ar / COWS serial chart, scoring and re-score due time",
           render: ({ patientId }: Target) => <WithdrawalModule patientId={patientId} />,
         },
       ],
@@ -140,7 +131,6 @@ const MODULES = new Map<string, ModuleDef>(
       tools: [
         {
           title: "OAT & naloxone",
-          note: "Opioid agonist therapy referral and naloxone",
           render: ({ patientId }: Target) => <OatModule patientId={patientId} />,
         },
       ],
@@ -149,7 +139,6 @@ const MODULES = new Map<string, ModuleDef>(
       tools: [
         {
           title: "Medication administration (MAR)",
-          note: "Today’s doses, PRN limits, controlled drugs, SBAR shift handover",
           render: ({ patientId }: Target) => <MarModule patientId={patientId} />,
         },
       ],
@@ -162,7 +151,6 @@ const MODULES = new Map<string, ModuleDef>(
       tools: [
         {
           title: "Restrictive practice",
-          note: "De-escalation first, authoriser, timed checks, debrief",
           render: ({ patientId }: Target) => <RestrictiveModule patientId={patientId} />,
         },
       ],
@@ -171,7 +159,6 @@ const MODULES = new Map<string, ModuleDef>(
       tools: [
         {
           title: "Client documents",
-          note: "Clinical documents, referrals and correspondence on this record",
           render: ({ patientId }: Target) => <DocumentLibrary patientId={patientId} />,
         },
       ],
@@ -187,7 +174,6 @@ const MODULES = new Map<string, ModuleDef>(
       tools: [
         {
           title: "Follow-up",
-          note: "This client's follow-ups — the same list as the Follow-up stage and worklist",
           render: (target: Target) => <ClientFollowUps {...target} />,
         },
       ],
@@ -212,24 +198,17 @@ export function ModuleTools({
   if (!def) return null;
   const { tools, page } = def;
   return (
-    <div className="mt-4 flex flex-col gap-3">
-      {tools.map((tool) =>
-        tool.bare ? (
-          <div key={tool.title}>{tool.render({ patientId, clientName })}</div>
-        ) : (
-          <Card
-            key={tool.title}
-            title={
-              <span>
-                {tool.title}
-                <span className="ml-2 text-xs font-normal text-ink-500">{tool.note}</span>
-              </span>
-            }
-          >
-            {tool.render({ patientId, clientName })}
-          </Card>
-        ),
-      )}
+    <div className="mt-4 flex flex-col gap-6">
+      {tools.map((tool) => (
+        <section
+          key={tool.title}
+          aria-label={tool.title}
+          className="border-t border-surface-border pt-4 first:border-t-0 first:pt-0"
+        >
+          <h3 className="mb-3 text-sm font-bold text-ink-900">{tool.title}</h3>
+          {tool.render({ patientId, clientName })}
+        </section>
+      ))}
       {page && (
         <Link to={page.to(patientId)} className={`${BTN_GHOST} ${BTN_SM} self-start`}>
           {page.label} ↗

@@ -1,5 +1,5 @@
 import { AutoResizeTextarea } from "../../shared/AutoResizeTextarea";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useId, useState } from "react";
 import { useAuth } from "../../../../auth/useAuth";
 import {
   changeOrderStatus,
@@ -26,6 +26,7 @@ import {
 } from "../../shared/styles";
 import { Callout, ErrorNote, Tag } from "../../shared/ui";
 import { useValueSets } from "../../shared/useValueSets";
+import { Choices } from "./Choices";
 import { OrderStatusCell } from "./OrderStatusCell";
 import { errorText } from "../../triage/helpers";
 
@@ -105,6 +106,7 @@ export function PrescribingModule({
   const [query, setQuery] = useState("");
   const [matches, setMatches] = useState<DrugIndexEntry[]>([]);
   const [drug, setDrug] = useState<DrugIndexEntry | null>(null);
+  const id = useId();
   const [form, setForm] = useState<OrderForm>(EMPTY);
   const [checks, setChecks] = useState<PrescribingCheck | null>(null);
   const [ack, setAck] = useState(false);
@@ -289,7 +291,7 @@ export function PrescribingModule({
         </div>
       )}
       {!state.locked && (
-        <div className="flex flex-col gap-2 rounded-lg border border-surface-border p-3">
+        <div className="flex flex-col gap-3 border-t border-surface-border pt-3">
           <div className={FIELD_LABEL}>New order — checks run before the order is placed</div>
           {replacing && (
             <Callout tone="warning">
@@ -365,26 +367,53 @@ export function PrescribingModule({
                 Search
               </button>
               {matches.length > 0 && (
-                <select
-                  className={`${INPUT} max-w-md`}
-                  aria-label="Medicine"
-                  value=""
-                  onChange={(e) => {
-                    setDrug(matches.find((m) => m.code === e.target.value) ?? null);
-                    resetChecks();
-                  }}
+                <ul
+                  aria-label="Medicines found"
+                  className="max-h-64 w-full divide-y divide-surface-border overflow-y-auto border border-surface-border"
                 >
-                  <option value="">— choose the medicine —</option>
                   {matches.map((m) => (
-                    <option key={m.code} value={m.code}>
-                      {m.label} — {DRUG_KIND_SHORT[m.kind]}
-                    </option>
+                    <li key={m.code}>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setDrug(m);
+                          resetChecks();
+                        }}
+                        className="flex min-h-[40px] w-full flex-wrap items-center gap-x-2 px-3.5 py-2 text-left text-[13px] text-ink-900 hover:bg-surface-bg"
+                      >
+                        {m.label}
+                        <span className="text-ink-500">{DRUG_KIND_SHORT[m.kind]}</span>
+                      </button>
+                    </li>
                   ))}
-                </select>
+                </ul>
               )}
             </div>
           )}
-          <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+          <Choices
+            label="Order type"
+            name={`${id}-type`}
+            options={vs.options("medication-order-type")}
+            value={form.order_type}
+            onChange={(type) => edit({ order_type: type as OrderForm["order_type"] })}
+          />
+          <Choices
+            label="Route"
+            name={`${id}-route`}
+            options={vs.options("medication-route")}
+            value={form.route}
+            onChange={(route) => edit({ route })}
+          />
+          {!isPrn && (
+            <Choices
+              label="Frequency"
+              name={`${id}-frequency`}
+              options={state.frequencies.map((f) => ({ code: f, display: f }))}
+              value={form.frequency}
+              onChange={(frequency) => edit({ frequency })}
+            />
+          )}
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
             <div className="flex flex-col gap-2">
               <div className="flex gap-2">
                 {form.dose_unit && (
@@ -423,49 +452,6 @@ export function PrescribingModule({
                 />
               )}
             </div>
-            <select
-              className={INPUT}
-              aria-label="Route"
-              value={form.route}
-              onChange={(e) => edit({ route: e.target.value })}
-            >
-              <option value="">— route —</option>
-              {vs.options("medication-route").map((o) => (
-                <option key={o.code} value={o.code}>
-                  {o.display}
-                </option>
-              ))}
-            </select>
-            {!isPrn && (
-              <select
-                className={INPUT}
-                aria-label="Frequency"
-                value={form.frequency}
-                onChange={(e) => edit({ frequency: e.target.value })}
-              >
-                <option value="">— frequency —</option>
-                {state.frequencies.map((f) => (
-                  <option key={f}>{f}</option>
-                ))}
-              </select>
-            )}
-            <label className="flex flex-col gap-1 text-[13px]">
-              <span>Order type</span>
-              <select
-                className={INPUT}
-                aria-label="Order type"
-                value={form.order_type}
-                onChange={(e) =>
-                  edit({ order_type: e.target.value as "PRESCRIPTION" | "PRN" | "TELEPHONE" })
-                }
-              >
-                {vs.options("medication-order-type").map((o) => (
-                  <option key={o.code} value={o.code}>
-                    {o.display}
-                  </option>
-                ))}
-              </select>
-            </label>
             {form.order_type === "TELEPHONE" && (
               <label className="flex flex-col gap-1 text-[13px]">
                 <span>Prescriber who gave the order</span>

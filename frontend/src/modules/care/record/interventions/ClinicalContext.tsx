@@ -1,7 +1,7 @@
 import type { InterventionContext } from "../../../../lib/carePathwayApi";
 
-/** "Clinical context — carried forward · confirm, don't re-enter" (v4
- * `appendModuleRecord`): what the record already holds, so nothing is typed twice. */
+/** What the record already holds, so nothing is typed twice (v4
+ * `appendModuleRecord`). Opened on request: the banner shows the alerts. */
 export function ClinicalContext({ context }: { context: InterventionContext }) {
   const rows: [string, string, string?][] = [
     ["Allergies", context.allergies || "Not recorded"],
@@ -15,25 +15,19 @@ export function ClinicalContext({ context }: { context: InterventionContext }) {
     ["Current medicines", context.medicines.join("; ") || "No current medication recorded"],
   ];
   return (
-    <details
-      open
-      className="mb-2 mt-2.5 rounded-[9px] border border-surface-border bg-surface-bg px-2.5"
-    >
-      <summary className="flex min-h-[36px] cursor-pointer items-center gap-2 text-[11px] font-bold uppercase tracking-[.35px] text-ink-500">
+    <details className="border border-surface-border px-3.5">
+      <summary className="flex min-h-[36px] cursor-pointer items-center text-[13px] font-semibold text-ink-900">
         Clinical context
-        <span className="text-[11px] font-normal normal-case tracking-normal text-ink-400">
-          carried forward · confirm, don’t re-enter
-        </span>
       </summary>
       {rows.map(([label, value, source]) => (
         <div
           key={label}
-          className="grid grid-cols-[94px_1fr] gap-2 border-t border-surface-border py-[7px] text-xs"
+          className="grid grid-cols-[130px_1fr] gap-3 border-t border-surface-border py-2.5 text-[13px]"
         >
           <span className="font-semibold text-ink-500">{label}</span>
           <span className="text-ink-900">
             {value}
-            {source && <span className="mt-0.5 block text-[11px] text-ink-500">{source}</span>}
+            {source && <span className="mt-0.5 block text-[12px] text-ink-500">{source}</span>}
           </span>
         </div>
       ))}

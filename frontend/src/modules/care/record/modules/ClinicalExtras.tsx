@@ -10,6 +10,7 @@ import { formatDateTime } from "../../shared/format";
 import { BTN, BTN_GHOST, BTN_SM, INPUT } from "../../shared/styles";
 import { Callout, ErrorNote, Tag } from "../../shared/ui";
 import { useValueSets } from "../../shared/useValueSets";
+import { Choices } from "./Choices";
 import { useModule } from "./useModule";
 
 export function Row({ children }: { children: ReactNode }) {
@@ -137,20 +138,14 @@ export function OatModule({ patientId }: { patientId: string }) {
           )}
         </div>
       ))}
+      <Choices
+        label="Refer for"
+        name="oat-medicine"
+        options={vs.options("oat-medicine")}
+        value={medicine}
+        onChange={setMedicine}
+      />
       <Row>
-        <select
-          className={INPUT}
-          aria-label="Medicine"
-          value={medicine}
-          onChange={(e) => setMedicine(e.target.value)}
-        >
-          <option value="">Refer — medicine…</option>
-          {vs.options("oat-medicine").map((o) => (
-            <option key={o.code} value={o.code}>
-              {o.display}
-            </option>
-          ))}
-        </select>
         <input
           aria-label="OAT clinic / service"
           className={INPUT}

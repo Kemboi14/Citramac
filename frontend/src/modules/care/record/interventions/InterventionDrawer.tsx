@@ -9,7 +9,7 @@ import type {
 import { ClinicalContext } from "./ClinicalContext";
 import { DeliveryForm } from "./DeliveryForm";
 import { ModuleHistory } from "./ModuleHistory";
-import { ModuleHeading, ModuleIcon, ModuleMeta } from "./ModuleList";
+import { ModuleHeading } from "./ModuleList";
 import { ModuleInfo, ModuleNote } from "./ModuleInfo";
 import { ModuleTools } from "./ModuleTools";
 import { MedicalReviewModule } from "../modules/MedicalReviewModule";
@@ -27,6 +27,9 @@ const OWN_DELIVERY = new Set([
 
 const TABS = ["Record", "History", "Info"] as const;
 type Tab = (typeof TABS)[number];
+/** Every box inside an open module has square edges, the shared ones included
+ * (fields, buttons, notices); only round marks, such as status dots, stay round. */
+const SQUARE = "[&_*:not(.rounded-full)]:!rounded-none";
 const GUTTER = "px-[clamp(18px,4vw,48px)]";
 
 /** An open clinical module (v4 `moduleDrawer`): header, Record / History /
@@ -92,34 +95,24 @@ export function InterventionDrawer({
     tabRefs.current.at(next)?.focus();
   };
 
-  // The medical review is laid out plainly: square edges, and no badges or icon.
-  const plain = module.code === "medical_review";
-
   // Back link + module header.
   const moduleHeader = (
     <>
       <button
         type="button"
         onClick={onClose}
-        className={`flex items-center gap-1.5 self-start pt-3 text-[12.5px] font-semibold hover:underline ${
-          plain ? "text-ink-500 hover:text-ink-900" : "text-brand-green"
-        } ${GUTTER}`}
+        className={`flex items-center gap-1.5 self-start pt-3 text-[12.5px] font-semibold text-ink-500 hover:text-ink-900 hover:underline ${GUTTER}`}
       >
         <ArrowLeft className="h-3.5 w-3.5" /> Back to clinical modules
       </button>
       <div
         className={`flex items-center gap-[11px] border-b border-surface-border pb-4 pt-2 ${GUTTER}`}
       >
-        {!plain && <ModuleIcon code={module.code} recommended={module.recommended} large />}
         <div className="min-w-0 flex-1">
           <h2 id={`${id}-title`} className="sr-only">
             {module.name}
           </h2>
-          {plain ? (
-            <ModuleHeading module={module} actions={actions} />
-          ) : (
-            <ModuleMeta module={module} actions={actions} />
-          )}
+          <ModuleHeading module={module} actions={actions} />
         </div>
         <button
           type="button"
@@ -141,9 +134,7 @@ export function InterventionDrawer({
       onKeyDown={(event) => {
         if (event.key === "Escape" && event.target === event.currentTarget) onClose();
       }}
-      className={`flex flex-col overflow-hidden border border-surface-border bg-surface-card shadow-sm outline-none ${
-        plain ? "" : "rounded-lg"
-      }`}
+      className={`flex flex-col overflow-hidden border border-surface-border bg-surface-card shadow-sm outline-none ${SQUARE}`}
     >
       {launcher ? (
         <>

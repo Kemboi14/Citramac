@@ -6,7 +6,7 @@ import {
   type InterventionAction,
   type InterventionModule,
 } from "../../../../lib/carePathwayApi";
-import { BTN, BTN_SM, INPUT } from "../../shared/styles";
+import { BTN, BTN_SM, FIELD_LABEL, INPUT } from "../../shared/styles";
 import { Field } from "../../shared/ui";
 import { billingNote } from "./rates";
 
@@ -82,15 +82,13 @@ export function DeliveryForm({
   return (
     <form
       noValidate
-      className="mt-3 rounded-[9px] border border-surface-border bg-surface-bg p-3"
+      className="mt-6 border-t border-surface-border pt-4"
       onSubmit={(e) => {
         e.preventDefault();
         void submit();
       }}
     >
-      <h5 className="mb-2 text-xs font-bold uppercase tracking-[.4px] text-ink-500">
-        Record care delivered
-      </h5>
+      <h3 className="mb-3 text-sm font-bold text-ink-900">Record care delivered</h3>
       <div className="grid grid-cols-1 gap-x-5 gap-y-3 sm:grid-cols-2">
         <Field label="Linked care-plan action" htmlFor={`${id}-action`}>
           <select
@@ -99,26 +97,23 @@ export function DeliveryForm({
             value={form.activity}
             onChange={(e) => set({ activity: e.target.value, completes: false })}
           >
-            <option value="">— not linked —</option>
+            <option value="">Not linked</option>
             {actions.map((action) => (
               <option key={action.id} value={action.id}>
-                Action: {action.title}
+                {action.title}
               </option>
             ))}
           </select>
         </Field>
         {module.options.length > 0 && (
           <div className="flex flex-col gap-1 sm:col-span-2">
-            <span
-              id={`${id}-chips`}
-              className="text-[11px] font-semibold uppercase tracking-wide text-ink-500"
-            >
+            <span id={`${id}-chips`} className={FIELD_LABEL}>
               Intervention
             </span>
             <div
               role="group"
               aria-labelledby={`${id}-chips`}
-              className="mt-1.5 flex flex-wrap gap-1.5"
+              className="mt-1.5 flex flex-wrap gap-2"
             >
               {module.options.map((option) => {
                 const pressed = form.intervention === option;
@@ -128,10 +123,10 @@ export function DeliveryForm({
                     type="button"
                     aria-pressed={pressed}
                     onClick={() => set({ intervention: pressed ? "" : option })}
-                    className={`min-h-[30px] rounded-full border px-2.5 py-[5px] text-xs transition-colors ${
+                    className={`min-h-[40px] border px-3.5 text-left text-[13px] transition-colors ${
                       pressed
                         ? "border-brand-green bg-brand-green-tint font-semibold text-brand-green"
-                        : "border-surface-border bg-surface-card text-ink-900 hover:border-brand-green"
+                        : "border-surface-border text-ink-900 hover:border-brand-green"
                     }`}
                   >
                     {option}
@@ -164,8 +159,8 @@ export function DeliveryForm({
           />
         </Field>
       </div>
-      <details className="mb-1 mt-3 rounded-lg border border-dashed border-surface-border px-[11px] py-2">
-        <summary className="flex min-h-[28px] cursor-pointer items-center text-xs font-semibold text-brand-green">
+      <details className="mb-1 mt-4">
+        <summary className="flex min-h-[28px] cursor-pointer items-center text-[13px] font-semibold text-ink-900">
           Add response and next steps
         </summary>
         <div className="mt-2 grid grid-cols-1 gap-x-5 gap-y-3 sm:grid-cols-2">
@@ -208,7 +203,7 @@ export function DeliveryForm({
       <p role="status" aria-live="polite" className="text-xs text-priority-red empty:hidden">
         {error}
       </p>
-      <div className="sticky bottom-0 mt-2.5 flex items-center justify-between gap-2.5 border-t border-surface-border bg-surface-bg pb-0.5 pt-3">
+      <div className="sticky bottom-0 mt-2.5 flex items-center justify-between gap-2.5 border-t border-surface-border bg-surface-card pb-0.5 pt-3">
         <span className="text-[11.5px] text-ink-500">{billingNote(module)}</span>
         <button type="submit" className={`${BTN} ${BTN_SM}`} disabled={saving}>
           {saving ? "Recording…" : "+ Record delivery"}

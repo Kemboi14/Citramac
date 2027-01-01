@@ -16,6 +16,7 @@ import {
 } from "../../shared/recordRoutes";
 import { BTN, BTN_GHOST, BTN_SM, FIELD_LABEL, INPUT, TABLE, TD, TH } from "../../shared/styles";
 import { Callout, ErrorNote, Tag } from "../../shared/ui";
+import { Choices } from "./Choices";
 import { Row } from "./ClinicalExtras";
 import { useModule } from "./useModule";
 
@@ -73,7 +74,7 @@ export function TherapyModule({
         ))}
       <div className="rounded-lg border border-surface-border p-3">
         <div className={FIELD_LABEL}>Start a therapy episode</div>
-        <div className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-3">
+        <div className="mt-2 grid grid-cols-1 gap-3 sm:grid-cols-3">
           <input
             className={INPUT}
             type="number"
@@ -90,19 +91,15 @@ export function TherapyModule({
             value={start.frequency}
             onChange={(e) => set({ frequency: e.target.value })}
           />
-          <select
-            className={INPUT}
-            aria-label="Trauma-therapy phase"
+          <Choices
+            label="Trauma-therapy phase"
+            name="trauma-phase"
+            className="sm:col-span-3"
+            none="Not applicable"
+            options={PHASES.map(([n, display]) => ({ code: String(n), display }))}
             value={start.phase}
-            onChange={(e) => set({ phase: e.target.value })}
-          >
-            <option value="">Trauma-therapy phase (if applicable)</option>
-            {PHASES.map(([n, l]) => (
-              <option key={n} value={n}>
-                {l}
-              </option>
-            ))}
-          </select>
+            onChange={(phase) => set({ phase })}
+          />
           <select
             className={`${INPUT} sm:col-span-2`}
             aria-label="Linked care-plan action"

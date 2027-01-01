@@ -8,23 +8,34 @@ export function Choices({
   options,
   value,
   onChange,
+  none,
+  disabled,
+  className = "",
 }: {
   label: string;
   name: string;
   options: { code: string; display: string }[];
   value: string;
   onChange: (code: string) => void;
+  /** An optional question: the words for leaving it unanswered. */
+  none?: string;
+  disabled?: boolean;
+  className?: string;
 }) {
+  const shown = none === undefined ? options : [{ code: "", display: none }, ...options];
   return (
-    <fieldset className="min-w-0">
+    <fieldset disabled={disabled} className={`min-w-0 ${className}`}>
       <legend className={FIELD_LABEL}>{label}</legend>
       <div className="mt-1.5 flex flex-wrap gap-2">
-        {options.map((option) => (
-          <label key={option.code} className="cursor-pointer">
+        {shown.map((option) => (
+          <label
+            key={option.code}
+            className={disabled ? "cursor-not-allowed opacity-60" : "cursor-pointer"}
+          >
             <input
               type="radio"
               name={name}
-              required
+              required={none === undefined}
               className="peer sr-only"
               checked={value === option.code}
               onChange={() => onChange(option.code)}

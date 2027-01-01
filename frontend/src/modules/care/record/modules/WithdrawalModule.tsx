@@ -13,6 +13,7 @@ import { BTN, BTN_GHOST, BTN_SM, INPUT } from "../../shared/styles";
 import { Callout, ErrorNote, Tag } from "../../shared/ui";
 import { errorText } from "../../triage/helpers";
 import { AssessmentForm } from "../intake/AssessmentForm";
+import { Choices } from "./Choices";
 import { WithdrawalHistory, WithdrawalTrend } from "./WithdrawalChart";
 
 const REASONS: [string, string][] = [
@@ -203,19 +204,14 @@ export function WithdrawalModule({ patientId }: { patientId: string }) {
               />
             ) : unable === def.code ? (
               <div className="mt-2 flex flex-wrap items-center gap-2">
-                <select
-                  className={INPUT}
+                <Choices
+                  label="Why it could not be scored"
+                  name={`unable-${def.code}`}
+                  className="w-full"
+                  options={REASONS.map(([code, display]) => ({ code, display }))}
                   value={reason}
-                  onChange={(e) => setReason(e.target.value)}
-                  aria-label="Why it could not be scored"
-                >
-                  <option value="">Why couldn’t it be scored?</option>
-                  {REASONS.map(([v, l]) => (
-                    <option key={v} value={v}>
-                      {l}
-                    </option>
-                  ))}
-                </select>
+                  onChange={setReason}
+                />
                 <button
                   type="button"
                   className={`${BTN_GHOST} ${BTN_SM}`}

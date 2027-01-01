@@ -3782,3 +3782,16 @@ CT codes for the three value sets before any are emitted. Outstanding from §3: 
 run and published examples.
 
 Reversibility: cheap. The migration adds one column and widens `next_action` to text.
+
+### 2026-12-28 (cont.) — one style for every clinical module
+
+On the owner's instruction, the medical review's style applies to every module opened in
+Interventions (`InterventionDrawer.tsx`):
+
+- square edges on every box; a plain text heading without badges or an icon; tools as headed
+  sections, not cards inside the card;
+- a short clinical list is a one-tap choice (`modules/Choices.tsx`). Lists of people, long lists and
+  the "not measured" reasons beside each vital sign stay as drop-downs;
+- the clinical context opens on request; the banner keeps the allergies and alerts in view.
+
+Presentation only: no field, check, permission or stored value changed.

@@ -12,16 +12,22 @@ import { formatDateTime } from "../../shared/format";
 import { BTN, BTN_GHOST, BTN_SM, FIELD_LABEL, INPUT } from "../../shared/styles";
 import { Callout, ErrorNote, Tag } from "../../shared/ui";
 import { errorText } from "../../triage/helpers";
+import { Choices } from "./Choices";
 
 const KINDS = [
-  ["SECLUSION", "Seclusion"],
-  ["RESTRAINT", "Physical restraint"],
-  ["RAPID_TRANQUILLISATION", "Rapid tranquillisation (IM)"],
+  { code: "SECLUSION", display: "Seclusion" },
+  { code: "RESTRAINT", display: "Physical restraint" },
+  { code: "RAPID_TRANQUILLISATION", display: "Rapid tranquillisation (IM)" },
 ];
 const INJURY = [
-  ["NONE", "No injury"],
-  ["MINOR", "Minor injury — treated"],
-  ["REVIEW", "Injury — medical review requested"],
+  { code: "NONE", display: "No injury" },
+  { code: "MINOR", display: "Minor injury — treated" },
+  { code: "REVIEW", display: "Injury — medical review requested" },
+];
+
+const DEBRIEF = [
+  { code: "PENDING", display: "Pending" },
+  { code: "DONE", display: "Done" },
 ];
 
 /** Restrictive practice — de-escalation first, an authoriser, timed checks and
@@ -127,21 +133,14 @@ export function RestrictiveModule({ patientId }: { patientId: string }) {
             ))}
           </div>
         </fieldset>
-        <label className="flex flex-col gap-1">
-          <span className={FIELD_LABEL}>Intervention</span>
-          <select
-            className={INPUT}
-            value={form.kind}
-            onChange={(e) => setForm((f) => ({ ...f, kind: e.target.value }))}
-          >
-            <option value="">— select —</option>
-            {KINDS.map(([c, l]) => (
-              <option key={c} value={c}>
-                {l}
-              </option>
-            ))}
-          </select>
-        </label>
+        <Choices
+          label="Intervention"
+          name="restrictive-kind"
+          className="sm:col-span-2"
+          options={KINDS}
+          value={form.kind}
+          onChange={(kind) => setForm((f) => ({ ...f, kind }))}
+        />
         <label className="flex flex-col gap-1">
           <span className={FIELD_LABEL}>Authorised by</span>
           <select
@@ -167,21 +166,14 @@ export function RestrictiveModule({ patientId }: { patientId: string }) {
             onChange={(e) => setForm((f) => ({ ...f, start_at: e.target.value }))}
           />
         </label>
-        <label className="flex flex-col gap-1">
-          <span className={FIELD_LABEL}>Injury check (client and staff)</span>
-          <select
-            className={INPUT}
-            value={form.injury_check}
-            onChange={(e) => setForm((f) => ({ ...f, injury_check: e.target.value }))}
-          >
-            <option value="">— select —</option>
-            {INJURY.map(([c, l]) => (
-              <option key={c} value={c}>
-                {l}
-              </option>
-            ))}
-          </select>
-        </label>
+        <Choices
+          label="Injury check (client and staff)"
+          name="restrictive-injury-check"
+          className="sm:col-span-2"
+          options={INJURY}
+          value={form.injury_check}
+          onChange={(injury_check) => setForm((f) => ({ ...f, injury_check }))}
+        />
         <label className="flex flex-col gap-1">
           <span className={FIELD_LABEL}>Incident report number</span>
           <input
@@ -190,17 +182,14 @@ export function RestrictiveModule({ patientId }: { patientId: string }) {
             onChange={(e) => setForm((f) => ({ ...f, incident_reference: e.target.value }))}
           />
         </label>
-        <label className="flex flex-col gap-1">
-          <span className={FIELD_LABEL}>Debrief with the client</span>
-          <select
-            className={INPUT}
-            value={form.client_debrief}
-            onChange={(e) => setForm((f) => ({ ...f, client_debrief: e.target.value }))}
-          >
-            <option value="PENDING">Pending</option>
-            <option value="DONE">Done</option>
-          </select>
-        </label>
+        <Choices
+          label="Debrief with the client"
+          name="restrictive-client-debrief"
+          className="sm:col-span-2"
+          options={DEBRIEF}
+          value={form.client_debrief}
+          onChange={(client_debrief) => setForm((f) => ({ ...f, client_debrief }))}
+        />
         <label className="flex items-center gap-2 self-end text-[13px]">
           <input
             type="checkbox"

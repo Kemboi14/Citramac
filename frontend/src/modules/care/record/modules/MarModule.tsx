@@ -16,6 +16,7 @@ import { formatDateTime, formatTime } from "../../shared/format";
 import { BTN, BTN_GHOST, BTN_SM, FIELD_LABEL, INPUT, TABLE, TD, TH } from "../../shared/styles";
 import { Callout, ErrorNote, Tag } from "../../shared/ui";
 import { errorText } from "../../triage/helpers";
+import { Choices } from "./Choices";
 import { SbarModule } from "./SmallModules";
 
 const STATE_TONE: Record<string, "neutral" | "warn" | "brand" | "risk"> = {
@@ -229,19 +230,18 @@ export function MarModule({ patientId }: { patientId: string }) {
               {o.status === "active" && (
                 <div className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-2">
                   {!o.is_prn && (
-                    <select
-                      className={INPUT}
-                      aria-label="Dose time"
+                    <Choices
+                      label="Dose time"
+                      name={`dose-time-${o.id}`}
+                      className="sm:col-span-2"
+                      none="Unscheduled dose"
+                      options={openSlots(o).map((s) => ({
+                        code: s.time,
+                        display: `${formatTime(s.time)} (${s.state})`,
+                      }))}
                       value={x.slot}
-                      onChange={(e) => patch(o.id, defaultSlot(o), { slot: e.target.value })}
-                    >
-                      <option value="">— unscheduled dose —</option>
-                      {openSlots(o).map((s) => (
-                        <option key={s.time} value={s.time}>
-                          {formatTime(s.time)} ({s.state})
-                        </option>
-                      ))}
-                    </select>
+                      onChange={(slot) => patch(o.id, defaultSlot(o), { slot })}
+                    />
                   )}
                   {o.is_prn && (
                     <input

@@ -14,6 +14,7 @@ import { formatDateTime } from "../../shared/format";
 import { BTN, BTN_GHOST, BTN_SM, FIELD_LABEL, INPUT, TABLE, TD, TH } from "../../shared/styles";
 import { Callout, ErrorNote, Tag } from "../../shared/ui";
 import { errorText } from "../../triage/helpers";
+import { Choices } from "./Choices";
 
 const VITALS = [
   { key: "heart_rate", label: "Heart rate", unit: "bpm" },
@@ -24,6 +25,10 @@ const VITALS = [
   { key: "spo2", label: "SpO₂", unit: "%" },
   { key: "blood_glucose_mmol", label: "Glucose", unit: "mmol/L" },
 ] as const;
+/** A served list of plain words: each is its own code. */
+function same(word: string) {
+  return { code: word, display: word };
+}
 const REASONS = [
   "Declined",
   "Too agitated / unsafe to measure",
@@ -31,12 +36,13 @@ const REASONS = [
   "Not clinically indicated now",
 ];
 const ACVPU = [
-  ["A", "A — alert"],
-  ["C", "C — new confusion"],
-  ["V", "V — responds to voice"],
-  ["P", "P — responds to pain"],
-  ["U", "U — unresponsive"],
+  { code: "A", display: "A — alert" },
+  { code: "C", display: "C — new confusion" },
+  { code: "V", display: "V — responds to voice" },
+  { code: "P", display: "P — responds to pain" },
+  { code: "U", display: "U — unresponsive" },
 ];
+const GENDERS = ["Female", "Male"].map(same);
 
 /** Observation level, signed observation entries, observer hand-over and full
  * observation sets (the early warning score is computed on the server). */
@@ -162,21 +168,14 @@ export function ObservationModule({ patientId }: { patientId: string }) {
       </div>
 
       <div>
-        <div className={FIELD_LABEL}>Change level</div>
-        <div className="mt-1 flex flex-wrap items-center gap-2">
-          <select
-            className={`${INPUT} max-w-xs`}
-            aria-label="Observation level"
-            value={level}
-            onChange={(e) => setLevel(e.target.value)}
-          >
-            <option value="">— choose —</option>
-            {config.levels.map((l) => (
-              <option key={l.code} value={l.code}>
-                {l.display}
-              </option>
-            ))}
-          </select>
+        <Choices
+          label="Change level"
+          name="observation-level"
+          options={config.levels}
+          value={level}
+          onChange={setLevel}
+        />
+        <div className="mt-2 flex flex-wrap items-center gap-2">
           <input
             className={`${INPUT} max-w-md`}
             aria-label="Reason"
@@ -215,7 +214,7 @@ export function ObservationModule({ patientId }: { patientId: string }) {
         <>
           <div>
             <div className={FIELD_LABEL}>Observer hand-over</div>
-            <div className="mt-1 flex flex-wrap items-center gap-2">
+            <div className="mt-1.5 flex flex-wrap items-end gap-3">
               <input
                 className={`${INPUT} max-w-xs`}
                 aria-label="Incoming observer"
@@ -223,16 +222,14 @@ export function ObservationModule({ patientId }: { patientId: string }) {
                 value={observer.name}
                 onChange={(e) => setObserver((o) => ({ ...o, name: e.target.value }))}
               />
-              <select
-                className={`${INPUT} max-w-[140px]`}
-                aria-label="Observer gender"
+              <Choices
+                label="Observer gender"
+                name="observer-gender"
+                none="Not recorded"
+                options={GENDERS}
                 value={observer.gender}
-                onChange={(e) => setObserver((o) => ({ ...o, gender: e.target.value }))}
-              >
-                <option value="">Gender</option>
-                <option>Female</option>
-                <option>Male</option>
-              </select>
+                onChange={(gender) => setObserver((o) => ({ ...o, gender }))}
+              />
               <button
                 type="button"
                 className={`${BTN_GHOST} ${BTN_SM}`}
@@ -252,31 +249,24 @@ export function ObservationModule({ patientId }: { patientId: string }) {
 
           <div>
             <div className={FIELD_LABEL}>Signed observation entry</div>
-            <div className="mt-1 grid grid-cols-1 gap-2 sm:grid-cols-2">
-              <select
-                className={INPUT}
-                aria-label="Location"
+            <div className="mt-1.5 flex flex-col gap-3">
+              <Choices
+                label="Location"
+                name="observation-location"
+                options={config.locations.map(same)}
                 value={entry.location}
-                onChange={(e) => setEntry((x) => ({ ...x, location: e.target.value }))}
-              >
-                <option value="">— location —</option>
-                {config.locations.map((l) => (
-                  <option key={l}>{l}</option>
-                ))}
-              </select>
-              <select
-                className={INPUT}
-                aria-label="Engagement"
+                onChange={(location) => setEntry((x) => ({ ...x, location }))}
+              />
+              <Choices
+                label="Engagement"
+                name="observation-engagement"
+                none="Not recorded"
+                options={config.engagement.map(same)}
                 value={entry.engagement}
-                onChange={(e) => setEntry((x) => ({ ...x, engagement: e.target.value }))}
-              >
-                <option value="">— engagement —</option>
-                {config.engagement.map((l) => (
-                  <option key={l}>{l}</option>
-                ))}
-              </select>
+                onChange={(engagement) => setEntry((x) => ({ ...x, engagement }))}
+              />
               <input
-                className={`${INPUT} sm:col-span-2`}
+                className={INPUT}
                 aria-label="What you observed"
                 placeholder="What you observed (behaviour, mood, what you talked about)"
                 value={entry.note}
@@ -420,29 +410,20 @@ export function ObservationModule({ patientId }: { patientId: string }) {
                 )}
               </div>
             ))}
-            <div className="flex flex-col gap-1 rounded-md border border-surface-border p-2">
-              <label className="text-[11px] font-semibold" htmlFor="vit-avpu">
-                Consciousness (ACVPU)
-              </label>
-              <select
-                id="vit-avpu"
-                className={INPUT}
-                value={avpu}
-                onChange={(e) => setAvpu(e.target.value)}
-              >
-                <option value="">— not recorded —</option>
-                {ACVPU.map(([c, l]) => (
-                  <option key={c} value={c}>
-                    {l}
-                  </option>
-                ))}
-              </select>
-              <label className="flex items-center gap-2 text-[12px]">
-                <input type="checkbox" checked={o2} onChange={(e) => setO2(e.target.checked)} />{" "}
-                Supplemental O₂
-              </label>
-            </div>
           </div>
+          <Choices
+            label="Consciousness (ACVPU)"
+            name="observation-acvpu"
+            className="mt-3"
+            none="Not recorded"
+            options={ACVPU}
+            value={avpu}
+            onChange={setAvpu}
+          />
+          <label className="mt-3 flex items-center gap-2 text-[13px]">
+            <input type="checkbox" checked={o2} onChange={(e) => setO2(e.target.checked)} />{" "}
+            Supplemental O₂
+          </label>
           <button
             type="button"
             className={`${BTN} ${BTN_SM} mt-2`}

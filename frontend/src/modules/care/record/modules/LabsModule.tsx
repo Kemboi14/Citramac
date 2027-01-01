@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useId, useState } from "react";
 import {
   acknowledgeLab,
   cancelLabOrder,
@@ -12,14 +12,15 @@ import { useValueSets } from "../../shared/useValueSets";
 import { formatDateTime } from "../../shared/format";
 import { BTN, BTN_DANGER, BTN_GHOST, BTN_SM, INPUT, TABLE, TD, TH } from "../../shared/styles";
 import { Callout, ErrorNote, Tag } from "../../shared/ui";
+import { Choices } from "./Choices";
 import { Row } from "./ClinicalExtras";
 import { useModule } from "./useModule";
 
 type Flag = "NORMAL" | "ABNORMAL" | "CRITICAL";
-const FLAGS: [Flag, string][] = [
-  ["NORMAL", "Normal"],
-  ["ABNORMAL", "Abnormal"],
-  ["CRITICAL", "Critical"],
+const FLAGS: { code: Flag; display: string }[] = [
+  { code: "NORMAL", display: "Normal" },
+  { code: "ABNORMAL", display: "Abnormal" },
+  { code: "CRITICAL", display: "Critical" },
 ];
 const ORDER_STATUS: Record<string, string> = {
   ORDERED: "Ordered",
@@ -73,21 +74,16 @@ export function LabsModule({ patientId }: { patientId: string }) {
       )}
       {sets.length > 0 && (
         <div className="flex flex-col gap-2">
-          <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
-            <select
-              className={INPUT}
-              aria-label="Priority"
+          <div className="flex flex-col gap-3">
+            <Choices
+              label="Priority"
+              name="lab-priority"
+              options={priorities}
               value={priority}
-              onChange={(e) => setPriority(e.target.value)}
-            >
-              {priorities.map((c) => (
-                <option key={c.code} value={c.code}>
-                  {c.display}
-                </option>
-              ))}
-            </select>
+              onChange={setPriority}
+            />
             <input
-              className={`${INPUT} sm:col-span-2`}
+              className={INPUT}
               aria-label="Reason for the tests"
               placeholder="Reason for the tests (optional)"
               maxLength={255}
@@ -185,7 +181,7 @@ export function LabsModule({ patientId }: { patientId: string }) {
                   </div>
                 )}
                 {(o.status === "ORDERED" || o.status === "SPECIMEN_COLLECTED") && (
-                  <div className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-5">
+                  <div className="mt-2 grid grid-cols-1 gap-3 sm:grid-cols-3">
                     <input
                       className={INPUT}
                       aria-label="Result value"
@@ -207,21 +203,17 @@ export function LabsModule({ patientId }: { patientId: string }) {
                       value={x.ref}
                       onChange={(e) => patch(o.id, { ref: e.target.value })}
                     />
-                    <select
-                      className={INPUT}
-                      aria-label="Flag"
+                    <Choices
+                      label="Flag on the report"
+                      name={`flag-${o.id}`}
+                      className="sm:col-span-3"
+                      options={FLAGS}
                       value={x.flag}
-                      onChange={(e) => patch(o.id, { flag: e.target.value as Flag })}
-                    >
-                      {FLAGS.map(([c, l]) => (
-                        <option key={c} value={c}>
-                          {l}
-                        </option>
-                      ))}
-                    </select>
+                      onChange={(flag) => patch(o.id, { flag: flag as Flag })}
+                    />
                     <button
                       type="button"
-                      className={`${BTN_GHOST} ${BTN_SM}`}
+                      className={`${BTN_GHOST} ${BTN_SM} justify-self-start`}
                       disabled={!x.value.trim()}
                       onClick={() =>
                         void act((t) =>
@@ -380,6 +372,7 @@ function CorrectionForm({
   onChange: (p: Partial<Draft>) => void;
   onSubmit: (d: Draft) => void;
 }) {
+  const id = useId();
   return (
     <div className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-2">
       <input
@@ -389,18 +382,14 @@ function CorrectionForm({
         value={draft.value}
         onChange={(e) => onChange({ value: e.target.value })}
       />
-      <select
-        className={INPUT}
-        aria-label="Corrected flag"
+      <Choices
+        label="Corrected flag"
+        name={`${id}-flag`}
+        className="sm:col-span-2"
+        options={FLAGS}
         value={draft.flag}
-        onChange={(e) => onChange({ flag: e.target.value as Flag })}
-      >
-        {FLAGS.map(([c, l]) => (
-          <option key={c} value={c}>
-            {l}
-          </option>
-        ))}
-      </select>
+        onChange={(flag) => onChange({ flag: flag as Flag })}
+      />
       <input
         className={INPUT}
         aria-label="Corrected unit"
@@ -424,7 +413,7 @@ function CorrectionForm({
       />
       <button
         type="button"
-        className={`${BTN} ${BTN_SM}`}
+        className={`${BTN} ${BTN_SM} justify-self-start`}
         disabled={!draft.value.trim() || !draft.reason.trim()}
         onClick={() => onSubmit(draft)}
       >

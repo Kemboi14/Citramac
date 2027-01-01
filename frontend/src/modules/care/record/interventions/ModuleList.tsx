@@ -42,7 +42,7 @@ export function ScopeToggle({
   );
 }
 
-/** The module's meta and tags, shared by the card and the drawer header. */
+/** The module's meta and tags on its card. */
 export function ModuleMeta({
   module,
   actions,
@@ -86,8 +86,8 @@ export function ModuleMeta({
   );
 }
 
-/** The same facts as `ModuleMeta`, as a page heading: the name, then one quiet
- * line of text instead of coloured badges. */
+/** The heading of an open module: the facts of `ModuleMeta` as the name and one
+ * quiet line of text, without badges. */
 export function ModuleHeading({
   module,
   actions,
@@ -164,28 +164,20 @@ export function ModuleList({
   );
 }
 
-export function ModuleIcon({
-  code,
-  recommended = false,
-  large = false,
-}: {
-  code: string;
-  recommended?: boolean;
-  large?: boolean;
-}) {
+function ModuleIcon({ code, recommended = false }: { code: string; recommended?: boolean }) {
   return (
     <span
       aria-hidden="true"
-      className={`grid flex-none place-items-center rounded-[9px] text-brand-green ${
+      className={`grid h-[34px] w-[34px] flex-none place-items-center rounded-[9px] text-brand-green ${
         recommended ? "bg-brand-green-tint" : "bg-surface-bg"
-      } ${large ? "h-9 w-9" : "h-[34px] w-[34px]"}`}
+      }`}
     >
       <ModuleGlyph code={code} />
     </span>
   );
 }
 
-export function RecommendedBadge() {
+function RecommendedBadge() {
   return (
     <span className="rounded-full bg-brand-green px-[7px] py-0.5 text-[10px] font-bold uppercase tracking-[.4px] text-white">
       recommended

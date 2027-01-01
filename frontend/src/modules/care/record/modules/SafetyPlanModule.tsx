@@ -23,11 +23,16 @@ import { BTN, BTN_GHOST, FIELD_LABEL, INPUT } from "../../shared/styles";
 import { Callout, ErrorNote, Tag } from "../../shared/ui";
 import { errorText } from "../../triage/helpers";
 import { SAFETY_KEYS, SAFETY_LABELS, SAFETY_PROMPTS } from "../plan/safetyLabels";
+import { Choices } from "./Choices";
 import { clientRecordPath } from "../../shared/recordRoutes";
 import { toLocalInput } from "../../../../lib/dates";
 
 const SECTION =
   "flex flex-col gap-3 border-t border-surface-border pt-4 first:border-t-0 first:pt-0";
+const LANGUAGES = [
+  { code: "en", display: "English" },
+  { code: "sw", display: "Kiswahili" },
+];
 const HEADING = "font-display text-sm font-semibold text-ink-900";
 
 /**
@@ -216,18 +221,14 @@ export function SafetyPlanModule({ patientId }: { patientId: string }) {
             Written with the client, in their own words. A signed plan is never edited; a revision
             is a new version.
           </p>
-          <label className="flex max-w-[200px] flex-col gap-1">
-            <span className={FIELD_LABEL}>Language of the copy</span>
-            <select
-              className={INPUT}
-              disabled={locked}
-              value={plan.language}
-              onChange={(e) => void savePlan({ language: e.target.value as "en" | "sw" })}
-            >
-              <option value="en">English</option>
-              <option value="sw">Kiswahili</option>
-            </select>
-          </label>
+          <Choices
+            label="Language of the copy"
+            name={`${plan.id}-language`}
+            options={LANGUAGES}
+            disabled={locked}
+            value={plan.language}
+            onChange={(language) => void savePlan({ language: language as "en" | "sw" })}
+          />
           {plan.language === "sw" && (
             <Callout tone="warning">
               Kiswahili labels are a draft — verify with a qualified translator before clinical use.
